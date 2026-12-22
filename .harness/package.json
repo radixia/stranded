@@ -1,0 +1,27 @@
+{
+  "name": "dev-harness",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx pipeline.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "test:unit": "tsx --test tests/unit.test.ts",
+    "smoke": "tsx tests/smoke.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.109.1",
+    "@strands-agents/sdk": "1.29.0",
+    "openai": "6.49.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=22.21"
+  }
+}

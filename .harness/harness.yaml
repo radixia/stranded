@@ -1,0 +1,37 @@
+session: product-harness
+mainBranch: main
+activeProfile: hybrid_default
+accounts:
+  work: ~/.claude-work
+  pers: ~/.claude-pers
+profiles:
+  hybrid_default:
+    architect: { runner: herdr, cli: claude, account: work, model: opus, effort: high, planMode: true }
+    backend: { runner: headless, cli: claude, account: work, model: sonnet, effort: medium }
+    ui: &ui { runner: headless, cli: codex, model: gpt-5.4 }
+    verifier: &review { runner: strands, cli: strands, provider: anthropic, model: claude-sonnet-4-6 }
+  pure_strands:
+    architect: { runner: strands, cli: strands, provider: anthropic, model: claude-opus-4-6 }
+    backend: *review
+    ui: { runner: strands, cli: strands, provider: openai, model: gpt-5.4 }
+    verifier: *review
+  fast:
+    architect: { runner: herdr, cli: claude, account: pers, model: sonnet, effort: low, planMode: true }
+    backend: { runner: strands, cli: strands, provider: anthropic, model: claude-haiku-4-5 }
+    ui: *ui
+    verifier: { runner: headless, cli: agy, model: gemini-3-flash }
+# Commands are argv arrays, relative to each fresh checkout. Adapt for other products.
+setup:
+  - [npm, --prefix, .harness, ci, --ignore-scripts, --no-audit, --no-fund]
+gates:
+  backend: &checks
+    maxRetries: 2
+    commands:
+      - [npm, run, typecheck]
+      - [npm, --prefix, .harness, run, 'test:unit']
+  ui: *checks
+  verifier:
+    maxRetries: 1
+    commands:
+      - [npm, run, typecheck]
+      - [npm, --prefix, .harness, run, 'test:unit']

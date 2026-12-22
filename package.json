@@ -1,0 +1,10 @@
+{
+  "name": "stranded",
+  "private": true,
+  "scripts": {
+    "harness:setup": "npm --prefix .harness ci",
+    "harness": "npm --prefix .harness start --",
+    "typecheck": "npm --prefix .harness run typecheck",
+    "test": "npm --prefix .harness test"
+  }
+}
