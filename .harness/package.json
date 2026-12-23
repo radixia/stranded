@@ -10,7 +10,7 @@
     "smoke": "tsx tests/smoke.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.109.1",
+    "@anthropic-ai/sdk": "1.23.0",
     "@strands-agents/sdk": "1.29.0",
     "openai": "6.49.0",
     "yaml": "2.9.1",
