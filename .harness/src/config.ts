@@ -4,7 +4,8 @@ import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
 import { z } from 'zod'
 
-export const dir = import.meta.dirname
+// Config, hooks and tools stay relative to the installed harness, even with --repo.
+export const dir = resolve(import.meta.dirname, '..')
 export const roles = ['architect', 'backend', 'ui', 'verifier'] as const
 export type Role = (typeof roles)[number]
 const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
@@ -30,7 +31,7 @@ const schema = z.strictObject({
   setup: commands,
   gates: z.strictObject({ backend: gate, ui: gate, verifier: gate }),
 })
-export const usage = 'npm run harness -- [--repo PATH] [--profile NAME] [--merge] "feature"'
+export const usage = 'stranded run [--repo PATH] [--profile NAME] [--merge] "feature"'
 export function configure(args: string[]) {
   const options = Object.fromEntries(
     ['arch', 'backend', 'ui', 'qa'].flatMap((prefix) =>

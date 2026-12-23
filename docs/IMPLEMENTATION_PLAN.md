@@ -1,0 +1,109 @@
+# Stranded implementation plan
+
+**Product goal** — Ship a CLI that creates the same development harness Stranded uses to build itself. A maintainer can start from source without a previously installed CLI. A developer can take the resulting package to another repository and run a human-approved change there.
+
+The [technical design](architecture/TECHNICAL_DESIGN.md) describes the contracts and failure cases. The [quickstart](../QUICKSTART.md) covers the commands available today.
+
+## Starting point
+
+The [initial commit](https://github.com/aletheia/stranded/tree/e31bd0f09a4c9df3fa3beac7b558256a8e61a119) includes the Strands graph, human approval, parallel developers, a write sandbox, bounded developer retries and commit-specific QA. The current layout separates source code, configuration, tools, examples and tests.
+
+The first test project is Stranded itself. The API and UI fixture is a follow-up that tests how a generated harness behaves in a different product.
+
+## Work sequence
+
+| Step | Deliverable | Depends on |
+| --- | --- | --- |
+| 0 | Self-hosted CLI and generated harness | Checked-in controller |
+| 1 | Reproducible sample product driven through the CLI | 0 |
+| 2 | Distinct API, UI and integration checks | 1 |
+| 3 | Diagnostics before agent startup | 0 |
+| 4 | Unambiguous approval and QA decisions | 1 |
+| 5 | Process cancellation and cleanup | 3 |
+| 6 | Reviewable record of every run | 2, 4, 5 |
+| 7 | Validation with real profiles and accounts | 6 |
+| 8 | Automated regressions and release guide | Start after 2, finish after 7 |
+
+Each step is a reviewable change. Steps 1 and 3 can proceed in parallel. Automated regression checks can start as soon as the sample product is stable.
+
+### 0. Build Stranded with its own harness
+
+[PRD-0002](../.project/prds/PRD-0002-create-a-development-harness-with-stranded.md) defines the product. [ADR-0002](../.project/adrs/ADR-0002-build-the-cli-from-the-repository-harness.md) explains the packaging choice. Track delivery in `ISSUE-0002`.
+
+- [x] Bootstrap from the locked controller in `.harness/`. Build `dist/stranded.mjs` with `init`, `check` and `run`.
+- [x] Build and test the CLI in each developer worktree. Repeat on the combined revision and create a local npm package in QA.
+- [x] Install the package in isolation, initialize another repository and check all three generated profiles.
+- [x] Exercise the generated controller through the installed CLI with simulated agents and verify the resulting local branch.
+
+**Acceptance criteria.** A clean source checkout needs no prior Stranded installation. The package creates only the target's `.harness/`, preserves existing files and supports a feature run with approval and commit-specific QA. The [smoke test](../.harness/tests/smoke.ts) exercises both repositories. Step 7 covers live accounts.
+
+### 1. Exercise the complete workflow on a small product
+
+The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.md) defines the user outcomes. [ADR-0001](../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) proposes where to keep acceptance checks. Track the first change as `ISSUE-0001` using the [project workflow](PROJECT_WORKFLOW.md).
+
+- [ ] Create a minimal npm project under `.harness/tests/fixtures/health/` with an API, a page and a lockfile. Copy it into a temporary Git repository for each scenario. Keep the test driver and expected results outside the developer checkouts.
+- [ ] Use the requirement “Show Ready when GET /health returns the expected status and Unavailable when the service is down.” Follow the [sample product contract](architecture/TECHNICAL_DESIGN.md#6-sample-product-contract).
+- [ ] Initialize the fixture with `stranded init` and invoke `stranded run` with `--repo` and `--config`. Substitute simulated executables in the test environment. Send approval or rejection through stdin when the prompt appears.
+- [ ] Compare the specification SHA both developers saw, the candidate SHA QA reviewed and the resulting branch tip. Keep the harness smoke test separate.
+
+**Acceptance criteria.** A credential-free run creates the correct review branch and leaves the base unchanged. Rejection stops development. An incorrect change blocks publication. Only pre-existing worktrees remain after cleanup.
+
+### 2. Connect product-specific checks
+
+- [ ] Start with the [npm example](../.harness/examples/npm-workspaces.yaml). Implement the product scripts for API contract tests, UI builds and rendering checks. Add a browser test against the integrated candidate on a temporary port.
+- [ ] Inject three faults independently. Return an incorrect JSON body with HTTP 200, break the UI build, then have the UI call the wrong route. The last case must pass isolated checks and fail integration.
+- [ ] Check that a developer retry tests the new commit and that the server and browser close even on failure.
+
+**Acceptance criteria.** Each fault fails its intended gate. A failed deterministic integration check prevents a reviewer call. QA never starts after developer retries are exhausted.
+
+### 3. Check profile prerequisites
+
+- [ ] Keep `--check` available without credentials. Design a proposed `--doctor` option in the [CLI entry point](../.harness/pipeline.ts) to check the repository, branch, Git identity, signing configuration, sandbox and commands required by the selected roles.
+- [ ] Make the launcher and controller resolve the same Herdr session even with an external configuration file. Distinguish missing credentials, unverified access and verified authentication.
+- [ ] Test conflicting overrides and actionable error messages. Keep keys and sensitive authentication paths out of logs.
+
+**Acceptance criteria.** Detectable local errors stop the run before worktree creation or model calls. A fully native profile works without Herdr. Document `--doctor` as an available command only after implementation.
+
+### 4. Protect decisions and publication
+
+- [ ] Normalize the proposal once before displaying it and save exactly what the user approved. Test control characters, trailing newlines, protected paths and attempts to edit the specification.
+- [ ] Distinguish explicit QA rejection from transport and formatting errors. A rejection ends the run. Retry only recoverable errors against the same SHA. Until then, set QA `maxRetries: 0` for external projects.
+- [ ] Serialize promotion attempts targeting the same repository. Recheck the branch, starting SHA and working tree immediately before the fast-forward. Report the verified branch if advancing the base fails.
+
+**Acceptance criteria.** A simulated rejection followed by approval cannot produce a branch. Two concurrent runs starting from the same base cannot both advance it. Conflicts leave the user's checkout intact.
+
+### 5. Handle interruptions and temporary resources
+
+- [ ] Propagate SIGINT, SIGTERM and timeouts to child processes, native requests and Herdr jobs created by the run. Wait for them to exit before removing checkouts.
+- [ ] Remove copied credentials and temporary responses even on failure. Avoid writing secrets into launch scripts. Preserve user files and unrelated panes.
+- [ ] Test write restrictions, Git metadata protection and symlinks on macOS and Linux. Preserve exact file contents independently of command output trimming.
+
+**Acceptance criteria.** A timed-out process with descendants, a closed session and an interrupted parallel run leave no active owned processes or copied credentials. Report remaining resources without exposing secrets.
+
+### 6. Record results and diagnostics
+
+- [ ] Write one report per run in the already ignored `.harness/.runs/` directory. Link each stage to its commits and gate outcomes using the [proposed report format](architecture/TECHNICAL_DESIGN.md#7-proposed-run-report).
+- [ ] Distinguish rejection, technical failure, cancellation, successful branch creation and blocked promotion. Print the report path and review command.
+
+**Acceptance criteria.** Every scenario has a readable outcome. A dummy credential embedded in an error never appears in terminal output or files. Reports cannot authorize a Git update.
+
+### 7. Validate live runners
+
+- [ ] Simulate provider responses in the native agent loop first. Cover tool calls, timeouts and turn limits.
+- [ ] Test one real CLI at a time with the other roles simulated. Verify Claude account selection, Codex final output and Antigravity responses.
+- [ ] Test the architect in Herdr, including early pane closure. Verify the transition from plan mode to the response file and approval in the controller terminal.
+- [ ] Run `hybrid_default`, `pure_strands` and `fast` on fresh copies of the product with `--merge` off. Agree on a budget before paid calls. Repeat one run with Git signing enabled and test the optional custom executable separately.
+
+**Acceptance criteria.** Each validated profile has a dated report, a record of the effective role assignments and a reviewable branch. List untested combinations explicitly.
+
+### 8. Automate regressions and prepare the release
+
+- [ ] Add a CI workflow without model credentials. Run locked installation, typechecking, the test suite, the smoke test and the product fixture on the minimum supported Node.js version and the development version.
+- [ ] Verify macOS and Linux with the sandbox enabled. Explicitly report platforms that cannot run the tests.
+- [ ] Update the README, quickstart and environment example with reproducible commands, tested versions, recovery after interruption and branch review. Validate pnpm separately.
+
+**Acceptance criteria.** A fresh checkout reproduces the simulated workflow without API keys. Paid tests stay separate from CI. The release identifies the combinations actually tested.
+
+## Release policy
+
+Start with trusted repositories and local review branches. Test fast-forward promotion in a temporary copy only after the product's failure cases pass. Automatic pushes, a hosted dashboard and automatic resumption of interrupted runs remain outside the first release.

@@ -1,0 +1,22 @@
+session: product-harness
+mainBranch: main
+activeProfile: hybrid_default
+accounts:
+  work: ~/.claude-work
+  pers: ~/.claude-pers
+profiles: {}
+setup:
+  - [npm, ci, --ignore-scripts, --no-audit, --no-fund]
+gates:
+  backend:
+    maxRetries: 2
+    commands:
+      - [npm, test]
+  ui:
+    maxRetries: 2
+    commands:
+      - [npm, test]
+  verifier:
+    maxRetries: 0
+    commands:
+      - [npm, test]

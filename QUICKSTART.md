@@ -1,60 +1,104 @@
-# Avvio di Stranded
+# Stranded quickstart
 
-La configurazione inclusa verifica il codice di Stranded. Per usare un altro progetto, adatta i controlli come indicato sotto. Il documento originale [HARNESS.md](HARNESS.md) rimane come riferimento storico.
+Build Stranded from its own harness, then use `stranded init` in another project. You can also [use an external repository](#using-an-external-repository) without installing a copy there. The original [HARNESS.md](HARNESS.md) is preserved in Italian for historical reference.
 
-## Preparazione
+## Setup
 
-Servono Git con identità configurata, Node.js 22.21 o successivo, npm e un ambiente con `sandbox-exec` su macOS o `bwrap` su Linux con namespace abilitati. Il repository di destinazione deve avere almeno un commit, il branch principale attivo e nessuna modifica locale.
+Install Git, npm and Node.js 22.21 or later. You need a configured Git identity and either `sandbox-exec` on macOS or `bwrap` on Linux with namespaces enabled. For a development run, the target repository needs at least one commit, a clean working tree and the configured base branch checked out.
 
-Dalla root di Stranded esegui
+Run these commands from the Stranded repository root.
 
 ```sh
 npm run harness:setup
+npm run build
 npm run typecheck
 npm test
-npm run harness -- --check
+npm run harness:check
 ```
 
-Il controllo `--check` verifica la configurazione e l'avvio della sandbox. Non contatta i provider e non verifica il login. Copia `.harness/.env.example` in `.harness/.env` solo se il file non esiste già. Imposta le chiavi necessarie oppure esportale nell'ambiente. Non versionare il file con le credenziali.
+`npm run harness:check` is equivalent to `npm run harness -- --check`. It validates the configuration and starts the sandbox. It does not contact providers or verify logins.
 
-## Profili
+If you need a local environment file, copy `.harness/.env.example` to `.harness/.env` only if the destination does not already exist. Set the required keys there or export them in your shell. Keep credentials out of Git.
 
-| Profilo | Architettura | Backend | UI | QA |
+## Install and use the CLI
+
+The built `dist/stranded.mjs` runs directly with Node. For a `stranded` command on your PATH, you can install the local package after building.
+
+```sh
+npm pack --pack-destination dist
+npm install --global ./dist/stranded-0.1.0.tgz
+```
+
+From the root of an existing trusted project, preview and then create its local harness.
+
+```sh
+stranded init --dry-run
+stranded init
+npm --prefix .harness ci --ignore-scripts
+stranded check
+```
+
+You can also run `stranded init /path/to/project` from another directory. Initialization never installs packages, modifies existing project files or makes commits. If `.harness` exists, initialization stops. For an existing installation, use `check` or generate a copy in an empty directory and compare it manually.
+
+Review `.harness/README.md` and `.harness/harness.yaml`. The starter runs `npm ci` with install scripts disabled and `npm test` in fresh worktrees. Adapt those commands to your project, configure the branch and commit the reviewed files. Keep private settings in `.harness/.env`. After configuring a [profile](#profiles), use `stranded run --profile pure_strands "Describe the feature"` from the target root. The CLI runs the project's own controller.
+
+## Develop Stranded with Stranded
+
+The checked-in harness can start before a CLI build exists. From a clean, committed `main`, pick a task in [the backlog](.project/issues/todo/) and describe its scope and acceptance criteria. For example, with provider credentials configured, run the following command.
+
+```sh
+npm run harness -- --profile pure_strands "Add a read-only command that lists the files init would install. Cover help and error handling."
+```
+
+Review the proposal before approving. Assign runtime or template changes to the backend role and command-line behavior to the UI role. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
+
+For a credential-free rehearsal, run `npm run test:smoke`. It uses disposable repositories, simulated role executables and test approval. It needs npm registry access. The smoke test runs separately from the worktree checks to avoid recursive runs.
+
+## Profiles
+
+| Profile | Architecture | Backend | UI | QA |
 | --- | --- | --- | --- | --- |
-| `hybrid_default` | Claude in Herdr | Claude CLI | Codex CLI | Strands con Anthropic |
-| `pure_strands` | Strands con Anthropic | Strands con Anthropic | Strands con OpenAI | Strands con Anthropic |
-| `fast` | Claude in Herdr | Strands con Anthropic | Codex CLI | Antigravity CLI |
+| `hybrid_default` | Claude in Herdr | Claude CLI | Codex CLI | Strands with Anthropic |
+| `pure_strands` | Strands with Anthropic | Strands with Anthropic | Strands with OpenAI | Strands with Anthropic |
+| `fast` | Claude in Herdr | Strands with Anthropic | Codex CLI | Antigravity CLI |
 
-Per `pure_strands` imposta `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`. I profili misti richiedono anche i rispettivi eseguibili e accessi. Controlla che l'account abbia accesso ai modelli indicati in [harness.yaml](.harness/harness.yaml). Ogni esecuzione reale può generare costi.
+For `pure_strands`, set `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. Mixed profiles also need the relevant CLI executables and accounts. Check that each account has access to the models in [harness.yaml](.harness/harness.yaml). Live runs may incur charges.
 
-Le CLI usano una home temporanea. Per Claude configura `CLAUDE_WORK_DIR` e `CLAUDE_PERS_DIR`. Il controller copia solo i file di accesso supportati e passa la chiave del provider se presente. Per Codex legge `auth.json` da `CODEX_HOME` o da `~/.codex`. I login che dipendono dal portachiavi o da file diversi potrebbero richiedere una chiave API. Per Antigravity puoi esportare `GEMINI_API_KEY`. Le impostazioni utente non vengono sovrascritte.
+Each CLI gets a temporary home. For Claude, configure `CLAUDE_WORK_DIR` and `CLAUDE_PERS_DIR`. The controller copies selected login files and passes the provider key when available. For Codex, it reads `auth.json` from `CODEX_HOME` or `~/.codex`. Logins that rely on a keychain or other files may require an API key. For Antigravity, you can export `GEMINI_API_KEY`. The controller leaves your original settings in place.
 
-## Esecuzione
+## Run a feature
 
-Per i ruoli interattivi avvia Herdr 0.9.5 in un altro terminale con `./.harness/start-herdr.sh`. La sessione predefinita è `product-harness`. Se cambi `HARNESS_SESSION`, usa lo stesso valore per entrambi i terminali. La pipeline crea un workspace per ogni invocazione interattiva e usa l'ID del pannello restituito da Herdr. Per architettura e QA salva la risposta nel file temporaneo indicato e chiudi la CLI. In modalità piano potrebbe essere necessario approvare l'uscita dal piano. L'approvazione della specifica avviene nel terminale della pipeline.
+For interactive roles, start Herdr 0.9.5 in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
 
-Scegli un comando fra i seguenti
+The controller creates a workspace for each interactive invocation and uses the pane ID Herdr returns. For architecture and QA, save the response to the temporary file shown in the terminal and exit the CLI. You may need to approve leaving plan mode first. Approve the specification in the controller terminal.
 
-```sh
-npm run harness -- "Aggiungi un riepilogo dei tempi dei gate"
-npm run harness -- --profile pure_strands "Aggiungi un riepilogo dei tempi dei gate"
-npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 "Aggiungi metriche"
-```
-
-Per impostazione predefinita la pipeline crea solo un branch locale verificato. Per aggiornare anche il branch principale passa `--merge` prima del requisito. Il controller accetta solo un fast-forward allo stesso commit verificato da QA. Nessun push viene effettuato. I worktree temporanei vengono rimossi anche dopo errori gestiti.
-
-## Altri repository e strumenti
-
-Copia `.harness/harness.yaml` in un file esterno al progetto di destinazione. Adatta `mainBranch`, `setup` e le liste `gates.backend.commands`, `gates.ui.commands` e `gates.verifier.commands`. Ogni comando è un array di argomenti, per esempio `[npm, run, build:ui]`. Includi i controlli end-to-end del prodotto nel gate QA. Usa `setup: []` quando non serve installare dipendenze. I file generati dai controlli devono essere ignorati da Git.
+Choose one of these examples.
 
 ```sh
-npm run harness -- --repo /percorso/prodotto --config /percorso/prodotto.yaml --profile pure_strands "Descrizione della modifica"
+npm run harness -- "Summarize how long each gate takes"
+npm run harness -- --profile pure_strands "Summarize how long each gate takes"
+npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 "Add metrics"
 ```
 
-Usa i prefissi `--arch-`, `--backend-`, `--ui-`, `--qa-` con `runner`, `cli`, `model` o `provider` per modificare un ruolo. Quando cambi provider scegli anche un modello compatibile. Le opzioni `--runner` e `--profile` agiscono sull'intera pipeline.
+By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. The controller only fast-forwards to the exact commit QA verified. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
 
-Gli agenti nativi usano [tools/fs.sh](.harness/tools/fs.sh) per elencare, leggere e scrivere file. Con `--custom-harness` puoi aggiungere un eseguibile fidato come `pi` che accetti argomenti non interattivi. I percorsi relativi degli strumenti partono da `.harness/`. La QA predefinita esegue i controlli configurati e una revisione del codice. Per verifiche visive configura test browser o uno strumento dedicato.
+## Using an external repository
 
-## Limiti dell'isolamento
+Copy the [npm workspaces example](.harness/examples/npm-workspaces.yaml) to a file outside the target project. The example uses the `product` profile and expects an npm lockfile and the following root scripts — `typecheck`, `test:backend`, `build:ui`, `test:ui` and `test:e2e`. For all three profiles, start with the configuration generated by `stranded init`.
 
-La sandbox limita le scritture dei processi al checkout assegnato e a spazio temporaneo privato. Architetto e revisore hanno accesso in sola lettura al checkout. Solo il controller gestisce i commit. La sandbox non garantisce riservatezza dei file leggibili dall'utente e consente la rete. Usa repository, CLI e comandi di verifica fidati. Per input ostili usa un ambiente separato senza segreti.
+Adapt `mainBranch`, `setup`, `gates.backend.commands`, `gates.ui.commands` and `gates.verifier.commands`. Each command is an argument array such as `[npm, run, build:ui]`. Include the project's end-to-end tests in the QA gate. Use `setup: []` if no dependencies need installation. Make sure Git ignores generated test artifacts.
+
+```sh
+npm run harness:check -- --repo /path/to/project --config /path/to/project.yaml
+npm run harness -- --repo /path/to/project --config /path/to/project.yaml "Describe the feature"
+```
+
+Combine the prefixes `--arch-`, `--backend-`, `--ui-` and `--qa-` with `runner`, `cli`, `model` or `provider` to override a single role. Select a compatible model when switching providers. The `--runner` and `--profile` flags apply to the whole pipeline.
+
+Native agents use [tools/fs.sh](.harness/tools/fs.sh) to list, read and write files. Use `--custom-harness` to add a trusted executable such as `pi` that accepts noninteractive arguments. Relative tool paths resolve from `.harness/`. The default QA step runs configured checks and a code review. Configure browser tests or a dedicated tool for visual verification.
+
+## Isolation limits
+
+The sandbox limits process writes to the assigned checkout and private temporary storage. The architect and reviewer have read-only access to the checkout. The controller manages commits. The sandbox permits network access and does not guarantee confidentiality for files the user can read. Use trusted repositories, CLIs and checks. Handle untrusted input in a separate environment without secrets.
+
+See the [technical design](docs/architecture/TECHNICAL_DESIGN.md) for module responsibilities and gate contracts. The [implementation plan](docs/IMPLEMENTATION_PLAN.md) lists the remaining work.

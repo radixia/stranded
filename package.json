@@ -1,10 +1,28 @@
 {
   "name": "stranded",
+  "version": "0.1.0",
   "private": true,
+  "description": "Create and run a human-approved development harness in a Git repository.",
+  "bin": {
+    "stranded": "dist/stranded.mjs"
+  },
+  "files": [
+    "dist/stranded.mjs"
+  ],
+  "engines": {
+    "node": ">=22.21"
+  },
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "cli": "node dist/stranded.mjs",
+    "test:cli": "npm run build && node --test scripts/cli.test.mjs",
+    "record": "node scripts/records.mjs",
     "harness:setup": "npm --prefix .harness ci",
+    "harness:check": "npm --prefix .harness start -- --check",
     "harness": "npm --prefix .harness start --",
     "typecheck": "npm --prefix .harness run typecheck",
-    "test": "npm --prefix .harness test"
+    "test": "npm run test:cli && node --test scripts/records.test.mjs && npm --prefix .harness test",
+    "test:smoke": "npm --prefix .harness run smoke"
   }
 }

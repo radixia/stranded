@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { configure, dir, type Config, type Role } from '../config.js'
-import { git, head } from '../git.js'
-import { pipeline } from '../pipeline.js'
-import { discard, isolated, temp } from '../process.js'
-import { fsTool } from '../strands-coder.js'
+import { configure, dir, type Config, type Role } from '../src/config.js'
+import { git, head } from '../src/git.js'
+import { pipeline } from '../src/pipeline.js'
+import { discard, isolated, temp } from '../src/process.js'
+import { fsTool } from '../src/strands-coder.js'
 
 async function fixture(action: (config: Config, base: string) => Promise<void>) {
   const repo = temp('stranded fixture ')
@@ -159,7 +159,7 @@ test('OS write fence and file helper enforce checkout boundaries', async () => {
 })
 
 test('Strands tool schemas, file operations and optional custom harness', async () => {
-  const { workspaceTools } = await import('../strands-coder.js')
+  const { workspaceTools } = await import('../src/strands-coder.js')
   const cwd = temp()
   try {
     const [files, custom] = workspaceTools(cwd, true, fsTool)
@@ -174,7 +174,7 @@ test('Strands tool schemas, file operations and optional custom harness', async 
 })
 
 test('Herdr targets the returned pane and reads only the new response file', async () => {
-  const { executeStep } = await import('../runner.js')
+  const { executeStep } = await import('../src/runner.js')
   const cwd = temp('stranded-herdr-')
   const env = { ...process.env }
   try {

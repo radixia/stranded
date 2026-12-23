@@ -2,3 +2,5 @@
 .harness/.env
 .harness/node_modules/
 .harness/.runs/
+/dist/
+/stranded-*.tgz

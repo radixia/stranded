@@ -28,10 +28,14 @@ gates:
     maxRetries: 2
     commands:
       - [npm, run, typecheck]
+      - [npm, run, 'test:cli']
       - [npm, --prefix, .harness, run, 'test:unit']
   ui: *checks
   verifier:
-    maxRetries: 1
+    maxRetries: 0
     commands:
       - [npm, run, typecheck]
+      - [npm, run, 'test:cli']
       - [npm, --prefix, .harness, run, 'test:unit']
+      - [node, --test, scripts/records.test.mjs]
+      - [npm, pack, --pack-destination, dist]

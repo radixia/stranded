@@ -1,0 +1,36 @@
+# Example for an external project with package-lock.json and npm scripts at the root.
+# Adjust script names, models and the base branch before use.
+session: stranded-product
+mainBranch: main
+activeProfile: product
+accounts: {}
+profiles:
+  product:
+    architect: { runner: headless, cli: claude, model: opus, planMode: true }
+    backend: { runner: headless, cli: claude, model: sonnet }
+    ui: { runner: headless, cli: codex, model: gpt-5.4 }
+    verifier: { runner: strands, cli: strands, provider: anthropic, model: claude-sonnet-4-6 }
+
+setup:
+  - [npm, ci, --ignore-scripts, --no-audit, --no-fund]
+gates:
+  backend:
+    maxRetries: 2
+    commands:
+      - [npm, run, typecheck]
+      - [npm, run, 'test:backend']
+  ui:
+    maxRetries: 2
+    commands:
+      - [npm, run, typecheck]
+      - [npm, run, 'build:ui']
+      - [npm, run, 'test:ui']
+  verifier:
+    # The current controller retries every invalid verdict. Stop at the first rejection.
+    maxRetries: 0
+    commands:
+      - [npm, run, typecheck]
+      - [npm, run, 'test:backend']
+      - [npm, run, 'build:ui']
+      - [npm, run, 'test:ui']
+      - [npm, run, 'test:e2e']

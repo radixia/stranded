@@ -1,30 +1,82 @@
 # Stranded
 
-Stranded runs a human-approved development workflow with the Strands TypeScript SDK. You can use Herdr for interactive work, run Claude Code, Codex or Antigravity headlessly, or use native Strands agents.
+Stranded is a CLI that creates a development harness in a Git repository. This repository uses its own [harness](.harness/) to develop the CLI. Its backend and UI agents work on the runtime and command-line experience. Both build and test the CLI. QA repeats the checks on the combined revision and packages it before review.
 
-Start with the [quickstart](QUICKSTART.md). The [original proposal](HARNESS.md) is preserved verbatim for context. Its code snippets and setup commands predate this implementation.
+## Create a harness
 
-## What happens during a run
-
-1. An architect proposes a Markdown specification. You review it in the controlling terminal and approve it with `y`.
-2. The controller records the approved text at `docs/architecture/current-spec.md` in a temporary Git checkout. Backend and UI work start concurrently from that same commit.
-3. The controller commits each implementation before its checks. Failed checks return diagnostics to the relevant role. Developers cannot change the approved specification.
-4. QA merges both successful revisions in another temporary checkout, reruns the integration checks and requests a verdict bound to that exact commit. The controller rejects missing, stale or malformed approvals and dirty checkouts.
-5. The verified commit is available on a local `stranded/<id>` branch. With `--merge`, the controller also fast-forwards the clean base branch if it still points at the initial commit. It never pushes.
-
-Fresh detached worktrees live under `~/.codex/worktrees/stranded-*/`. Normal completion and handled failures remove only this run's temporary checkouts. A failed run before publication discards its temporary work. An interrupted process may leave directories listed by `git worktree list`.
-
-## Development
-
-Use Node.js 22.21 or later, Git, npm and an available write sandbox. Run these commands from the repository root.
+From this checkout, using Node.js 22.21 or later and npm, replace `/path/to/project` with an existing project directory.
 
 ```sh
 npm run harness:setup
-npm run typecheck
-npm test
-npm --prefix .harness run smoke
+npm run build
+cli="$PWD/dist/stranded.mjs"
+"$cli" init /path/to/project --dry-run
+"$cli" init /path/to/project
+cd /path/to/project
+npm --prefix .harness ci --ignore-scripts
+"$cli" check
 ```
 
-The test suite uses temporary repositories, simulated agents and the installed Strands SDK. The smoke test also downloads locked npm dependencies in fresh checkouts and runs the shipped checks with stand-in executables. Neither requires provider credentials.
+`init` creates only `.harness/` and refuses to overwrite an existing one. The starter assumes an npm project with a lockfile and a root `npm test`. Review the generated README and adapt the checks before committing the harness. See the [quickstart](QUICKSTART.md) for installing the CLI, running a feature and developing Stranded itself.
 
-The controller lives in [pipeline.ts](.harness/pipeline.ts). [harness.yaml](.harness/harness.yaml) configures the roles and gates. [runner.ts](.harness/runner.ts) and [strands-coder.ts](.harness/strands-coder.ts) handle the CLI and native runtimes. [process.ts](.harness/process.ts) defines the write boundary, and [git.ts](.harness/git.ts) manages snapshots and promotion.
+| Goal | Start here |
+| --- | --- |
+| Install the harness, select a profile and run the CLI | [Quickstart](QUICKSTART.md) |
+| Track milestones and acceptance criteria | [Implementation plan](docs/IMPLEMENTATION_PLAN.md) |
+| Create requirements, record decisions and track issues | [Project workflow and templates](docs/PROJECT_WORKFLOW.md) |
+| Understand the graph, Git revisions, runners and sandbox | [Technical design](docs/architecture/TECHNICAL_DESIGN.md) |
+| Adapt checks to an external project | [npm workspaces example](.harness/examples/npm-workspaces.yaml) |
+| Read the original Italian proposal and historical code samples | [Original proposal](HARNESS.md) |
+
+## First checks
+
+You need Git, npm, Node.js 22.21 or later and a supported write sandbox. Run these commands from the repository root. They require no model credentials.
+
+```sh
+npm run harness:setup
+npm run harness:check
+npm run typecheck
+npm test
+npm run test:smoke
+```
+
+The smoke test runs the real controller with simulated agents in a temporary Stranded checkout. It installs the resulting package, generates a second project’s harness and runs a feature there. It needs access to the npm registry. See the [quickstart](QUICKSTART.md) before running live models.
+
+## Repository layout
+
+```text
+stranded/
+├── package.json                  Commands available from the root
+├── .project/
+│   ├── adrs/                     Architecture decision records
+│   ├── prds/                     Product requirements documents
+│   ├── issues/                   todo/ → in-progress/ → done/
+│   └── templates/                Markdown templates for all three record types
+├── src/cli.mjs                   Public init, check and run commands
+├── scripts/                      Build, project records and tests
+├── dist/                         Generated executable and local package (ignored)
+├── .harness/
+│   ├── package.json              Private package with its own lockfile
+│   ├── pipeline.ts               Controller entry point
+│   ├── harness.yaml              Profiles and checks for Stranded
+│   ├── .env.example              Environment variable names
+│   ├── start-herdr.sh            Interactive session launcher
+│   ├── src/                      Graph, configuration, runners, processes and Git
+│   ├── hooks/                    File path checks
+│   ├── tools/                    File operations for native agents
+│   ├── templates/                Starter configuration and README for generated projects
+│   ├── examples/                 Configurations for external projects
+│   └── tests/                    Unit, integration and smoke tests
+└── docs/
+    ├── IMPLEMENTATION_PLAN.md    Milestones and acceptance criteria
+    ├── PROJECT_WORKFLOW.md       Record contents, naming and status changes
+    └── architecture/             Harness design and operational contracts
+```
+
+## Running against a project
+
+The [Strands graph](.harness/src/pipeline.ts) starts from a clean branch. The controller records the approved specification in the target project's `docs/architecture/current-spec.md` and creates a temporary worktree for each developer. Once both roles pass their checks, QA integrates the revisions and reviews the resulting commit.
+
+Pass `--merge` to update the base branch as well. The controller permits a fast-forward to the verified commit only if the base is unchanged. Pushing remains a manual step.
+
+The sandbox restricts writes but allows network access and reads of files accessible to the user. Run only trusted projects and commands.

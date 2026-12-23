@@ -1,8 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { configure } from '../config.js'
-import { cliArgs } from '../runner.js'
-import { verdict } from '../pipeline.js'
+import { resolve } from 'node:path'
+import { configure, dir } from '../src/config.js'
+import { cliArgs } from '../src/runner.js'
+import { verdict } from '../src/pipeline.js'
+import { fsTool } from '../src/strands-coder.js'
+
+test('external targets keep the harness root and load product-specific gates', () => {
+  const root = resolve(import.meta.dirname, '..')
+  const target = resolve(root, 'tests')
+  const config = configure(['--repo', target, '--config', resolve(root, 'examples/npm-workspaces.yaml')])
+  assert.equal(dir, root)
+  assert.equal(fsTool, resolve(root, 'tools/fs.sh'))
+  assert.equal(configure([]).repo, resolve(root, '..'))
+  assert.equal(config.repo, target)
+  assert.equal(config.profile, 'product')
+  assert.equal(config.merge, false)
+  assert.deepEqual(config.gates.backend.commands.at(-1), ['npm', 'run', 'test:backend'])
+  assert.deepEqual(config.gates.ui.commands.at(-1), ['npm', 'run', 'test:ui'])
+  assert.deepEqual(config.gates.verifier.commands.at(-1), ['npm', 'run', 'test:e2e'])
+  assert.equal(config.gates.verifier.maxRetries, 0)
+})
 
 test('only an unambiguous exact QA decision for the reviewed commit passes', () => {
   const sha = 'a'.repeat(40)
