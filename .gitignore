@@ -1,6 +1,13 @@
+# Local settings and credentials
 .env
-.harness/.env
-.harness/node_modules/
+.env.*
+!.env.example
+*.local.env
+.DS_Store
+
+# Dependencies and generated output
+node_modules/
 .harness/.runs/
 /dist/
 /stranded-*.tgz
+npm-debug.log*

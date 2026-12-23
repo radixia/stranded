@@ -98,7 +98,9 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 
 ### 8. Automate regressions and prepare the release
 
-- [ ] Add a CI workflow without model credentials. Run locked installation, typechecking, the test suite, the smoke test and the product fixture on the minimum supported Node.js version and the development version.
+- [x] Add a [CI workflow](../.github/workflows/ci.yml) without model credentials. Run locked installation, sandbox startup, typechecking, the test suite and the two-repository smoke test on Linux with Node.js 22.21.0 and macOS with Node.js 26.x.
+- [x] Package the CLI and checksum on `main` after both verification jobs pass. Keep publication separate.
+- [ ] Add the browser fixture from steps 1 and 2 to CI once it is available.
 - [ ] Verify macOS and Linux with the sandbox enabled. Explicitly report platforms that cannot run the tests.
 - [ ] Update the README, quickstart and environment example with reproducible commands, tested versions, recovery after interruption and branch review. Validate pnpm separately.
 

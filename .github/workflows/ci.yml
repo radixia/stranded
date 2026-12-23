@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify on ${{ matrix.os }} with Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            node: '22.21.0'
+          - os: macos-15
+            node: '26.x'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install Linux write sandbox
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v bwrap > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - run: npm run harness:setup
+      - run: npm run harness:check
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build Stranded through its harness and exercise the generated project
+        run: npm run test:smoke
+
+  package:
+    name: Package verified CLI
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.x'
+          package-manager-cache: false
+      - run: npm run harness:setup
+      - name: Package and check the archive
+        run: |
+          mkdir -p dist
+          npm pack --pack-destination dist
+          cd dist
+          tar -xOf stranded-*.tgz package/dist/stranded.mjs | cmp - stranded.mjs
+          sha256sum stranded-*.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stranded-${{ github.sha }}
+          path: |
+            dist/stranded-*.tgz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
