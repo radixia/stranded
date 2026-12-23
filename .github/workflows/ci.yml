@@ -42,6 +42,18 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only the
+          # system Bubblewrap executable on this disposable runner.
+          if ! /usr/bin/bwrap --ro-bind / / -- true; then
+            sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile stranded-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            /usr/bin/bwrap --ro-bind / / -- true
+          fi
       - run: npm run harness:setup
       - run: npm run harness:check
       - run: npm run typecheck

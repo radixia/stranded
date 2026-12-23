@@ -26,6 +26,8 @@ npm run test:smoke
 git diff --check
 ```
 
+On Ubuntu, a `bwrap: setting up uid map: Permission denied` error can mean the host restricts user namespaces. Consult the [Ubuntu AppArmor guidance](https://documentation.ubuntu.com/release-notes/24.04/) and use a host where Bubblewrap is allowed. The disposable CI runner checks Bubblewrap first and loads a profile specific to `/usr/bin/bwrap` only if necessary. Keep the write sandbox enabled.
+
 The smoke test needs registry access and creates disposable Git repositories. It uses simulated agents and test approval. Keep real credentials and paid calls out of CI. Review the [security policy](SECURITY.md) before sharing logs.
 
 ## Inspect the package
