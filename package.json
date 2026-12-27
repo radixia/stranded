@@ -18,11 +18,12 @@
     "cli": "node dist/stranded.mjs",
     "test:cli": "npm run build && node --test scripts/cli.test.mjs",
     "record": "node scripts/records.mjs",
+    "hats": "node scripts/hats.mjs",
     "harness:setup": "npm --prefix .harness ci --ignore-scripts --no-audit --no-fund",
     "harness:check": "npm --prefix .harness start -- --check",
     "harness": "npm --prefix .harness start --",
     "typecheck": "npm --prefix .harness run typecheck",
-    "test": "npm run test:cli && node --test scripts/records.test.mjs && npm --prefix .harness test",
+    "test": "npm run test:cli && node --test scripts/records.test.mjs scripts/hats.test.mjs && npm --prefix .harness test",
     "test:smoke": "npm --prefix .harness run smoke"
   },
   "repository": {
