@@ -30,7 +30,9 @@ case "$3 $4" in
     test "$5 $7" = '--cwd --label' && test -d "$6"
     echo "{\\"result\\":{\\"root_pane\\":{\\"pane_id\\":\\"w1:$$\\"}}}" ;;
   'pane run')
-    setsid /bin/sh -c "$6" > '${root}/screen' 2>&1 < /dev/null &
+    test ! -f '${root}/broken' || exit 0
+    # macOS has no setsid command.
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' /bin/sh -c "$6" > '${root}/screen' 2>&1 < /dev/null &
     echo $! > '${root}/pane' ;;
   *) exit 1 ;;
 esac
@@ -47,8 +49,8 @@ esac
     discard(root)
   }
 }
-const step = (cwd: string, writable: boolean) =>
-  runStep({ accounts: {}, session: 'test' }, { label: 'architect', spec, writable }, cwd, "the user's prompt")
+const step = (cwd: string, writable: boolean, paneStart?: number) =>
+  runStep({ accounts: {}, session: 'test', paneStart }, { label: 'architect', spec, writable }, cwd, "the user's prompt")
 
 test('a herdr pane runs the CLI with its login, and only the response file is the answer', () =>
   herdr(`
@@ -70,4 +72,10 @@ test('closing a herdr pane ends the step', () =>
     await sleep(1500)
     process.kill(-Number(readFileSync(join(root, 'pane'), 'utf8')), 'SIGHUP')
     await Promise.race([result, sleep(5000).then(() => assert.fail('still waiting for a pane that is gone'))])
+  }))
+
+test('a herdr pane that never starts the CLI fails the step', () =>
+  herdr('exit 0\n', async (cwd, root) => {
+    for (const name of ['broken', 'screen']) writeFileSync(join(root, name), '')
+    await assert.rejects(step(cwd, true, 600), /pane did not start/)
   }))

@@ -75,7 +75,9 @@ function running(pidFile: string) {
 
 // Wait for this specific interactive process to finish. Pane scrollback can contain
 // previous results and the prompt itself, neither of which is a verdict.
-async function interactive(job: Job, session: string, label: string, interrupt: AbortSignal, answer?: string) {
+async function interactive(
+  job: Job, session: string, label: string, interrupt: AbortSignal, answer?: string, paneStart = 60_000,
+) {
   const control = ownTemp()
   const herdr = (...args: string[]) =>
     run({ cwd: dir, env: environment(), argv: ['herdr', '--session', session, ...args] }, 30_000)
@@ -107,14 +109,15 @@ async function interactive(job: Job, session: string, label: string, interrupt: 
     )
     console.log('Herdr', session, pane, '— finish the ' + label + ' session and exit the CLI to continue.')
     await herdr('pane', 'run', pane, quote(script))
-    const end = Date.now() + 3_600_000
+    const begin = Date.now()
     let seen = false
     while (!existsSync(status)) {
-      if (Date.now() > end) throw Error('Herdr session timed out')
+      if (Date.now() > begin + 3_600_000) throw Error('Herdr session timed out')
       const lives = running(alive)
       // The script writes its status before it ends, so look once more.
       if (seen && !lives && !existsSync(status)) throw Error('The Herdr pane was closed before the ' + label + ' CLI finished')
       seen ||= lives
+      if (!seen && Date.now() > begin + paneStart) throw Error('The Herdr pane did not start the ' + label + ' CLI')
       await sleep(500, undefined, { signal: interrupt })
     }
     if (readFileSync(status, 'utf8').trim() !== '0') throw Error(label + ' CLI failed in Herdr')
@@ -190,7 +193,8 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
 }
 
 export type Step = { label: string; spec: Spec; writable: boolean } & Cap
-type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'>
+// `paneStart` is how long a Herdr pane may take to run its first command.
+type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'> & { paneStart?: number }
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
 export async function runStep(config: StepConfig, step: Step, cwd: string, prompt: string): Promise<StepResult> {
   try {
@@ -264,7 +268,7 @@ async function external(
       copyLogin(process.env.CODEX_HOME || join(homedir(), '.codex'), job.env.CODEX_HOME, ['auth.json'])
       if (process.env.OPENAI_API_KEY) job.env.CODEX_API_KEY = process.env.OPENAI_API_KEY
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
-    if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer) }
+    if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer, config.paneStart) }
     const output = await run(job, undefined, undefined, { signal: interrupt, failed: failure(spec.cli) })
     return spec.cli === 'claude' ? claudeResult(output) : { output }
   } finally {
