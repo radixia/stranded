@@ -8,6 +8,9 @@ const help = `Stranded — create and run a local development harness
   stranded init [directory] [--dry-run]   Create .harness/ in an existing project
   stranded check                          Check the current project's harness
   stranded run [options] "feature"         Run the current project's harness
+  stranded roadmap run FILE               Build many approved features at once
+  stranded roadmap resume | status        Continue or inspect a roadmap run
+  stranded roadmap demo                   Try it with simulated agents
   stranded --version                      Print the CLI version
 
 After init, review .harness/harness.yaml and install the locked dependencies.
@@ -67,6 +70,7 @@ function main({ version, files }) {
     else if (command === 'init') init(files, args)
     else if (command === 'check') run(['--check', ...args])
     else if (command === 'run') run(args)
+    else if (command === 'roadmap') run(['--roadmap', ...args])
     else throw Error('Unknown command. Run stranded --help.')
   } catch (error) {
     console.error(error.message)

@@ -83,3 +83,8 @@ export async function promote(repo: string, branch: string, base: string, candid
   await git(repo, 'merge', '--ff-only', '--no-overwrite-ignore', candidate)
   if ((await head(repo)) !== candidate) throw Error('Unexpected HEAD after fast-forward')
 }
+
+// Placeholder until wip/fix is merged.
+export async function locked<T>(_repo: string, _name: string, action: () => Promise<T>) {
+  return action()
+}

@@ -1,0 +1,176 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createInterface, type Interface } from 'node:readline'
+import { configure, dir, roadmapSettings, type Config } from '../config.js'
+import { git } from '../git.js'
+import { discard, temp } from '../process.js'
+import { Engine, Halt, type Deps, type Worker } from './engine.js'
+import { readJournal } from './journal.js'
+import { readRoadmap } from './model.js'
+import { demoFeatures, demoRepository, simulatedWorker } from './simulate.js'
+import { fold, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
+
+export const usage = `stranded roadmap run FILE [--merge] [--repo PATH] [--profile NAME]
+stranded roadmap resume [RUN] [--retry FEATURE]
+stranded roadmap status [RUN] [--json]
+stranded roadmap demo [FEATURES] [--agents N]     Simulated agents, no model calls`
+
+const runs = join(dir, '.runs')
+const file = (run: string) => join(runs, run, 'journal.jsonl')
+const time = (ms: number) => {
+  const s = Math.round(ms / 1000)
+  return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h'
+}
+
+function latest(open: boolean) {
+  const all = existsSync(runs) ? readdirSync(runs).filter((r) => existsSync(file(r))) : []
+  all.sort((a, b) => statSync(file(b)).mtimeMs - statSync(file(a)).mtimeMs)
+  const found = open ? all.find((r) => fold(readJournal(file(r)).events).outcome !== 'complete') : all[0]
+  if (!found) throw Error(open ? 'No unfinished roadmap run' : 'No roadmap run yet')
+  return found
+}
+
+export function render(s: Summary) {
+  const left = s.total - s.landed - s.failed - s.rejected - s.blocked
+  const lines = [
+    s.name + ' (' + s.run + '): ' + s.outcome + (s.detail ? '. ' + s.detail : ''),
+    s.landed + ' of ' + s.total + ' landed' +
+      [[left, 'to do'], [s.failed, 'failed'], [s.rejected, 'rejected'], [s.blocked, 'blocked']]
+        .filter(([n]) => n).map(([n, what]) => ', ' + n + ' ' + what).join(''),
+    'Time ' + time(s.elapsedMs) + ', of which waiting for people ' + time(s.humanMs) + '. Peak ' + s.peakAgents +
+      ' agents. ' + s.agentSteps + ' agent steps. Cost $' + s.spentUsd.toFixed(2),
+    'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
+  ]
+  for (const f of s.features)
+    if (['failed', 'rejected', 'blocked'].includes(f.status))
+      lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + f.detail.split('\n')[0].slice(0, 160) : ''))
+  return lines.join('\n')
+}
+
+// Reads answers line by line, and holds progress messages back while a question is open.
+class Console {
+  private readonly lines: string[] = []
+  private readonly held: string[] = []
+  private reader?: Interface
+  private closed = false
+  private asking?: () => void
+  log(text: string) {
+    if (this.asking) this.held.push(text)
+    else console.log(text)
+  }
+  approve = async (f: FeatureState) => {
+    if (!this.reader) {
+      this.reader = createInterface({ input: process.stdin })
+      this.reader.on('line', (line) => (this.lines.push(line), this.asking?.()))
+      this.reader.on('close', () => ((this.closed = true), this.asking?.()))
+    }
+    console.log('\n--- ' + f.id + ': ' + f.title + '\n' + f.text + '\n---')
+    process.stdout.write('Approve this specification? [y/N] ')
+    while (!this.lines.length && !this.closed) await new Promise<void>((r) => (this.asking = r))
+    this.asking = undefined
+    const answer = this.lines.shift()
+    process.stdout.write('\n')
+    for (const text of this.held.splice(0)) console.log(text)
+    // Closing the input is not an answer.
+    return answer === undefined ? undefined : answer.trim().toLowerCase() === 'y'
+  }
+  close = () => this.reader?.close()
+}
+
+function progress(log: (text: string) => void) {
+  return (event: Recorded, state: State) => {
+    const landed = [...state.features.values()].filter((f) => f.status === 'landed').length
+    if (event.type === 'run.started') log('Run ' + event.run + ' on branch ' + event.branch)
+    if (event.type === 'base.checked') log('Checks pass on the starting commit (' + time(event.ms) + ')')
+    if (event.type === 'work.failed') log('↻ ' + event.feature + ': ' + event.kind + ' failed on ' + event.route)
+    if (event.type === 'feature.queued') log('· ' + event.feature + ' is ready to land')
+    if (event.type === 'landing.split') log('÷ ' + event.features.length + ' features fail together (' + event.kind + '). Trying them in halves')
+    if (event.type === 'landing.returned') log('← ' + event.feature + ' goes back to its developer: ' + event.kind)
+    if (event.type === 'landing.landed' && event.features.length) log('✓ ' + event.features.join(', ') + '  [' + landed + '/' + state.features.size + ']')
+    if (event.type === 'feature.failed') log('✗ ' + event.feature + ': ' + event.detail.split('\n')[0])
+  }
+}
+
+async function drive(engine: Engine, screen: Console) {
+  const stop = () => {
+    // A second interrupt ends the process at once. The journal makes that safe too.
+    process.once('SIGINT', () => process.exit(130))
+    screen.log('Stopping. Work in progress is finished and kept. Press Ctrl+C again to stop now.')
+    engine.halt(new Halt('Stopped by the user'))
+    screen.close()
+  }
+  process.once('SIGINT', stop)
+  try {
+    const result = await engine.run()
+    console.log('\n' + render(result))
+    if (result.outcome !== 'complete') {
+      console.log('Continue with: stranded roadmap resume ' + result.run)
+      process.exitCode = 1
+    }
+    return result
+  } finally {
+    process.off('SIGINT', stop)
+    screen.close()
+  }
+}
+
+export async function roadmapMain(args: string[], worker: (config: Config) => Worker) {
+  const [command, ...given] = args
+  if (!command || args.includes('--help')) return console.log(usage)
+  const take = (flag: string, value = true) => {
+    const found: string[] = []
+    for (let i; (i = given.indexOf(flag)) >= 0; ) found.push(given.splice(i, value ? 2 : 1)[1] ?? '')
+    return found
+  }
+  const retry = take('--retry')
+  const json = take('--json', false).length > 0
+  const agents = Number(take('--agents')[0] ?? 0)
+  const screen = new Console()
+  const deps = (config: Config): Deps => ({
+    worker: worker(config), approve: screen.approve, watch: progress((text) => screen.log(text)),
+  })
+  if (command === 'status') {
+    const state = summary(fold(readJournal(file(given[0] ?? latest(false))).events))
+    return console.log(json ? JSON.stringify(state, null, 2) : render(state))
+  }
+  if (command === 'demo') {
+    const repo = temp('stranded-demo-')
+    try {
+      await demoRepository(repo)
+      const count = Number(given[0] ?? 8)
+      if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error('Give a number of features from 1 to 1000')
+      const config = { ...configure(['--repo', repo]), setup: [] }
+      const settings = {
+        ...roadmapSettings(config), agents: agents || count, checks: 4,
+        developer: [['npm', 'test']], landing: [['npm', 'test']],
+      }
+      const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
+      settings.routes = {
+        architect: [{ ...cheap, name: 'cheap', cost: 0.01 }],
+        developer: [{ ...cheap, name: 'cheap', cost: 0.01 }, { ...cheap, name: 'strong', cost: 0.1 }],
+        reviewer: [{ ...cheap, name: 'strong', cost: 0.02 }],
+      }
+      console.log('Sample project, simulated agents and invented prices. The checks, sandbox and Git are real.')
+      const engine = await Engine.start(config, settings, 'Demo', demoFeatures(count), runs, {
+        worker: simulatedWorker({ ms: 1500 }), approve: async () => true, watch: progress(console.log),
+      })
+      await drive(engine, screen)
+      console.log('\n' + (await git(repo, 'log', '--oneline', '--first-parent', '-12', engine.state.branch)))
+    } finally {
+      discard(repo)
+    }
+    return
+  }
+  const config = configure(command === 'resume' ? given.filter((a, i) => i || a.startsWith('--')) : given)
+  const settings = roadmapSettings(config)
+  if (command === 'run') {
+    if (!config.requirement) throw Error(usage)
+    const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)
+    const plan = readRoadmap(readFileSync(path, 'utf8'))
+    await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config)), screen)
+  } else if (command === 'resume') {
+    const run = given[0] && !given[0].startsWith('--') ? given[0] : latest(true)
+    if (!existsSync(file(run))) throw Error('Unknown run ' + run)
+    await drive(Engine.resume(config, settings, run, runs, retry, deps(config)), screen)
+  } else throw Error(usage)
+}

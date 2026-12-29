@@ -22,6 +22,35 @@ const spec = z.strictObject({
 export type Spec = z.infer<typeof spec>
 const commands = z.array(z.array(z.string().min(1)).min(1))
 const gate = z.strictObject({ commands: commands.min(1), maxRetries: z.number().int().min(0).max(10) })
+// A route is one way to run a step. `price` is in USD per million tokens, `cost` a rough USD estimate per call.
+const route = spec.extend({
+  name: name.optional(),
+  cost: z.number().nonnegative().optional(),
+  price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
+})
+export type Route = z.infer<typeof route> & { name: string }
+const roadmap = z.strictObject({
+  agents: z.number().int().min(1).max(1000).default(4),
+  checks: z.number().int().min(1).max(256).default(2),
+  batch: z.number().int().min(1).max(64).default(8),
+  attempts: z.number().int().min(1).max(50).default(6),
+  climbAfter: z.number().int().min(1).max(10).default(2),
+  faults: z.number().int().min(0).max(20).default(5),
+  budgetUsd: z.number().positive().optional(),
+  routes: z
+    .strictObject({
+      architect: z.array(route).min(1).optional(),
+      developer: z.array(route).min(1).optional(),
+      reviewer: z.array(route).min(1).optional(),
+    })
+    .default({}),
+  developer: commands.min(1).optional(),
+  landing: commands.min(1).optional(),
+  // Globs from the repository root that workers must leave alone.
+  protect: z
+    .array(z.string().min(1))
+    .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '.gitattributes', '.gitmodules', 'package.json#scripts']),
+})
 const schema = z.strictObject({
   session: name,
   activeProfile: name,
@@ -30,6 +59,7 @@ const schema = z.strictObject({
   accounts: z.record(name, z.string()),
   setup: commands,
   gates: z.strictObject({ backend: gate, ui: gate, verifier: gate }),
+  roadmap: roadmap.optional(),
 })
 export const usage = 'stranded run [--repo PATH] [--profile NAME] [--merge] "feature"'
 export function configure(args: string[]) {
@@ -126,3 +156,27 @@ export function configure(args: string[]) {
   }
 }
 export type Config = ReturnType<typeof configure>
+
+// Without a roadmap section, use the active profile and the existing gates.
+export function roadmapSettings(config: Config) {
+  const settings = config.roadmap ?? roadmap.parse({})
+  const routes = (role: 'architect' | 'developer' | 'reviewer', fallback: Role): Route[] => {
+    const list = (settings.routes[role] ?? [config.nodes[fallback]]).map((r) => {
+      const given = r as z.infer<typeof route>
+      return { ...given, name: given.name ?? [given.runner, given.model].join('-') }
+    })
+    if (new Set(list.map((r) => r.name)).size !== list.length) throw Error(role + ': give each route its own name')
+    return list
+  }
+  return {
+    ...settings,
+    routes: {
+      architect: routes('architect', 'architect'),
+      developer: routes('developer', 'backend'),
+      reviewer: routes('reviewer', 'verifier'),
+    },
+    developer: settings.developer ?? config.gates.backend.commands,
+    landing: settings.landing ?? config.gates.verifier.commands,
+  }
+}
+export type Settings = ReturnType<typeof roadmapSettings>

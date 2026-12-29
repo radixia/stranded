@@ -11,7 +11,9 @@ const files = {}
 for (const file of [
   'pipeline.ts', 'tsconfig.json', 'package-lock.json', '.env.example', 'start-herdr.sh',
   'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts',
-  'src/strands-coder.ts', 'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs',
+  'src/strands-coder.ts',
+  ...['model', 'journal', 'state', 'checkout', 'engine', 'simulate', 'cli'].map((name) => `src/roadmap/${name}.ts`),
+  'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs',
 ]) files[file] = read(file)
 
 const manifest = JSON.parse(read('package.json'))

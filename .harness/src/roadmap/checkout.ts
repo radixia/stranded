@@ -1,0 +1,142 @@
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { git } from '../git.js'
+
+// Hundreds of commits at once would trigger housekeeping in the shared object store.
+export const g = (cwd: string, ...args: string[]) =>
+  git(cwd, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args)
+const lines = (text: string) => text.split('\0').filter(Boolean)
+
+export class Limit {
+  private used = 0
+  private readonly waiting: (() => void)[] = []
+  constructor(private readonly size: number) {}
+  async run<T>(action: () => Promise<T>) {
+    if (this.used >= this.size) await new Promise<void>((r) => this.waiting.push(r))
+    else this.used++
+    try {
+      return await action()
+    } finally {
+      const next = this.waiting.shift()
+      if (next) next()
+      else this.used--
+    }
+  }
+}
+
+// Detached worktrees under one folder per run, so that a restart can find and remove its own leftovers.
+export class Checkouts {
+  readonly root: string
+  private readonly registry = new Limit(1)
+  private count = 0
+  constructor(
+    readonly repo: string,
+    run: string,
+  ) {
+    this.root = join(homedir(), '.codex', 'worktrees', 'stranded-' + run)
+  }
+  async use<T>(label: string, sha: string, action: (cwd: string) => Promise<T>) {
+    const parent = join(this.root, ++this.count + '-' + label)
+    const path = join(parent, basename(this.repo))
+    await this.registry.run(async () => {
+      mkdirSync(parent, { recursive: true })
+      await g(this.repo, 'worktree', 'add', '--detach', path, sha)
+    })
+    try {
+      return await action(realpathSync(path))
+    } finally {
+      await this.remove(path)
+    }
+  }
+  private async remove(path: string) {
+    await this.registry.run(async () => {
+      try {
+        await g(this.repo, 'worktree', 'remove', '--force', path)
+        rmdirSync(join(path, '..'))
+      } catch {
+        console.warn('Check temporary worktree:', path)
+      }
+    })
+  }
+  // Only call while holding the run's lock: everything below the root then belongs to a dead process.
+  async clear() {
+    if (existsSync(this.root)) {
+      const root = realpathSync(this.root)
+      for (const line of lines(await g(this.repo, 'worktree', 'list', '--porcelain', '-z')))
+        if (line.startsWith('worktree ' + root + '/'))
+          await g(this.repo, 'worktree', 'remove', '--force', '--force', line.slice(9)).catch(() => {})
+      rmSync(root, { recursive: true, force: true })
+      await g(this.repo, 'worktree', 'prune')
+    }
+  }
+  close() {
+    try {
+      if (existsSync(this.root) && !readdirSync(this.root).length) rmdirSync(this.root)
+    } catch {}
+  }
+}
+
+export class Conflict extends Error {
+  constructor(readonly files: string[]) {
+    super('Conflicting changes in ' + files.join(', '))
+  }
+}
+// On a conflict the merge stays open in the checkout, for a developer to resolve or the caller to abort.
+export async function merge(cwd: string, revision: string, message: string) {
+  try {
+    await g(cwd, 'merge', '--no-ff', '--no-edit', '-m', message, revision)
+  } catch (error) {
+    const files = lines(await g(cwd, 'diff', '--name-only', '--diff-filter=U', '-z'))
+    if (files.length) throw new Conflict(files)
+    throw error
+  }
+}
+export const isAncestor = async (cwd: string, older: string, newer: string) =>
+  (await g(cwd, 'merge-base', older, newer)) === older
+
+// Commit whatever a worker left behind, including a merge it finished.
+export async function record(cwd: string, message: string) {
+  await g(cwd, 'add', '--all')
+  const staged = lines(await g(cwd, 'diff', '--cached', '--name-only', '-z'))
+  const secret = staged.find((f) => /(^|\/)\.env(?:$|\.(?!example$))/.test(f))
+  if (secret && (await g(cwd, 'diff', '--cached', '--name-only', '--diff-filter=d', '--', secret)))
+    throw Error('Refusing to commit the environment file ' + secret)
+  const merging = await g(cwd, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD').then(() => true, () => false)
+  if (staged.length || merging) await g(cwd, 'commit', '--no-verify', '-m', message)
+  return g(cwd, 'rev-parse', '--verify', 'HEAD')
+}
+export function unresolved(cwd: string, files: string[]) {
+  return files.filter((file) => {
+    const path = join(cwd, file)
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return false
+    return /^(?:<{7}|>{7}) /m.test(readFileSync(path, 'latin1'))
+  })
+}
+
+// Files that judge the work, or that a person approved. A `package.json#scripts` entry protects existing scripts.
+export async function forbidden(cwd: string, before: string, after: string, protect: string[], own: string) {
+  const patterns = protect.filter((p) => p !== 'package.json#scripts').map((p) => ':(top,glob)' + p)
+  const changed = patterns.length
+    ? lines(await g(cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ...patterns))
+    : []
+  const bad = changed.filter((file) => file !== own)
+  if (protect.includes('package.json#scripts')) {
+    const manifests = await g(
+      cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ':(top,glob)**/package.json',
+    )
+    const scripts = async (sha: string, file: string) => {
+      const source = await g(cwd, 'show', sha + ':' + file).catch(() => '{}')
+      try {
+        return (JSON.parse(source).scripts ?? {}) as Record<string, unknown>
+      } catch {
+        return {}
+      }
+    }
+    for (const file of lines(manifests)) {
+      const [old, now] = [await scripts(before, file), await scripts(after, file)]
+      for (const name of Object.keys(old)) if (old[name] !== now[name]) bad.push(file + ' script "' + name + '"')
+    }
+  }
+  return bad
+}
