@@ -587,10 +587,10 @@ export class Engine {
       this.background(this.trial(lane, group)).catch(() => {})
       await this.until(() => !!lane.candidate || !!lane.outcome)
       if (lane.candidate) continue
-      // Only possible for the second half of a split, when the first half conflicts with it.
+      // The second half of a split can conflict with the first. Otherwise the comparison was wrong, and
+      // combine() has corrected it, so the next look finds a conflict there.
       lanes.pop()
-      if (!planned) throw Error('Cannot combine ' + group.map((f) => f.id).join(', '))
-      next.splice(lanes.length, 1)
+      if (planned) next.splice(lanes.length, 1)
     }
   }
 
@@ -706,6 +706,7 @@ export class Engine {
         if (!(error instanceof Conflict)) throw error
         // It merges with the tip but not with this group. It stays in the queue for the next round.
         await g(cwd, 'merge', '--abort')
+        this.compared.set((await head(cwd)) + f.revision, error.files)
       }
     }
     return taken

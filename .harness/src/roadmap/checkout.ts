@@ -95,18 +95,24 @@ export async function merge(cwd: string, revision: string, message: string, opti
   }
 }
 // Which files two commits would conflict in, without a checkout. Needs Git 2.38 or later.
-export const conflicts = (repo: string, ours: string, theirs: string, options: string[] = []) =>
-  new Promise<string[]>((resolve, reject) =>
-    execFile(
-      'git', [...options, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs],
-      { cwd: repo, env: environment(), maxBuffer: 8 * 1024 * 1024 },
-      (error, stdout) => {
-        if (!error) return resolve([])
-        if (error.code === 1) return resolve(lines(stdout).slice(1))
-        reject(Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + error.message.slice(-500)))
-      },
-    ),
+// Since 2.41, Git can take the merge rules from our commit, as a real merge does. Before, it takes them
+// from the user's checkout, so only the real merge has the last word.
+let attributes = true
+export async function conflicts(repo: string, ours: string, theirs: string, options: string[] = []): Promise<string[]> {
+  const source = attributes ? ['--attr-source=' + ours] : []
+  const args = [...options, ...source, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs]
+  const { error, stdout, stderr } = await new Promise<{ error: Error & { code?: unknown } | null; stdout: string; stderr: string }>((resolve) =>
+    execFile('git', args, { cwd: repo, env: environment(), maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) =>
+      resolve({ error, stdout, stderr })),
   )
+  if (!error) return []
+  if (error.code === 1) return lines(stdout).slice(1)
+  if (attributes && /unknown option.*attr-source/.test(stderr)) {
+    attributes = false
+    return conflicts(repo, ours, theirs, options)
+  }
+  throw Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + error.message.slice(-500))
+}
 export const isAncestor = async (cwd: string, older: string, newer: string) =>
   (await g(cwd, 'merge-base', older, newer)) === older
 
