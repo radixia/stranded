@@ -442,13 +442,18 @@ test('the worker refuses to start where no write sandbox works', async () => {
   const bin = temp()
   try {
     for (const tool of ['bwrap', 'sandbox-exec']) writeFileSync(join(bin, tool), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/agentcore/worker.ts'], {
+    // The macOS tool has a fixed path, but it cannot start inside another sandbox.
+    const outer = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)(deny file-write* (subpath "/private/nowhere"))'] : []
+    const [file, ...args] = [...outer, process.execPath, '--import', 'tsx', 'src/agentcore/worker.ts']
+    const child = spawn(file, args, {
       cwd: dir, env: { ...process.env, PATH: bin + ':' + process.env.PATH, STRANDED_WORKER_PORT: '0' }, stdio: 'pipe',
     })
     children.push(child)
     let output = ''
     child.stdout.on('data', (chunk) => (output += chunk))
-    assert.equal(await new Promise((resolve) => child.once('exit', resolve)), 1)
+    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000)
+    assert.equal(await new Promise((resolve) => child.once('exit', resolve)), 1, output)
+    clearTimeout(timer)
     assert.equal(output, '')
   } finally {
     discard(bin)
