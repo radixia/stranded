@@ -60,8 +60,11 @@ test('only one of several processes opens a journal', { timeout: 60_000 }, async
     let bad = 0
     for (let round = 0; round < 3; round++) {
       const file = join(root, 'r' + round, 'journal.jsonl'); mkdirSync(join(root, 'r' + round))
-      const code = "import('" + join(import.meta.dirname, '../src/roadmap/journal.ts') + "').then(({Journal})=>{while(Date.now()<" + (Date.now() + 2000) + ");try{Journal.open('" + file + "');console.log('OPEN')}catch(e){console.log('no')};setTimeout(()=>{},1000)})"
-      const outs = await Promise.all([1, 2, 3].map(() => new Promise<string>((r) => { const p = spawn(process.execPath, ['--import', 'tsx', '-e', code], { cwd: join(import.meta.dirname, '..') }); let o = ''; p.stdout.on('data', (d) => (o += d)); p.stderr.on('data', (d) => (o += d)); p.on('close', () => r(o)) })))
+      const code = "import('" + join(import.meta.dirname, '../src/roadmap/journal.ts') + "').then(({Journal})=>{while(Date.now()<" + (Date.now() + 2000) + ");try{Journal.open('" + file + "');console.log('OPEN')}catch(e){console.log('no')};process.stdin.resume()})"
+      // All of them stay alive until the last one has answered, however slow the machine is.
+      const all = [1, 2, 3].map(() => spawn(process.execPath, ['--import', 'tsx', '-e', code], { cwd: join(import.meta.dirname, '..') }))
+      const outs = await Promise.all(all.map((p) => new Promise<string>((r) => { let o = ''; p.stdout.on('data', (d) => { o += d; r(o) }); p.stderr.on('data', (d) => (o += d)); p.on('close', () => r(o)) })))
+      for (const p of all) p.kill()
       if (outs.filter((o) => o.includes('OPEN')).length !== 1) { bad++; console.log('# G1', JSON.stringify(outs)) }
     }
     assert.equal(bad, 0, bad + ' of 3 rounds had several writers')
