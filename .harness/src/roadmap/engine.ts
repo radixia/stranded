@@ -351,7 +351,12 @@ export class Engine {
       this.halt(new Halt('The spending limit of $' + budgetUsd + ' is reached'))
       throw this.halted
     }
-    return [...state.active.values()].reduce((sum, s) => sum + (this.reserved(s) ?? 0), 0) <= left
+    const active = [...state.active.values()]
+    // The estimate may be far too low. Start with two calls per route and allow four more for every one
+    // that has shown its price. That holds 200 agents back for three rounds of calls, and never stops them.
+    const same = active.filter((s) => s.role === role && s.route === route.name).length
+    if (same >= 2 + 4 * (state.scores[role + ':' + route.name]?.priced ?? 0)) return false
+    return active.reduce((sum, s) => sum + (this.reserved(s) ?? 0), 0) <= left
   }
   // The settings may no longer know the route of a call that was cut off, so the journal keeps the amount.
   private reserved({ role, route, cost }: { role: StepRole; route: string; cost?: number }) {
@@ -359,7 +364,8 @@ export class Engine {
     return now === undefined ? cost : Math.max(now, cost ?? 0)
   }
   // What to reserve for a call. An average would let hundreds of calls start on the strength of a cheap
-  // one. A single call that costs more than the estimate and every call before it can still cross the limit.
+  // one. The limit can still be crossed by the calls in flight, by as much as each of them costs more than
+  // it reserved: ten calls that reserved $1 and cost $3 can end $20 above it.
   private price(role: StepRole, name: string) {
     const cost = this.settings.routes[role].find((r) => r.name === name)?.cost
     const most = this.state.scores[role + ':' + name]?.most

@@ -198,3 +198,57 @@ test('a step that could cost as much as the most expensive one does not start ab
   }) })).run()
   assert.deepEqual([r.outcome, calls, r.spentUsd], ['paused', 1, 7])
 }))
+
+// Runs architect calls only, with the given price for each, and counts what overlaps.
+async function spending(s: Setup, count: number, cost: (call: number) => number) {
+  const running = new Set<number>()
+  let calls = 0, most = 0, dear = 0, seen = false
+  const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
+    const call = ++calls
+    running.add(call)
+    most = Math.max(most, running.size)
+    // Calls that turn out dearer than anything before, and that started before anyone could know.
+    if (cost(call) > cost(1) && !seen) dear++
+    await new Promise((r) => setTimeout(r, 150 + (call % 7) * 20))
+    running.delete(call)
+    if (cost(call) > cost(1)) seen = true
+    return { ...(await normal(role, route, cwd, prompt, features)), usage: paid(cost(call)) }
+  })
+  const features = Array.from({ length: count }, (_, i) => one('f' + i))
+  const r = await (await start(s, features, { worker, approve: () => new Promise((r) => setTimeout(r, 20_000, undefined)) })).run()
+  return { r, calls, most, dear }
+}
+test('an estimate that is three times too low does not multiply the limit', { timeout: 60_000 }, () => product(async (s) => {
+  Object.assign(s.settings, { budgetUsd: 20, agents: 200 })
+  const { r, calls } = await spending(s, 40, () => 3)
+  assert.equal(r.outcome, 'paused')
+  // Two calls start on the estimate of $1. The first to end shows $3, and from then on every call reserves
+  // that. So 6 calls fit under $20, and never a seventh.
+  assert.equal(calls, 6)
+  assert.equal(r.spentUsd, 18)
+}))
+test('when prices rise late, only calls already in flight can cross the limit', { timeout: 60_000 }, () => product(async (s) => {
+  Object.assign(s.settings, { budgetUsd: 60, agents: 200 })
+  const { r, dear } = await spending(s, 80, (call) => (call <= 30 ? 1 : 4))
+  assert.equal(r.outcome, 'paused')
+  assert.ok(dear > 0 && dear <= 30)
+  assert.ok(r.spentUsd <= 60 + dear * 3, 'spent $' + r.spentUsd + ' with ' + dear + ' calls in flight at the rise')
+}))
+test('a limit does not hold back hundreds of agents for long', { timeout: 60_000 }, () => product(async (s) => {
+  Object.assign(s.settings, { budgetUsd: 10_000, agents: 200 })
+  const reached: number[] = []
+  let running = 0, calls = 0
+  const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
+    calls++
+    reached.push(++running)
+    await new Promise((r) => setTimeout(r, 1000))
+    running--
+    return { ...(await normal(role, route, cwd, prompt, features)), usage: paid(1) }
+  })
+  let decided = 0
+  const features = Array.from({ length: 200 }, (_, i) => one('f' + i))
+  await (await start(s, features, { worker, approve: async () => { while (calls < 200) await new Promise((r) => setTimeout(r, 50)); return decided++ ? undefined : false } })).run()
+  assert.deepEqual([reached[0], Math.max(...reached.slice(0, 2))], [1, 2])
+  // 2 calls, then up to 10, then up to 50, then everything that is left.
+  assert.ok(Math.max(...reached) > 100, 'most at once: ' + Math.max(...reached))
+}))

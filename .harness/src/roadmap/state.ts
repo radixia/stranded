@@ -67,6 +67,8 @@ export type Score = {
   spent: number
   // The most expensive call so far, including failed ones.
   most: number
+  // Finished calls that say something about the price. A refused call does not.
+  priced: number
 }
 export type State = {
   run: string
@@ -119,7 +121,7 @@ export function fold(events: Recorded[]) {
 }
 
 const score = (state: State, route: string) =>
-  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0, most: 0 })
+  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0, most: 0, priced: 0 })
 
 const leave = (f: FeatureState, at: number) => {
   f.queuedMs += at - (f.queuedAt ?? at)
@@ -184,6 +186,7 @@ export function apply(state: State, event: Recorded) {
       if (step && event.cost !== undefined) {
         const s = score(state, step.role + ':' + step.route)
         s.most = Math.max(s.most, event.cost)
+        if (!event.error || (event.usage && event.cost)) s.priced++
         if (!event.error) {
           s.calls++
           s.spent += event.cost
@@ -321,7 +324,7 @@ export const settled = (state: State) =>
 export type Priced = { name: string; cost?: number }
 // Expected price of a passing result when starting at each route and climbing after a failure.
 // Unknown pass rates start at one half, so the cheapest route goes first until it proves poor.
-export function choose(state: { scores: Record<string, Omit<Score, 'most'>> }, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
+export function choose(state: { scores: Record<string, Omit<Score, 'most' | 'priced'>> }, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
   let first = 0
   routes.forEach((r, i) => {
     if ((failures[r.name] ?? 0) >= climbAfter) first = Math.min(i + 1, routes.length - 1)
