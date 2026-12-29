@@ -225,3 +225,9 @@ for (const where of ['an agent', 'Git'])
       process.env.PATH = PATH
     }
   }))
+
+test('developer checks that already fail stop the run before any paid step', () => product(async (s) => {
+  s.settings.developer = [['node', '--test'], ['sh', '-c', 'echo linter missing; false']]
+  const engine = await start(s, [one('a')], { worker: async () => assert.fail('No agent may run') })
+  await assert.rejects(engine.run(), /fail before any change[^]*linter missing/)
+}))

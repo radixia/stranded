@@ -231,7 +231,9 @@ export class Engine {
     await this.checkouts.use('base', this.state.base, async (cwd) => {
       try {
         await this.install(cwd)
-        await this.commands(cwd, this.settings.landing)
+        const { landing, developer } = this.settings
+        const known = new Set(landing.map((argv) => JSON.stringify(argv)))
+        await this.commands(cwd, [...landing, ...developer.filter((argv) => !known.has(JSON.stringify(argv)))])
         await clean(cwd, this.state.base)
       } catch (error) {
         throw Error('The checks fail before any change, so nothing was started.\n' + excerpt(error))
