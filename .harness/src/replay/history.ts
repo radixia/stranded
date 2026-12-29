@@ -32,6 +32,8 @@ const slug = (text: string, n: number) =>
   ('f' + String(n).padStart(3, '0') + '-' + text.toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, 56).replace(/-+$/, '')
 const split = (text: string) => text.split('\0').filter(Boolean)
 
+const declaration = /\b(?:function|class|interface|type|const|let|enum|def|struct|trait|func)\s+\*?\s*([A-Za-z_$][\w$]*)/
+
 // One change per first-parent commit: a squashed or a merged pull request, or a direct commit.
 export async function history(repo: string, start: string, end: string, s: Settings): Promise<History> {
   const commits = (await git(repo, 'rev-list', '--first-parent', '--reverse', start + '..' + end)).split('\n').filter(Boolean)
@@ -49,6 +51,10 @@ export async function history(repo: string, start: string, end: string, s: Setti
   const byCommit = new Map<string, string>()
   const madeBy = new Map<string, string>()
   const ignored: string[] = []
+  const declared = new Map<string, string>()
+  const exported = new Map<string, string>()
+  const exists = (name: string, file?: string) =>
+    git(repo, 'grep', '-qwF', '-e', name, start, '--', ...(file ? [':(top,literal)' + file] : product(s))).then(() => true, () => false)
   const signature = RegExp(s.interface)
   for (const commit of commits) {
     const range = [commit + '^1', commit]
@@ -93,6 +99,26 @@ export async function history(repo: string, start: string, end: string, s: Setti
       }
     }
     const diff = (await git(repo, 'diff', '-U0', '--no-renames', ...range, '--', ...product(s))).split('\n')
+    // It also needs whoever first declared a name that its new lines use.
+    let file = ''
+    const declares: [string, string, boolean][] = []
+    for (const line of diff) {
+      if (line.startsWith('+++ ')) file = line.slice(6)
+      if (!/^\+(?!\+\+)/.test(line)) continue
+      const code = line.slice(1).replace(/(?:^|\s)(?:\/\/|\/?\*).*$/, '')
+      for (const [word] of code.matchAll(/[A-Za-z_$][\w$]*/g)) {
+        const by = declared.get(file + '\0' + word) ?? exported.get(word)
+        if (by) needs.add(by)
+      }
+      const [, name] = code.match(declaration) ?? []
+      if (name) declares.push([file, name, /^\s*export\b/.test(code)])
+    }
+    for (const [where, name, open] of declares) {
+      if (!(await exists(name, where))) declared.set(where + '\0' + name, declared.get(where + '\0' + name) ?? id)
+      // Short names are often used for something else in another file.
+      if (open && name.length >= 6 && !(await exists(name))) exported.set(name, exported.get(name) ?? id)
+    }
+    needs.delete(id)
     const before = new Set(diff.filter((l) => /^-(?!--)/.test(l)).map((l) => l.slice(1).trim()))
     const names = new Set(diff.filter((l) => /^\+(?!\+\+)/.test(l)).map((l) => l.slice(1).match(signature)?.[0].trim())
       .filter((l): l is string => !!l && !before.has(l)).map((l) => l.replace(/\s*\{?\s*$/, '').slice(0, 300)))

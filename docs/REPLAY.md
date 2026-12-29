@@ -49,8 +49,9 @@ npm --prefix .harness run replay -- prepare --repo ../product --from 2026-01-01 
 ```
 
 - **Features.** One per commit on the main branch, so a squashed or merged pull request is one feature. Releases, documentation, test-only changes and changes that were reverted in the period are left out and counted.
-- **Dependencies.** A feature depends on the one that last changed a line it replaces, or that created or moved a file it touches.
+- **Dependencies.** A feature depends on each one that last changed a line it replaces, that created or moved a file it touches, or that first declared a name its new code uses.
 - **Hidden tests** fail at the start commit and pass at the end commit, every time they are run. **Regression tests** pass at both. Every other test is left out and counted with its reason. Both ends run in the test environment of the end commit.
+- **Large features.** The report lists changes of more than 1,000 lines. These are often the merge of a long-lived branch. Split them by hand, or leave them out with `omit`.
 - **Builders' folder.** The files of the start commit in a new repository with one commit, plus `docs/replay/roadmap.yaml` and the specifications. It holds no later objects, dates, remote or commit hashes.
 
 The specifications are **drafts**. They hold the original message, without links and references, the public names and the files a change adds or moves. Lines that quote a hidden test are left out. A person completes each draft without copying from the tests, removes the draft line and commits. `replay -- check ../builders` lists the remaining drafts. A person still approves every specification when the roadmap starts.
@@ -62,7 +63,7 @@ npm --prefix .harness run replay -- rehearse --repo ../product --from 2026-01-01
   --settings replay.yaml --public ../builders --out ../rehearsal
 ```
 
-A scripted developer applies each original change through the real engine, with hundreds in progress at once and no model calls. Scoring that result shows how much is lost in ordering and joining the changes alone. It is a test of the engine and of the derived dependencies. It is never a score for Stranded.
+Set `rehearsal` in the settings to a command that builds the project, or broken code will land. A scripted developer applies each original change through the real engine, with hundreds in progress at once and no model calls. Scoring that result shows how much is lost in ordering and joining the changes alone. Where changes overlap, the script resolves them mechanically, worse than a model would. It is a test of the engine and of the derived dependencies. It is never a score for Stranded.
 
 ## 4. Scorer: score
 

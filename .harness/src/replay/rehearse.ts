@@ -30,18 +30,17 @@ export async function rehearse(source: string, folder: string, out: string, feat
   // A file as the original history would have it with exactly these changes: redo them in the original
   // order. Where one is missing in between, keep both sides. A model would do better than that.
   const rebuild = async (cwd: string, id: string, file: string) => {
-    let text: string | undefined
-    let first = true
-    for (const f of features.filter((f) => f.files.includes(file) && (f.id === id || existsSync(join(cwd, specFile(f.id)))))) {
+    const changes = features.filter((f) => f.files.includes(file))
+    let text = await show(changes[0].commit + '^1', file)
+    for (const f of changes.filter((f) => f.id === id || existsSync(join(cwd, specFile(f.id))))) {
       const [before, after] = [await show(f.commit + '^1', file), await show(f.commit, file)]
-      if (first || text === before) text = after
+      if (text === before) text = after
       else if (text !== undefined && before !== undefined && after !== undefined) {
         const names = ['ours', 'base', 'theirs'].map((n) => join(patches, n + randomUUID()))
         ;[text, before, after].forEach((part, i) => writeFileSync(names[i], part))
         text = await raw(cwd, ['merge-file', '-p', '--union', ...names])
         guessed.add(id)
       }
-      first = false
     }
     if (text === undefined) rmSync(join(cwd, file), { force: true })
     else writeFileSync(join(cwd, file), text)
@@ -80,7 +79,7 @@ export async function rehearse(source: string, folder: string, out: string, feat
     return {
       outcome, detail, branch, landed, total, minutes: Math.round(elapsedMs / 6000) / 10, peakAgents,
       overlapping: overlaps.size, guessed: guessed.size,
-      notLanded: ends.filter((f) => f.status !== 'landed').map((f) => f.id + ': ' + f.status + ' ' + (f.detail ?? '').slice(-200)),
+      notLanded: ends.filter((f) => f.status !== 'landed').map((f) => f.id + ': ' + f.status + ' ' + (f.detail ?? '').slice(0, 1500)),
     }
   } finally {
     discard(patches)

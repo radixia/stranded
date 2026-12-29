@@ -26,6 +26,9 @@ npm --prefix .harness ci --ignore-scripts
 | Install the harness, select a profile and run the CLI | [Quickstart](QUICKSTART.md) |
 | Build a list of approved features in one run | [Roadmap guide](QUICKSTART.md#build-a-roadmap) · [Example file](docs/examples/roadmap.yaml) |
 | Run agent steps in AWS | [AgentCore guide](.harness/agentcore/README.md) |
+| Prepare the AWS account | [AWS account](docs/AWS_ACCOUNT.md) |
+| Replay a period of a real repository and score the result | [Replay guide](docs/REPLAY.md) |
+| Compare accepted changes per person before and after | [Throughput guide](docs/MEASURE_THROUGHPUT.md) |
 | Track milestones and acceptance criteria | [Implementation plan](docs/IMPLEMENTATION_PLAN.md) |
 | Create requirements, record decisions and track issues | [Project workflow and templates](docs/PROJECT_WORKFLOW.md) |
 | Understand the graph, Git revisions, runners and sandbox | [Technical design](docs/architecture/TECHNICAL_DESIGN.md) |

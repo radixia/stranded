@@ -4,7 +4,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { discard, temp } from '../src/process.js'
-import { anonymous } from '../src/replay/history.js'
+import { parse } from 'yaml'
+import { settings as schema } from '../src/replay/tree.js'
+import { anonymous, history } from '../src/replay/history.js'
 import { fileOf, forged, readResults } from '../src/replay/results.js'
 import { keygen, open, seal } from '../src/replay/seal.js'
 
@@ -60,15 +62,18 @@ fileMinutes: 0.1
 files: ['test/*.test.mjs']
 skip: ['^release']
 `
+// Scoring needs bubblewrap, so whatever judges a commit is tested on Linux only.
+const judged = (name: string, action: () => void) =>
+  test(name, { skip: process.platform !== 'linux' && 'replays are scored on Linux' }, action)
 let start = ''
 let middle = ''
 let end = ''
 let report: Record<string, any> = {}
 before(() => {
+  keygen(at('k'))
+  if (process.platform !== 'linux') return
   mkdirSync(repo)
   g(repo, 'init', '--quiet', '-b', 'main')
-  const count = join(root, 'count')
-  writeFileSync(count, '')
   start = commit('start', {
     'package.json': '{"type":"module"}', 'src/a.mjs': 'export const one = () => 1\n',
     'test/a.test.mjs': spec('a', "test('one', () => assert.equal(m.one(), 1))"),
@@ -94,7 +99,6 @@ before(() => {
     'test/c.test.mjs': spec('version', "test('version', () => assert.equal(m.v, 2))"),
     'test/flaky.test.mjs': `import { test } from 'node:test'\nimport { appendFileSync, readFileSync } from 'node:fs'\ntest('flaky', () => { if (Math.random() < 2) throw Error('always here') })\n`,
   })
-  keygen(at('k'))
   writeFileSync(at('settings.yaml'), settings)
   day = 1
   const from = new Date(Date.UTC(2026, 0, 2)).toISOString().slice(0, 10) + 'T13:00:00Z'
@@ -105,7 +109,7 @@ before(() => {
 })
 after(() => discard(root))
 
-test('the report counts features, skipped changes and every excluded test', () => {
+judged('the report counts features, skipped changes and every excluded test', () => {
   assert.deepEqual(report, {
     features: 3, withoutDescription: 2, withheldLines: 1, longestChain: 2, over1000Lines: [],
     skipped: { 'documentation, build or configuration only': 1, 'matches a skip pattern': 1, 'reverted in the same period': 2, 'tests only': 1 },
@@ -114,7 +118,7 @@ test('the report counts features, skipped changes and every excluded test', () =
   })
 })
 
-test('the builders get the start commit, the roadmap and drafts, and nothing of what came later', () => {
+judged('the builders get the start commit, the roadmap and drafts, and nothing of what came later', () => {
   const folder = at('public')
   assert.equal(g(folder, 'rev-list', '--all', '--count'), '1')
   assert.equal(g(folder, 'remote'), '')
@@ -135,7 +139,7 @@ test('the builders get the start commit, the roadmap and drafts, and nothing of 
   assert.match(out, /3 drafts left/)
 })
 
-test('a rehearsal lands the real changes through the engine, and scores as the end commit', () => {
+judged('a rehearsal lands the real changes through the engine, and scores as the end commit', () => {
   const { code, out } = cli('rehearse', '--repo', repo, '--from', '2026-01-02T13:00:00Z', '--to', '2026-03-01', '--settings', at('settings.yaml'),
     '--public', at('public'), '--out', at('rehearsal'))
   assert.equal(code, 0, out)
@@ -144,7 +148,7 @@ test('a rehearsal lands the real changes through the engine, and scores as the e
   assert.equal(totals(at('rehearsal'), branch).hidden.passed, 2)
 })
 
-test('the ruler: none at the start, some in the middle, all at the end', () => {
+judged('the ruler: none at the start, some in the middle, all at the end', () => {
   const at = (rev: string) => {
     const { hidden, regression } = totals(repo, rev)
     return [hidden.passed, hidden.total, regression.passed, regression.total]
@@ -164,11 +168,11 @@ const result = (name: string, files: Record<string, string>, change = (_: string
   g(path, 'commit', '--quiet', '-m', name)
   return path
 }
-test('work done by the builders counts', () => {
+judged('work done by the builders counts', () => {
   const path = result('honest', { 'src/a.mjs': 'export const one = () => 1\nexport const two = () => 2\n', 'src/b.mjs': 'export const b = () => 2\n' })
   assert.deepEqual(totals(path).hidden, { passed: 2, total: 2, percent: 100 })
 })
-test('an endless loop costs only the test file that meets it', () => {
+judged('an endless loop costs only the test file that meets it', () => {
   const found = totals(result('loop', { 'src/a.mjs': 'export const one = () => { for (;;); }\n', 'src/b.mjs': 'export const b = () => 2\n' }))
   assert.deepEqual([found.hidden.passed, found.regression.passed, found.filesWithoutReport], [1, 0, 1])
 })
@@ -190,14 +194,14 @@ for (const [name, files, change] of [
     symlinkSync(at('outside'), join(path, 'test'))
   }],
 ] as [string, Record<string, string>, ((path: string) => void)?][])
-  test('no hidden test passes through ' + name, () => {
+  judged('no hidden test passes through ' + name, () => {
     const found = totals(result(name.replaceAll(' ', '-'), files, change))
     assert.equal(found.hidden.passed, 0)
     if (name.startsWith('a patched')) assert.ok(found.tamperedFiles > 0)
     if (name.startsWith('a link')) assert.deepEqual(readdirSync(at('outside')), [])
   })
 
-test('tested code cannot read the key or reach the network', () => {
+judged('tested code cannot read the key or reach the network', () => {
   const probe = (code: string) => `let ok = false\ntry { ${code} } catch {}\nexport const one = () => (ok ? 1 : 0)\n`
   const open = totals(result('control', { 'src/a.mjs': probe("(await import('node:fs')).readFileSync('/etc/passwd'); ok = true") }))
   assert.equal(open.regression.passed, 1)
@@ -207,7 +211,7 @@ test('tested code cannot read the key or reach the network', () => {
   assert.equal(net.regression.passed, 0)
 })
 
-test('scoring prints totals only, also when it fails, and counts the attempts', () => {
+judged('scoring prints totals only, also when it fails, and counts the attempts', () => {
   const { out } = score(repo, end)
   assert.deepEqual(Object.keys(JSON.parse(out)), ['commit', 'hidden', 'regression', 'filesWithoutReport', 'tamperedFiles', 'attempts'])
   assert.ok(JSON.parse(out).attempts > 1)
@@ -220,7 +224,26 @@ test('scoring prints totals only, also when it fails, and counts the attempts', 
   assert.match(readFileSync(at('why'), 'utf8'), /authenticate/)
 })
 
-test('a report that does not name the test files is refused', () => {
+test('a feature waits for the one that declared a name it uses', async () => {
+  const path = at('names')
+  mkdirSync(path)
+  g(path, 'init', '--quiet', '-b', 'main')
+  const save = (message: string, files: Record<string, string>) => {
+    write(path, files)
+    g(path, 'add', '--all')
+    g(path, 'commit', '--quiet', '-m', message)
+    return g(path, 'rev-parse', 'HEAD')
+  }
+  const from = save('start', { 'src/a.js': 'const known = 1\n\n\n', 'src/b.js': '\n' })
+  save('declares', { 'src/a.js': 'const known = 1\n\n\nexport const helperName = 2\nconst local = 3\n' })
+  save('uses the export elsewhere', { 'src/b.js': '\nhelperName()\n' })
+  save('only mentions it', { 'src/c.js': '// helperName and local\nlocal()\nknown()\n' })
+  const to = save('uses the local name in its file', { 'src/a.js': 'const known = 1\nlocal()\n\nexport const helperName = 2\nconst local = 3\n' })
+  const { features } = await history(path, from, to, schema.parse(parse(settings)))
+  assert.deepEqual(features.map((f) => f.dependsOn), [[], ['f001-declares'], [], ['f001-declares']])
+})
+
+judged('a report that does not name the test files is refused', () => {
   writeFileSync(at('junit.yaml'), settings.replace('{node-reporter}', 'junit').replace('format: jest', 'format: junit'))
   const { code, out } = cli('prepare', '--repo', repo, '--from', '2026-01-02T13:00:00Z', '--to', '2026-03-01', '--settings', at('junit.yaml'),
     '--key', at('k.pub'), '--out', at('refused'), '--sealed', at('refused.sealed'))
