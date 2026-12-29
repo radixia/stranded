@@ -79,9 +79,15 @@ export class Checkouts {
   }
 }
 
+// File names for a prompt or a message. Some runners pass the prompt as one argument, which has a maximum length.
+export function some(files: string[]) {
+  let size = 0
+  const shown = files.filter((file) => (size += Buffer.byteLength(file) + 2) <= 4000)
+  return shown.join(', ') + (shown.length < files.length ? ' and ' + (files.length - shown.length) + ' more' : '')
+}
 export class Conflict extends Error {
   constructor(readonly files: string[]) {
-    super('Conflicting changes in ' + files.join(', '))
+    super('Conflicting changes in ' + some(files))
   }
 }
 // On a conflict the merge stays open in the checkout, for a developer to resolve or the caller to abort.

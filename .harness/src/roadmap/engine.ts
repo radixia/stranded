@@ -8,7 +8,7 @@ import { baseline, clean, head, locked, promote } from '../git.js'
 import { StepError, isolated, redact } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
-import { Checkouts, Conflict, Limit, conflicts, forbidden, g, isAncestor, keepLanded, merge, record, unresolved } from './checkout.js'
+import { Checkouts, Conflict, Limit, conflicts, forbidden, g, isAncestor, keepLanded, merge, record, some, unresolved } from './checkout.js'
 import { Journal } from './journal.js'
 import { hidden, plain, sha256, specFile, type Feature } from './model.js'
 import {
@@ -456,7 +456,7 @@ export class Engine {
             // Workers cannot write Git metadata inside the sandbox. This proves it for every runner.
             if ((await head(cwd)) !== before) throw fatal('A worker changed Git metadata for ' + f.id)
             const left = unresolved(cwd, marked)
-            if (left.length) throw new Rejection('conflict', 'Conflict markers remain in ' + left.join(', '))
+            if (left.length) throw new Rejection('conflict', 'Conflict markers remain in ' + some(left))
             const revision = await record(cwd, 'feat(' + f.id + '): ' + f.title).catch((error) => {
               throw full(error) ? error : new Rejection('guard', excerpt(error))
             })
@@ -468,7 +468,7 @@ export class Engine {
           const bad = await forbidden(cwd, base, revision, settings.protect, spec)
           if (bad.length)
             throw new Rejection(
-              'guard', 'These are protected and must go back to how they were: ' + bad.join(', '),
+              'guard', 'These are protected and must go back to how they were: ' + some(bad),
               await this.keepPatch(f, cwd, base, revision, bad.map((file) => file.split(' script "')[0])),
             )
           if ((await g(cwd, 'show', revision + ':' + spec)) !== f.text)
@@ -497,13 +497,13 @@ export class Engine {
   private brief(f: FeatureState, spec: string, marked: string[], silent: string[]) {
     return [
       'Read ' + spec + ' and implement it completely, with tests. Leave Git operations and running the checks to the controller.',
-      'Do not edit the specification or these protected files: ' + this.settings.protect.join(', ') + '.',
+      'Do not edit the specification or these protected files: ' + some(this.settings.protect) + '.',
       marked.length
-        ? 'Other features landed first. Merge conflict markers are open in ' + marked.join(', ') +
-          '. Resolve them so that both sides keep working.'
+        ? 'Other features landed first. Merge conflict markers are open in ' + some(marked) +
+          '. Find every line that starts with <<<<<<< and resolve them so that both sides keep working.'
         : '',
       silent.length
-        ? 'These files conflicted as a whole and are now as the other features left them: ' + silent.join(', ') +
+        ? 'These files conflicted as a whole and are now as the other features left them: ' + some(silent) +
           '. Apply your part again without undoing theirs.'
         : '',
       f.feedback ? 'The last attempt was not accepted. Correct the problem. ' + data + f.feedback : '',
@@ -541,7 +541,7 @@ export class Engine {
         'Review this ' + what + ' against ' + specs + '. Verify every acceptance criterion' +
           (what === 'feature' ? '.' : ' and that the features work together.'),
         resolved.length
-          ? 'It resolves conflicts with features that landed before, in ' + resolved.slice(0, 50).join(', ') +
+          ? 'It resolves conflicts with features that landed before, in ' + some(resolved) +
             '. Verify that nothing of theirs was lost.'
           : '',
         flaky

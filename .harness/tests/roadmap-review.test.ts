@@ -231,3 +231,30 @@ test('developer checks that already fail stop the run before any paid step', () 
   const engine = await start(s, [one('a')], { worker: async () => assert.fail('No agent may run') })
   await assert.rejects(engine.run(), /fail before any change[^]*linter missing/)
 }))
+
+test('conflicts in very many files keep every prompt small', { timeout: 120_000 }, () => product(async (s) => {
+  const folder = 'src/' + 'long-folder-name-'.repeat(8)
+  const names = Array.from({ length: 1300 }, (_, i) => folder + '/file-' + i + '.txt')
+  mkdirSync(join(s.repo, folder))
+  // Half of them conflict with marks, the others as a whole.
+  for (const [i, name] of names.entries()) writeFileSync(join(s.repo, name), i % 2 ? 'base\n' : 'base\0')
+  await git(s.repo, 'add', '.')
+  await git(s.repo, 'commit', '-q', '-m', 'Many files')
+  let arrived = 0, open!: () => void
+  const both = new Promise<void>((r) => (open = r))
+  const prompts: string[] = []
+  const r = await (await start(s, [one('a'), one('b')], { worker: async (role, route, cwd, prompt, features) => {
+    prompts.push(prompt)
+    if (role === 'developer') {
+      for (const [i, name] of names.entries()) writeFileSync(join(cwd, name), features[0] + (i % 2 ? '\n' : '\0'))
+      if (++arrived === 2) open()
+      await both
+    }
+    return simulatedWorker({ poor: 0 })(role, route, cwd, prompt, features)
+  } })).run()
+  assert.equal(r.landed, 2, r.detail)
+  assert.equal(r.returns, 1)
+  assert.ok(prompts.some((p) => p.includes('conflict markers') && p.includes('more')))
+  const longest = Math.max(...prompts.map((p) => Buffer.byteLength(p)))
+  assert.ok(longest < 30_000, 'a prompt of ' + longest + ' bytes')
+}))
