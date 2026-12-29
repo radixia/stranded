@@ -1,6 +1,8 @@
 import type { Feature } from './model.js'
 
 export type Usage = { inputTokens: number; outputTokens: number; costUsd?: number }
+// Where the cost of a call comes from: its runner, its tokens and a price, or only the `cost` in the settings.
+export type Source = 'reported' | 'computed' | 'estimated'
 export type Kind = 'checks' | 'review' | 'guard' | 'conflict'
 export type StepRole = 'architect' | 'developer' | 'reviewer'
 // The version of the journal format. Raise it when an older reader would misunderstand a new journal.
@@ -11,7 +13,7 @@ export type Event =
   | { type: 'run.resumed'; cut: number; unpriced?: number; agents?: number }
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
-  | { type: 'step.finished'; step: number; ms: number; cost?: number; usage?: Usage; error?: string }
+  | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string }
   | { type: 'spec.proposed'; feature: string; text: string; sha: string }
   | { type: 'spec.asked'; feature: string }
   | { type: 'spec.decided'; feature: string; sha: string; approved: boolean }
@@ -67,8 +69,9 @@ export type Score = {
   spent: number
   // The most expensive call so far, including failed ones.
   most: number
-  // Finished calls that say something about the price. A refused call does not.
+  // Finished calls with a measured cost, and those booked at the estimate. A refused call is neither.
   priced: number
+  estimated: number
 }
 export type State = {
   run: string
@@ -87,6 +90,8 @@ export type State = {
   spent: number
   // Agent calls whose price nobody reported. Never shown as free.
   unpriced: number
+  // The part of `spent` that nobody measured.
+  estimated: { steps: number; usd: number }
   scores: Record<string, Score>
   landings: number
   splits: number
@@ -121,7 +126,7 @@ export function fold(events: Recorded[]) {
 }
 
 const score = (state: State, route: string) =>
-  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0, most: 0, priced: 0 })
+  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0, most: 0, priced: 0, estimated: 0 })
 
 const leave = (f: FeatureState, at: number) => {
   f.queuedMs += at - (f.queuedAt ?? at)
@@ -152,7 +157,7 @@ export function apply(state: State, event: Recorded) {
     case 'run.started':
       Object.assign(state, {
         run: event.run, name: event.name, base: event.base, branch: event.branch, merge: event.merge,
-        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0,
+        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0, estimated: { steps: 0, usd: 0 },
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
         passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0, agents: event.agents,
         features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0, queuedMs: 0 }])),
@@ -164,6 +169,8 @@ export function apply(state: State, event: Recorded) {
       for (const f of state.features.values()) if (f.queuedAt) f.queuedAt += event.at - previous
       // Calls that a crash cut off may have been billed.
       state.spent += event.cut
+      state.estimated.steps += state.active.size - (event.unpriced ?? 0)
+      state.estimated.usd += event.cut
       state.unpriced += event.unpriced ?? 0
       state.active.clear()
       delete state.asked
@@ -186,7 +193,13 @@ export function apply(state: State, event: Recorded) {
       if (step && event.cost !== undefined) {
         const s = score(state, step.role + ':' + step.route)
         s.most = Math.max(s.most, event.cost)
-        if (!event.error || (event.usage && event.cost)) s.priced++
+        // Journals from before this was recorded cannot tell, unless the runner gave the amount.
+        const source = event.source ?? (event.usage?.costUsd === undefined ? 'estimated' : 'reported')
+        if (source === 'estimated') {
+          state.estimated.steps++
+          state.estimated.usd += event.cost
+          if (!event.error) s.estimated++
+        } else if (!event.error || event.cost) s.priced++
         if (!event.error) {
           s.calls++
           s.spent += event.cost
@@ -324,7 +337,7 @@ export const settled = (state: State) =>
 export type Priced = { name: string; cost?: number }
 // Expected price of a passing result when starting at each route and climbing after a failure.
 // Unknown pass rates start at one half, so the cheapest route goes first until it proves poor.
-export function choose(state: { scores: Record<string, Omit<Score, 'most' | 'priced'>> }, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
+export function choose(state: { scores: Record<string, Omit<Score, 'most' | 'priced' | 'estimated'>> }, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
   let first = 0
   routes.forEach((r, i) => {
     if ((failures[r.name] ?? 0) >= climbAfter) first = Math.min(i + 1, routes.length - 1)
@@ -398,6 +411,8 @@ export function summary(state: State) {
     flakyChecks: state.flaky,
     spentUsd: Number(state.spent.toFixed(4)),
     unpricedSteps: state.unpriced,
+    estimatedSteps: state.estimated.steps,
+    estimatedUsd: Number(state.estimated.usd.toFixed(4)),
     costPerLandedUsd: state.unpriced || !waits.length ? null : Number((state.spent / waits.length).toFixed(4)),
     routes: state.scores,
     features: features.map((f) => ({

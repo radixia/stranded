@@ -47,7 +47,8 @@ export function render(s: Summary) {
         .filter(([n]) => n).map(([n, what]) => ', ' + n + ' ' + what).join(''),
     'Time ' + time(s.elapsedMs) + ', of which waiting for people ' + time(s.humanMs) + '. Peak ' + s.peakAgents +
       ' agents. ' + s.agentSteps + ' agent steps. ' + (s.agentSteps && s.unpricedSteps === s.agentSteps ? 'Cost unknown'
-        : 'Cost $' + s.spentUsd.toFixed(2) + (s.unpricedSteps ? ' plus ' + s.unpricedSteps + ' steps of unknown cost' : '')),
+        : 'Cost $' + s.spentUsd.toFixed(2) +
+          (s.estimatedSteps ? ', of which $' + s.estimatedUsd.toFixed(2) + ' for ' + s.estimatedSteps + ' steps is only your estimate' : '') + (s.unpricedSteps ? ' plus ' + s.unpricedSteps + ' steps of unknown cost' : '')),
     ...(s.landed
       ? [
           'Cost per landed feature ' + (s.costPerLandedUsd === null ? 'unknown' : '$' + s.costPerLandedUsd.toFixed(2)),

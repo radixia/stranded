@@ -236,19 +236,58 @@ test('when prices rise late, only calls already in flight can cross the limit', 
 }))
 test('a limit does not hold back hundreds of agents for long', { timeout: 60_000 }, () => product(async (s) => {
   Object.assign(s.settings, { budgetUsd: 10_000, agents: 200 })
-  const reached: number[] = []
-  let running = 0, calls = 0
+  // Each wave ends only when all of it runs, so a slower start than this never finishes.
+  const waves = [2, 10, 50, 138]
+  let running = 0, calls = 0, most = 0
+  const full = waves.map(() => { let open!: () => void; const all = new Promise<void>((r) => (open = r)); return { open, all } })
   const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
-    calls++
-    reached.push(++running)
-    await new Promise((r) => setTimeout(r, 1000))
+    let wave = 0
+    for (let n = calls++; wave < waves.length && n >= waves[wave]; wave++) n -= waves[wave]
+    most = Math.max(most, ++running)
+    if (calls === waves.slice(0, wave + 1).reduce((a, b) => a + b, 0)) full[wave]?.open()
+    await full[wave]?.all
     running--
     return { ...(await normal(role, route, cwd, prompt, features)), usage: paid(1) }
   })
-  let decided = 0
   const features = Array.from({ length: 200 }, (_, i) => one('f' + i))
-  await (await start(s, features, { worker, approve: async () => { while (calls < 200) await new Promise((r) => setTimeout(r, 50)); return decided++ ? undefined : false } })).run()
-  assert.deepEqual([reached[0], Math.max(...reached.slice(0, 2))], [1, 2])
-  // 2 calls, then up to 10, then up to 50, then everything that is left.
-  assert.ok(Math.max(...reached) > 100, 'most at once: ' + Math.max(...reached))
+  await (await start(s, features, { worker, approve: async () => { while (calls < 200) await new Promise((r) => setTimeout(r, 50)); return undefined } })).run()
+  assert.equal(calls, 200)
+  assert.ok(most >= 138, 'most at once: ' + most)
+}))
+test('the report tells estimates apart from measured cost', { timeout: 60_000 }, () => product(async (s) => {
+  s.settings.budgetUsd = 100
+  s.settings.agents = 1
+  s.settings.routes.architect[0].price = { input: 1000, output: 0 }
+  const normal = simulatedWorker({ poor: 0 })
+  const worker: Deps['worker'] = async (role, ...rest) => {
+    const { output } = await normal(role, ...rest)
+    // Tokens with a price are computed, tokens without one and no usage at all are not.
+    if (role === 'architect') return { output, usage: { inputTokens: 2000, outputTokens: 1 } }
+    if (role === 'developer') return { output, usage: { inputTokens: 2000, outputTokens: 1 } }
+    return { output }
+  }
+  const r = await (await start(s, [one('a')], { worker })).run()
+  assert.equal(r.landed, 1, r.detail)
+  assert.deepEqual(events(s, r.run).flatMap((e) => (e.type === 'step.finished' ? [[e.cost, e.source]] : [])),
+    [[2, 'computed'], [1, 'estimated'], [1, 'estimated'], [1, 'estimated']])
+  assert.deepEqual([r.spentUsd, r.estimatedSteps, r.estimatedUsd], [5, 3, 3])
+  assert.deepEqual([r.routes['architect:cheap'].priced, r.routes['reviewer:strong'].priced], [1, 0])
+  assert.match(render(r), /Cost \$5\.00, of which \$3\.00 for 3 steps is only your estimate/)
+}))
+test('a route that never reports its cost still gets to run many calls at once', { timeout: 60_000 }, () => product(async (s) => {
+  Object.assign(s.settings, { budgetUsd: 1000, agents: 50 })
+  let running = 0, most = 0, calls = 0
+  const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
+    calls++
+    most = Math.max(most, ++running)
+    await new Promise((r) => setTimeout(r, 500))
+    running--
+    return { output: (await normal(role, route, cwd, prompt, features)).output }
+  })
+  const r = await (await start(s, Array.from({ length: 50 }, (_, i) => one('f' + i)), {
+    worker, approve: async () => { while (calls < 50) await new Promise((r) => setTimeout(r, 50)); return undefined },
+  })).run()
+  assert.equal(calls, 50)
+  assert.ok(most > 20, 'most at once: ' + most)
+  assert.equal(r.estimatedUsd, 50)
 }))
