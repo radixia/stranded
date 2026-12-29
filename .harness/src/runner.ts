@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { dir, type Config, type Role, type Spec } from './config.js'
-import { runStrands } from './strands-coder.js'
+import { runStrands, type StepResult } from './strands-coder.js'
 import { discard, environment, fenced, run, temp, type Job } from './process.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
@@ -39,7 +39,7 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
         spec.planMode ? 'plan' : writable ? 'acceptEdits' : 'default',
         '--settings',
         JSON.stringify(settings),
-        ...(interactive ? [] : ['-p']),
+        ...(interactive ? [] : ['-p', '--output-format', 'json']),
         prompt,
       ]
     }
@@ -64,12 +64,12 @@ const paneResponse = z.object({ result: z.object({ root_pane: z.object({ pane_id
 
 // Wait for this specific interactive process to finish. Pane scrollback can contain
 // previous results and the prompt itself, neither of which is a verdict.
-async function interactive(job: Job, session: string, role: Role, answer: string) {
+async function interactive(job: Job, session: string, label: string, answer?: string) {
   const control = temp('stranded-pane-')
   const herdr = (...args: string[]) =>
     run({ cwd: dir, env: environment(), argv: ['herdr', '--session', session, ...args] }, 30_000)
   try {
-    const created = await herdr('workspace', 'create', '--cwd', job.cwd, '--label', 'stranded-' + role)
+    const created = await herdr('workspace', 'create', '--cwd', job.cwd, '--label', 'stranded-' + label)
     const pane = paneResponse.parse(JSON.parse(created)).result.root_pane.pane_id
     const script = join(control, 'launch.sh')
     const status = join(control, 'status')
@@ -92,15 +92,15 @@ async function interactive(job: Job, session: string, role: Role, answer: string
       ].join('\n'),
       { mode: 0o700 },
     )
-    console.log('Herdr', session, pane, '— finish the ' + role + ' session and exit the CLI to continue.')
+    console.log('Herdr', session, pane, '— finish the ' + label + ' session and exit the CLI to continue.')
     await herdr('pane', 'run', pane, quote(script))
     const end = Date.now() + 3_600_000
     while (!existsSync(status)) {
       if (Date.now() > end) throw Error('Herdr session timed out')
       await sleep(500)
     }
-    if (readFileSync(status, 'utf8').trim() !== '0') throw Error(role + ' CLI failed in Herdr')
-    if (role === 'ui' || role === 'backend') return ''
+    if (readFileSync(status, 'utf8').trim() !== '0') throw Error(label + ' CLI failed in Herdr')
+    if (!answer) return ''
     const stat = lstatSync(answer, { throwIfNoEntry: false })
     if (!stat?.isFile() || stat.size > 262144) throw Error('Missing or invalid response file: ' + answer)
     return readFileSync(answer, 'utf8').trim()
@@ -109,10 +109,55 @@ async function interactive(job: Job, session: string, role: Role, answer: string
   }
 }
 
-export async function executeStep(config: Config, role: Role, cwd: string, prompt: string) {
-  const spec = config.nodes[role]
-  const writable = role === 'backend' || role === 'ui'
-  if (spec.runner === 'strands') return runStrands(spec, cwd, prompt, writable)
+// Claude's JSON envelope carries the same final text as its plain output, plus token counts and cost.
+// Output without an envelope is the answer itself. An envelope we cannot read must not pass for one.
+const count = z.number().int().min(0)
+const envelope = z.object({
+  type: z.literal('result'),
+  is_error: z.boolean(),
+  result: z.string(),
+  total_cost_usd: z.number().min(0).optional().catch(undefined),
+  usage: z
+    .object({
+      input_tokens: count,
+      output_tokens: count,
+      cache_creation_input_tokens: count.default(0),
+      cache_read_input_tokens: count.default(0),
+    })
+    .optional()
+    .catch(undefined),
+})
+export function claudeResult(raw: string): StepResult {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { output: raw }
+  }
+  if ((parsed as { type?: unknown } | null)?.type !== 'result') return { output: raw }
+  const { data } = envelope.safeParse(parsed)
+  if (!data) throw Error('claude\n' + raw.slice(-2000))
+  if (data.is_error) throw Error('claude\n' + data.result.slice(-2000))
+  const { usage } = data
+  return {
+    output: data.result.trim(),
+    usage: usage && {
+      inputTokens: usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens,
+      outputTokens: usage.output_tokens,
+      costUsd: data.total_cost_usd,
+    },
+  }
+}
+
+export type Step = { label: string; spec: Spec; writable: boolean }
+export async function runStep(
+  config: Pick<Config, 'accounts' | 'session' | 'agentcore'>,
+  { label, spec, writable }: Step,
+  cwd: string,
+  prompt: string,
+): Promise<StepResult> {
+  if (spec.runner === 'strands')
+    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region })
   const scratch = temp()
   try {
     const responseDir = join(scratch, 'response')
@@ -149,8 +194,15 @@ export async function executeStep(config: Config, role: Role, cwd: string, promp
       copyLogin(process.env.CODEX_HOME || join(homedir(), '.codex'), job.env.CODEX_HOME, ['auth.json'])
       if (process.env.OPENAI_API_KEY) job.env.CODEX_API_KEY = process.env.OPENAI_API_KEY
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
-    return isPane ? await interactive(job, config.session, role, answer) : await run(job)
+    if (isPane) return { output: await interactive(job, config.session, label, writable ? undefined : answer) }
+    const output = await run(job)
+    return spec.cli === 'claude' ? claudeResult(output) : { output }
   } finally {
     discard(scratch)
   }
+}
+
+export async function executeStep(config: Config, role: Role, cwd: string, prompt: string) {
+  const writable = role === 'backend' || role === 'ui'
+  return (await runStep(config, { label: role, spec: config.nodes[role], writable }, cwd, prompt)).output
 }
