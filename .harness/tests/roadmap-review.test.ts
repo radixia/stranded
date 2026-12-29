@@ -3,9 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { git } from '../src/git.js'
 import { StepError } from '../src/process.js'
 import { Halt } from '../src/roadmap/engine.js'
+import { Console } from '../src/roadmap/cli.js'
+import type { FeatureState } from '../src/roadmap/state.js'
 import { simulatedWorker } from '../src/roadmap/simulate.js'
 import { but, events, everyTipPassed, one, product, start } from './roadmap-setup.js'
 
@@ -159,3 +162,40 @@ test('protected files do not stop a feature that adds an ordinary script', () =>
   }) })).run()
   assert.equal(r.landed, 1, r.features[0].detail)
 }))
+
+test('only an answer given after a specification is shown approves it', async () => {
+  const input = new PassThrough()
+  const shown: string[] = []
+  const { log } = console
+  const { write } = process.stdout
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const f = (id: string) => ({ ...one(id), text: 'Text of ' + id }) as unknown as FeatureState
+  console.log = (text: string) => { shown.push(text) }
+  // The test runner writes to the same stream, so hide only the question.
+  process.stdout.write = ((chunk: unknown, ...rest: []) => /^(Approve|\n$)/.test(String(chunk)) || write.call(process.stdout, chunk as string, ...rest)) as typeof write
+  const screen = new Console(input)
+  try {
+    input.write('y\n')
+    let answer: unknown = 'none'
+    const first = screen.approve(f('a')).then((given) => (answer = given))
+    await wait(400)
+    assert.deepEqual([shown.length, answer], [1, 'none'], 'typed before the question')
+    // One answer, and one for a question that nobody has seen.
+    input.write('y\ny\n')
+    assert.equal(await first, true)
+    answer = 'none'
+    const second = screen.approve(f('b')).then((given) => (answer = given))
+    await wait(400)
+    assert.deepEqual([shown.length, answer], [2, 'none'], 'typed ahead')
+    input.write('n\n')
+    assert.equal(await second, false)
+    const third = screen.approve(f('c'))
+    input.write('y\n')
+    input.end()
+    assert.equal(await third, undefined, 'closed input approves nothing')
+  } finally {
+    console.log = log
+    process.stdout.write = write
+    screen.close()
+  }
+})

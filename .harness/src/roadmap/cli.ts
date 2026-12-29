@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface, type Interface } from 'node:readline'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { configure, dir, roadmapSettings, type Config } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
@@ -73,7 +74,8 @@ export function render(s: Summary) {
 }
 
 // Reads answers line by line, and holds progress messages back while a question is open.
-class Console {
+export class Console {
+  constructor(private readonly input: NodeJS.ReadableStream = process.stdin) {}
   private readonly lines: string[] = []
   private readonly held: string[] = []
   private reader?: Interface
@@ -85,10 +87,13 @@ class Console {
   }
   approve = async (f: FeatureState) => {
     if (!this.reader) {
-      this.reader = createInterface({ input: process.stdin })
+      this.reader = createInterface({ input: this.input })
       this.reader.on('line', (line) => (this.lines.push(line), this.asking?.()))
       this.reader.on('close', () => ((this.closed = true), this.asking?.()))
     }
+    // Lines that arrived earlier answer a text nobody had seen. Let the terminal deliver them, then drop them.
+    await sleep(100)
+    this.lines.length = 0
     console.log('\n--- ' + f.id + ': ' + f.title + '\n' + f.text + '\n---')
     process.stdout.write('Approve this specification? [y/N] ')
     while (!this.lines.length && !this.closed) await new Promise<void>((r) => (this.asking = r))
