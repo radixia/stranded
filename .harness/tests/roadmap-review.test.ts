@@ -68,3 +68,36 @@ test('a review of a single feature that runs out of turns goes back to the devel
     assert.equal(r.landed, 1, r.detail)
     assert.ok(developers >= 3)
   }))
+
+test('a throttled model gets fewer calls at once and fails no feature, while others succeed', { timeout: 90_000 }, () =>
+  product(async (s) => {
+    Object.assign(s.settings, { agents: 24, faults: 2 })
+    let open = 0, refused = 0
+    const calls: number[] = []
+    const ids = Array.from({ length: 24 }, (_, i) => 'f' + i)
+    const r = await (await start(s, ids.map((id) => one(id)), { backoffMs: 40, worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+      calls.push(++open)
+      try {
+        if (open > 6) {
+          refused++
+          await new Promise((r) => setTimeout(r, 20))
+          throw Object.assign(new StepError('429 too many requests'), { kind: 'throttled' as const, retryAfterMs: 30, usage: { inputTokens: 0, outputTokens: 0 } })
+        }
+        await new Promise((r) => setTimeout(r, 400))
+        return await normal(role, route, cwd, prompt, features)
+      } finally { open-- }
+    }) })).run()
+    assert.deepEqual([r.landed, r.failed], [24, 0], r.features.find((f) => f.detail)?.detail)
+    // The first burst is refused. After that, few calls are.
+    assert.ok(refused < 45, refused + ' refused calls')
+    assert.ok(calls.slice(-12).every((n) => n <= 12), calls.join())
+    assert.equal(r.spentUsd, 24 * 3 + r.landings, 'a refused call that used nothing costs nothing')
+  }))
+test('a model that only throttles pauses the run', { timeout: 60_000 }, () =>
+  product(async (s) => {
+    s.settings.faults = 2
+    const r = await (await start(s, [one('a')], { worker: but('developer', async () => {
+      throw Object.assign(new StepError('429'), { kind: 'throttled' as const })
+    }) })).run()
+    assert.deepEqual([r.outcome, r.failed], ['paused', 0])
+  }))

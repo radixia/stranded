@@ -56,6 +56,8 @@ type Lane = {
   // Something below it did not land, so it never will.
   dropped?: boolean
 }
+// How many calls one model accepts at once. `cut` is the first call made after the last reduction.
+type Pace = { used: number; most: number; calls: number; cut: number }
 type Trial = { commit?: string; failure?: Rejection }
 const always = () => true
 const excerpt = (error: unknown) => plain(error instanceof Error ? error.message : String(error)).slice(-2000)
@@ -67,6 +69,7 @@ export class Engine {
   private readonly agents: Limit
   private readonly checks: Limit
   private readonly slots: Limit
+  private readonly paces = new Map<string, Pace>()
   private readonly people = new Limit(1)
   private waiters: (() => void)[] = []
   private halted?: Error
@@ -241,8 +244,8 @@ export class Engine {
         await this.wait(fault)
       }
   }
-  private wait(fault: number) {
-    const ms = Math.min((this.deps.backoffMs ?? 2000) * 2 ** fault, 300_000) * (0.5 + Math.random() / 2)
+  private wait(fault: number, atLeast = 0) {
+    const ms = Math.min(atLeast, 3_600_000) + Math.min((this.deps.backoffMs ?? 2000) * 2 ** fault, 300_000) * (0.5 + Math.random() / 2)
     return Promise.race([sleep(ms), this.stopped])
   }
   // Ctrl+C reaches child processes too. Give the signal a moment, so that their end is not taken for a failure.
@@ -260,7 +263,13 @@ export class Engine {
   // One agent call: route it, count it, price it, and wait out temporary faults.
   private async step(role: StepRole, route: Route, cwd: string, prompt: string, features: string[], lane?: Lane) {
     let succeeded = -1
+    const model = [route.runner, route.cli, route.provider, route.model, route.account].join()
+    const pace = this.paces.get(model) ?? { used: 0, most: Infinity, calls: 0, cut: 0 }
+    this.paces.set(model, pace)
     for (let fault = 0; ; fault++) {
+      while (pace.used >= pace.most) await this.until(() => pace.used < pace.most)
+      const together = ++pace.used
+      const call = ++pace.calls
       const failure = await this.agents.run(async () => {
         // Nothing may be awaited between the last look and the start, or two steps could take the same money.
         const go = () => !!lane?.dropped || this.fits(role, route)
@@ -272,9 +281,12 @@ export class Engine {
         const begin = Date.now()
         const cost = (usage?: Usage) =>
           usage?.costUsd ??
-          (usage && route.price
-            ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6
-            : route.cost)
+          // Nothing was used, for example because the call was refused outright.
+          (usage && !usage.inputTokens && !usage.outputTokens
+            ? 0
+            : usage && route.price
+              ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6
+              : route.cost)
         try {
           const { output, usage } = await this.deps.worker(role, route, cwd, prompt, features)
           this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: cost(usage), usage })
@@ -285,7 +297,15 @@ export class Engine {
           this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: cost(usage), usage, error: excerpt(error) })
           return { error }
         }
+      }).finally(() => {
+        pace.used--
+        this.wake()
       })
+      const refusal = 'error' in failure && failure.error instanceof StepError && failure.error.kind === 'throttled' ? failure.error : undefined
+      // Halve once for a whole burst of refusals, then grow by about one for every full round that works.
+      if ('output' in failure) pace.most += 1 / pace.most
+      else if (refusal && call >= pace.cut)
+        Object.assign(pace, { most: Math.max(1, Math.floor(Math.min(pace.most, together) / 2)), cut: pace.calls + 1 })
       if ('output' in failure) return failure.output!
       await this.pause()
       const problem = excerpt(failure.error)
@@ -298,10 +318,13 @@ export class Engine {
       if (fault >= this.settings.faults) {
         const message = route.name + ' failed ' + (fault + 1) + ' times in a row: ' + problem
         // If nothing else worked meanwhile, the service is down. Pause instead of failing every feature.
-        if (this.succeeded === succeeded || role === 'reviewer') throw new Halt(message)
-        throw Error(message)
+        // A refusal while calls to the same model are running only means that they take up its capacity.
+        if ((this.succeeded === succeeded && !(refusal && pace.used)) || (role === 'reviewer' && !refusal)) throw new Halt(message)
+        if (!refusal) throw Error(message)
+        fault = 0
+        succeeded = this.succeeded
       }
-      await this.wait(fault)
+      await this.wait(fault, refusal?.retryAfterMs)
       if (this.halted) throw this.halted
     }
   }
