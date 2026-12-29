@@ -49,6 +49,8 @@ export const roadmap = z.strictObject({
   agents: z.number().int().min(1).max(1000).default(4),
   checks: z.number().int().min(1).max(256).default(2),
   batch: z.number().int().min(1).max(64).default(8),
+  // Combined commits checked at once, each built on the one before. Each needs its own checkout, setup and checks.
+  lanes: z.number().int().min(1).max(16).default(1),
   attempts: z.number().int().min(1).max(50).default(6),
   climbAfter: z.number().int().min(1).max(10).default(2),
   faults: z.number().int().min(0).max(20).default(5),

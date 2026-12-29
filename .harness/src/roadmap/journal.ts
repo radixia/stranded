@@ -1,7 +1,7 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { hold } from '../git.js'
-import type { Event, Recorded } from './state.js'
+import { format, type Event, type Recorded } from './state.js'
 
 export function readJournal(file: string) {
   const text = readFileSync(file, 'utf8')
@@ -17,6 +17,10 @@ export function readJournal(file: string) {
     if (event.seq !== index + 1) throw Error('Missing journal entry before line ' + (index + 1) + ': ' + file)
     return event
   })
+  const [first] = events
+  // Guessing what a newer format means could land something twice.
+  if (first?.type === 'run.started' && first.v !== undefined && !(first.v <= format))
+    throw Error('This run was written by a newer Stranded, in journal format ' + first.v + '. This version reads up to ' + format + '. Update the harness to open ' + file)
   return { events, bytes: Buffer.byteLength(whole) }
 }
 

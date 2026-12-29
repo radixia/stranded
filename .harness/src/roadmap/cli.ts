@@ -8,7 +8,7 @@ import { Engine, Halt, type Deps, type Worker } from './engine.js'
 import { readJournal } from './journal.js'
 import { plain, readRoadmap } from './model.js'
 import { demoFeatures, demoRepository, simulatedWorker } from './simulate.js'
-import { fold, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
+import { fold, longestChain, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
 
 export const usage = `stranded roadmap run FILE [--merge] [--repo PATH] [--profile NAME]
 stranded roadmap resume [RUN] [--retry FEATURE]
@@ -30,6 +30,10 @@ function latest(open: boolean) {
   return found
 }
 
+const chainLine = (chain: string[], total: number) =>
+  'Longest chain of dependencies: ' + chain.length + ' of ' + total + ' features' +
+  (chain.length > 1 ? ', which can only land one after the other: ' + (chain.length > 8 ? [...chain.slice(0, 4), '…', ...chain.slice(-3)] : chain).join(' → ') : '')
+
 export function render(s: Summary) {
   const left = s.total - s.landed - s.failed - s.rejected - s.blocked
   const lines = [
@@ -40,11 +44,29 @@ export function render(s: Summary) {
     'Time ' + time(s.elapsedMs) + ', of which waiting for people ' + time(s.humanMs) + '. Peak ' + s.peakAgents +
       ' agents. ' + s.agentSteps + ' agent steps. ' + (s.agentSteps && s.unpricedSteps === s.agentSteps ? 'Cost unknown'
         : 'Cost $' + s.spentUsd.toFixed(2) + (s.unpricedSteps ? ' plus ' + s.unpricedSteps + ' steps of unknown cost' : '')),
+    ...(s.landed
+      ? [
+          'Cost per landed feature ' + (s.costPerLandedUsd === null ? 'unknown' : '$' + s.costPerLandedUsd.toFixed(2)),
+          'Time in the landing queue: median ' + time(s.queue.medianMs) + ', 90% within ' + time(s.queue.p90Ms) + ', longest ' +
+            time(s.queue.maxMs) + '. Something was waiting to land for ' + Math.round(s.queue.share * 100) + '% of the run',
+        ]
+      : []),
+    ...(s.landingChecks
+      ? [
+          s.landingChecks + ' landing checks, ' + s.discardedChecks + ' discarded because an earlier candidate failed' +
+            (s.discardedReviews ? ', with ' + s.discardedReviews + ' paid reviews' : ''),
+        ]
+      : []),
+    ...(s.idleForDependenciesMs ? ['Free agents while features waited for others to land: ' + time(s.idleForDependenciesMs) + ' of agent time'] : []),
+    chainLine(s.longestChain, s.total),
     'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
   ]
   for (const f of s.features)
     if (['failed', 'rejected', 'blocked'].includes(f.status))
       lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + plain(f.detail).split('\n')[0].slice(0, 160) : ''))
+  const flaky = Object.entries(s.flakyChecks)
+  if (flaky.length)
+    lines.push('Unreliable checks, which failed and then passed on the same commit:', ...flaky.map(([command, n]) => '  ' + n + ' × ' + plain(command).split('\n')[0].slice(0, 160)))
   const patches = s.features.filter((f) => f.patch)
   if (patches.length) lines.push('Refused changes to protected files, for you to decide on:', ...patches.map((f) => '  ' + f.patch))
   return lines.join('\n')
@@ -88,6 +110,8 @@ function progress(log: (text: string) => void) {
     if (event.type === 'work.failed') log('↻ ' + event.feature + ': ' + event.kind + ' failed on ' + event.route)
     if (event.type === 'feature.queued') log('· ' + event.feature + ' is ready to land')
     if (event.type === 'landing.split') log('÷ ' + event.features.length + ' features fail together (' + event.kind + '). Trying them in halves')
+    if (event.type === 'check.flaky') log('? ' + plain(event.command).split('\n')[0].slice(0, 160) + ' failed and then passed on the same commit (' + event.features.join(', ') + ')')
+    if (event.type === 'landing.discarded') log('× ' + event.features.join(', ') + ' will be checked again, because an earlier candidate failed')
     if (event.type === 'landing.returned') log('← ' + event.feature + ' goes back to its developer: ' + event.kind)
     if (event.type === 'landing.landed' && event.features.length) log('✓ ' + event.features.join(', ') + '  [' + landed + '/' + state.features.size + ']')
     if (event.type === 'feature.failed') log('✗ ' + event.feature + ': ' + event.detail.split('\n')[0])
@@ -172,6 +196,7 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
     if (!config.requirement) throw Error(usage)
     const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)
     const plan = readRoadmap(readFileSync(path, 'utf8'))
+    console.log(chainLine(longestChain(plan.features), plan.features.length))
     await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config)), screen)
   } else if (command === 'resume') {
     const run = config.requirement || latest(true)
