@@ -24,6 +24,8 @@ export function readJournal(file: string) {
   return { events, bytes: Buffer.byteLength(whole) }
 }
 
+// Garbage collection would close the lock of a journal that nothing refers to, and let a second writer in.
+const held = new Set<Journal>()
 // One writer, and every event is on disk before the controller acts on it.
 export class Journal {
   private broken = false
@@ -45,7 +47,9 @@ export class Journal {
       const dir = openSync(dirname(file), 'r')
       fsyncSync(dir)
       closeSync(dir)
-      return { journal: new Journal(file, fd, release, events.length, bytes), events }
+      const journal = new Journal(file, fd, release, events.length, bytes)
+      held.add(journal)
+      return { journal, events }
     } catch (error) {
       release()
       throw error
@@ -69,6 +73,7 @@ export class Journal {
     return recorded
   }
   close() {
+    held.delete(this)
     closeSync(this.fd)
     this.release()
   }
