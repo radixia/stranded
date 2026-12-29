@@ -1,0 +1,147 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { inspect } from 'node:util'
+import { environment, isolated, redact, run, temp, discard } from '../src/process.js'
+
+// Run an action with exactly these network variables, whatever this machine uses.
+async function network(set: Record<string, string>, action: () => unknown) {
+  const saved = { ...process.env }
+  for (const name of Object.keys(process.env))
+    if (/proxy|cert|_ca|cafile|cainfo/i.test(name)) delete process.env[name]
+  Object.assign(process.env, set)
+  try {
+    await action()
+  } finally {
+    for (const name of Object.keys(process.env)) delete process.env[name]
+    Object.assign(process.env, saved)
+  }
+}
+
+test('children receive the proxy and certificate variables that are set, and no others', async () => {
+  const set = {
+    HTTP_PROXY: 'http://proxy.invalid:1',
+    https_proxy: 'http://proxy.invalid:2',
+    ALL_PROXY: 'socks5://proxy.invalid:3',
+    NO_PROXY: 'localhost',
+    NODE_EXTRA_CA_CERTS: '/ca.pem',
+    SSL_CERT_FILE: '/ca.pem',
+    GIT_SSL_CAINFO: '/ca.pem',
+    npm_config_cafile: '/ca.pem',
+    NPM_CONFIG_HTTPS_PROXY: 'http://proxy.invalid:4',
+  }
+  await network({ ...set, npm_config_noproxy: '', SOME_PROVIDER_API_KEY: 'secret' }, async () => {
+    const env = environment()
+    const names = ['PATH', 'LANG', 'TERM', 'USER', 'HOME']
+    assert.deepEqual(Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name))), set)
+    const cwd = temp()
+    try {
+      const child = JSON.parse(await isolated(cwd, [process.execPath, '-p', 'JSON.stringify(process.env)']))
+      for (const [name, value] of Object.entries(set)) assert.equal(child[name], value)
+      assert.ok(!('SOME_PROVIDER_API_KEY' in child) && !('HTTPS_PROXY' in child))
+    } finally {
+      discard(cwd)
+    }
+  })
+  await network({}, () => assert.ok(!Object.keys(environment()).some((name) => /proxy|cert|ca/i.test(name))))
+})
+
+const password = 'pä$$/w@r"d\\+1 '
+for (const [form, proxy] of [
+  ['encoded', 'http://me:' + encodeURIComponent(password) + '@proxy.invalid:8080'],
+  ['pasted without encoding', 'http://me:' + password + '@proxy.invalid:8080'],
+  ['without a scheme', 'me:' + encodeURIComponent(password) + '@proxy.invalid:8080'],
+])
+  test('a proxy password stays out of errors however a tool writes it: ' + form, async () => {
+    const lower = encodeURIComponent(password).replace(/%../g, (code) => code.toLowerCase())
+    const basic = Buffer.from('me:' + password)
+    const spellings = {
+      environment: proxy,
+      decoded: 'http://me:' + password + '@proxy.invalid:8080',
+      alone: 'password=' + password + ';',
+      encoded: encodeURIComponent(password),
+      'lower-case encoding': lower,
+      'encoded twice': encodeURIComponent(encodeURIComponent(password)),
+      'URL parser': new URL('http://me:' + encodeURIComponent(password) + '@proxy.invalid').href,
+      'form encoding': new URLSearchParams({ password }).toString(),
+      JSON: JSON.stringify({ proxy, password }),
+      'JSON in JSON': JSON.stringify(JSON.stringify({ password })),
+      'escaped JSON': JSON.stringify(password).replace('ä', '\\u00e4'),
+      inspect: inspect({ password }),
+      header: 'Proxy-Authorization: Basic ' + basic.toString('base64'),
+      'header list': inspect(['Proxy-Authorization', 'Basic ' + basic.toString('base64')]),
+      'base64 alone': basic.toString('base64'),
+      base64url: basic.toString('base64url'),
+      'latin1 header': 'Basic ' + Buffer.from('me:' + password, 'latin1').toString('base64'),
+    }
+    await network({ HTTPS_PROXY: proxy }, async () => {
+      for (const [name, text] of Object.entries(spellings)) {
+        const clean = redact('before ' + text + ' after')
+        assert.match(clean, /^before .*\*\*\*.* after$/s, name)
+        // Neither the password nor a recognisable part of it survives.
+        assert.doesNotMatch(clean, /w@r|w%|r%2|bWU6|r\\*"d|%40r/i, name + ': ' + clean)
+      }
+      const script = 'console.log(process.env.HTTPS_PROXY); console.error(process.argv[1]); process.exit(3)'
+      for (const text of Object.values(spellings)) {
+        const error = await run({
+          cwd: '/',
+          env: environment(),
+          argv: [process.execPath, '-e', script, text],
+        }).then(
+          () => assert.fail(),
+          (e: Error) => e,
+        )
+        assert.match(error.message, /\n3\n/)
+        assert.doesNotMatch(inspect(error), /w@r|w%|r%2|bWU6|r\\*"d|%40r/i)
+      }
+    })
+  })
+
+test('logins of unknown services are redacted and ordinary text is kept', async () => {
+  await network({}, () => {
+    for (const [text, expected] of [
+      ['git clone https://user:hunter2@git.invalid/a.git', 'git clone https://***@git.invalid/a.git'],
+      ['https://token@git.invalid', 'https://***@git.invalid'],
+      ['{"url":"https:\\/\\/a:b@c.invalid"}', '{"url":"https:\\/\\/***@c.invalid"}'],
+      ['next=https%3A%2F%2Fa%3Ab%40c.invalid', 'next=https%3A%2F%2F***@c.invalid'],
+      ['> Proxy-Authorization: Basic YTpi', '> Proxy-Authorization: Basic ***'],
+      ["authorization: 'Bearer abc.def'", "authorization: 'Bearer ***'"],
+    ])
+      assert.equal(redact(text), expected)
+    for (const text of [
+      'see http://localhost:3000/a?email=me@example.invalid and mail you@example.invalid',
+      '{"url":"http://localhost:3000","email":"me@example.invalid"}',
+      'npm error 407 Proxy Authentication Required. Basic checks failed at 12:30',
+      'git@github.com:owner/repo.git',
+    ])
+      assert.equal(redact(text), text)
+  })
+  // Text without spaces or line breaks must not make the patterns slow.
+  const started = Date.now()
+  redact('a%2f://\\'.repeat(200_000))
+  assert.ok(Date.now() - started < 5000)
+})
+
+test('shortening the output never leaves the end or the start of a password', async () => {
+  const secret = 'S3cretValue'.repeat(20)
+  await network({ HTTPS_PROXY: 'http://me:' + secret + '@proxy.invalid' }, async () => {
+    const fail = (script: string, timeout?: number, maxBuffer?: number) =>
+      run({ cwd: '/', env: environment(), argv: [process.execPath, '-e', script] }, timeout, maxBuffer).then(
+        () => assert.fail(),
+        (e: Error) => e.message,
+      )
+    // The last 2,000 characters start inside the password.
+    const start = await fail(
+      'process.stdout.write(process.env.HTTPS_PROXY + "x".repeat(1900)); process.exitCode = 1',
+    )
+    assert.doesNotMatch(start, /Value/)
+    const buffer = await fail('process.stdout.write("kept\\n" + process.env.HTTPS_PROXY)', undefined, 60)
+    assert.match(buffer, /kept/)
+    assert.doesNotMatch(buffer, /S3cret/)
+    const killed = await fail(
+      'process.stdout.write("kept\\n" + process.env.HTTPS_PROXY.slice(0, 40)); setInterval(() => {}, 1000)',
+      1500,
+    )
+    assert.match(killed, /SIGTERM\nkept/)
+    assert.doesNotMatch(killed, /S3cret/)
+  })
+})
