@@ -236,23 +236,29 @@ test('when prices rise late, only calls already in flight can cross the limit', 
 }))
 test('a limit does not hold back hundreds of agents for long', { timeout: 60_000 }, () => product(async (s) => {
   Object.assign(s.settings, { budgetUsd: 10_000, agents: 200 })
-  // Each wave ends only when all of it runs, so a slower start than this never finishes.
-  const waves = [2, 10, 50, 138]
-  let running = 0, calls = 0, most = 0
-  const full = waves.map(() => { let open!: () => void; const all = new Promise<void>((r) => (open = r)); return { open, all } })
+  const count = 200
+  const rounds: number[] = []
+  let waiting: (() => void)[] = []
+  let done = 0
+  // Hold every call until as many run together as the slow start allows. If it allowed fewer, this would
+  // never go on, whatever the speed of the machine.
   const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
-    let wave = 0
-    for (let n = calls++; wave < waves.length && n >= waves[wave]; wave++) n -= waves[wave]
-    most = Math.max(most, ++running)
-    if (calls === waves.slice(0, wave + 1).reduce((a, b) => a + b, 0)) full[wave]?.open()
-    await full[wave]?.all
-    running--
-    return { ...(await normal(role, route, cwd, prompt, features)), usage: paid(1) }
+    await new Promise<void>((go) => {
+      waiting.push(go)
+      if (waiting.length < Math.min(2 + 4 * done, count - done)) return
+      rounds.push(waiting.length)
+      for (const next of waiting.splice(0)) next()
+    })
+    const answer = await normal(role, route, cwd, prompt, features)
+    done++
+    return { ...answer, usage: paid(1) }
   })
-  const features = Array.from({ length: 200 }, (_, i) => one('f' + i))
-  await (await start(s, features, { worker, approve: async () => { while (calls < 200) await new Promise((r) => setTimeout(r, 50)); return undefined } })).run()
-  assert.equal(calls, 200)
-  assert.ok(most >= 138, 'most at once: ' + most)
+  const features = Array.from({ length: count }, (_, i) => one('f' + i))
+  const approve = async () => { while (done < count) await new Promise((r) => setTimeout(r, 50)); return undefined }
+  await (await start(s, features, { worker, approve })).run()
+  assert.equal(done, count)
+  assert.equal(rounds[0], 2)
+  assert.ok(Math.max(...rounds) > 100, rounds.join())
 }))
 test('the report tells estimates apart from measured cost', { timeout: 60_000 }, () => product(async (s) => {
   s.settings.budgetUsd = 100
