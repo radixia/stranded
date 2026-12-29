@@ -8,7 +8,7 @@ import { git, head, Worktrees } from '../src/git.js'
 import { inspectChange, judge } from '../src/judge.js'
 import { pipeline } from '../src/pipeline.js'
 import { discard, temp } from '../src/process.js'
-import { classify, decide, gateScript, inspect, parseDiff, surface, usualSurface } from '../src/rules.js'
+import { classify, decide, gateScript, inspect, parseDiff, plantFaults, surface, usualSurface } from '../src/rules.js'
 import { apply, commit, gates, initRepository, scenarios } from './judge/scenarios.js'
 
 async function fixture(action: (repo: string, base: string) => Promise<void>) {
@@ -139,6 +139,23 @@ test('a pasted partial diff is judged from what it shows', () => {
   assert.equal(rest.length, 0)
   assert.equal(file.path, 'a.ts')
   assert.equal(file.rows.length, 3)
+})
+
+test('planted faults change added code and leave strings, comments and context alone', () => {
+  const [file] = parseDiff(`diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -1 +1,4 @@
+ const old = 1
++// 5 === 5
++const label = 'a 7 && b' // 8
++const ok = old === 2 && old < 3
+`)
+  const planted = plantFaults(file)
+  assert.deepEqual(planted.map((fault) => fault.line + ' ' + fault.detail).sort(), [
+    '4 && → ||', '4 2 → 3', '4 3 → 4', '4 < → >=', '4 === → !==',
+  ])
+  assert.ok(planted.every((fault) => fault.content.startsWith("const old = 1\n// 5 === 5\nconst label = 'a 7 && b' // 8\n")))
 })
 
 test('the judge command reports the decision through its exit code', async () =>

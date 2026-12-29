@@ -281,6 +281,43 @@ export function inspect(files: FileChange[], gates: Surface): Finding[] {
   })
 }
 
+export type Fault = { path: string; line: number; detail: string; content: string }
+const faults: [RegExp, (found: string) => string][] = [
+  [/(?<![\w.$])\d+(\.\d+)?(?![\w.])/g, (found) => String(Number(found) + 1)],
+  [/\b(true|false)\b/g, (found) => (found === 'true' ? 'false' : 'true')],
+  [/===?|!==?/g, (found) => (found[0] === '=' ? '!' + found.slice(1) : '=' + found.slice(1) + (found.length === 2 ? '=' : ''))],
+  [/&&|\|\|/g, (found) => (found === '&&' ? '||' : '&&')],
+  [/(?<= )(<=|>=|<|>)(?= )/g, (found) => ({ '<': '>=', '>': '<=', '<=': '>', '>=': '<' })[found]!],
+  [/(?<= )[-+*/](?= )/g, (found) => ({ '+': '-', '-': '+', '*': '/', '/': '*' })[found]!],
+  [/(?<=\breturn )[^;]+/g, () => 'undefined'],
+]
+
+// Break each added line on purpose. Text patterns, not a parser: a fault that
+// does not compile counts as noticed, so this can miss weak tests.
+export function plantFaults(file: FileChange): Fault[] {
+  if (file.after === undefined || file.special || !/\.[cm]?[jt]sx?$/.test(file.path)) return []
+  const lines = file.after.split('\n')
+  const result: Fault[] = []
+  for (const { text, new: line } of file.rows.filter((row) => row.kind === '+')) {
+    if (/^\s*(\/\/|\/?\*|import\b|export .* from\b)/.test(text)) continue
+    // Keep positions while hiding string contents and trailing comments.
+    const visible = text
+      .replace(/(['"`])(?:\\.|(?!\1).)*\1/g, (found) => '"' + '_'.repeat(found.length - 2) + '"')
+      .replace(/\/\/.*$/, (found) => ' '.repeat(found.length))
+    for (const [pattern, change] of faults)
+      for (const match of visible.matchAll(pattern)) {
+        const end = match.index + match[0].length
+        const original = text.slice(match.index, end)
+        const planted = change(match[0])
+        if (planted === original) continue
+        const changed = [...lines]
+        changed[line - 1] = text.slice(0, match.index) + planted + text.slice(end)
+        result.push({ path: file.path, line, detail: original + ' → ' + planted, content: changed.join('\n') + '\n' })
+      }
+  }
+  return result
+}
+
 export function decide(findings: Finding[]): Decision {
   if (findings.some((finding) => finding.decision === 'block')) return 'block'
   return findings.length ? 'person' : 'pass'

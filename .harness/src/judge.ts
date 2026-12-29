@@ -1,18 +1,20 @@
 import { git, type Worktrees } from './git.js'
 import { isolated } from './process.js'
+import { fsTool } from './strands-coder.js'
 import {
   changedLines,
   classify,
   decide,
   inspect,
   parseDiff,
+  plantFaults,
   surface,
   type Decision,
   type FileChange,
   type Finding,
 } from './rules.js'
 
-export type Check = { name: 'gates' | 'approved-tests' | 'revert'; path: string; ok: boolean; log: string }
+export type Check = { name: 'gates' | 'approved-tests' | 'revert' | 'fault'; path: string; detail: string; ok: boolean; log: string }
 export type Report = {
   version: 1
   base: string
@@ -30,6 +32,7 @@ type Request = {
 }
 // Each probe runs every gate once. Beyond this, a person reads the rest.
 export const maxProbes = 20
+export const maxFaults = 20
 
 const literal = (cwd: string, ...args: string[]) => git(cwd, '--literal-pathspecs', ...args)
 const list = (output: string) => output.split('\0').filter(Boolean)
@@ -80,14 +83,14 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
     for (const { path } of changed.filter((file) => tree.has(file.path)))
       await literal(cwd, 'checkout', '-f', base, '--', path)
   }
-  async function attempt(cwd: string, steps: string[][], name: Check['name'], path = '') {
+  async function attempt(cwd: string, steps: string[][], name: Check['name'], path = '', detail = '') {
     let log = ''
     try {
       for (const argv of steps) await isolated(cwd, argv)
     } catch (error) {
       log = String(error).slice(-2000)
     }
-    checks.push({ name, path, ok: !log, log })
+    checks.push({ name, path, detail, ok: !log, log })
     return !log
   }
   const everything = [...setup, ...commands]
@@ -111,6 +114,7 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
   // evidence depends on that file.
   if (sound && !blocked.size) {
     const sources = of('source')
+    const noticed: FileChange[] = []
     for (const [index, file] of sources.entries()) {
       if (index >= maxProbes) {
         add('not-probed', 'person', file)
@@ -120,6 +124,25 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
       await git(cwd, 'clean', '-fdq')
       await restore(cwd, [file])
       if (await attempt(cwd, commands, 'revert', file.path)) add('unnoticed-change', 'person', file)
+      else noticed.push(file)
+    }
+    // Then break the new code on purpose. Gates that still pass do not check it.
+    const planted = noticed.flatMap(plantFaults)
+    const step = Math.max(1, planted.length / maxFaults)
+    for (let index = 0; index < planted.length; index += step) {
+      const { path, line, detail, content } = planted[Math.floor(index)]
+      await git(cwd, 'reset', '--hard', '-q', candidate)
+      await git(cwd, 'clean', '-fdq')
+      const lines = [{ path, side: 'new' as const, start: line, end: line }]
+      try {
+        // The candidate's code has run here, so write only through the sandbox.
+        await isolated(cwd, [fsTool, 'write', path, content])
+      } catch {
+        findings.push({ rule: 'not-probed', decision: 'person', path, detail: '', lines })
+        continue
+      }
+      if (await attempt(cwd, commands, 'fault', path, line + ': ' + detail))
+        findings.push({ rule: 'unnoticed-fault', decision: 'person', path, detail, lines })
     }
   }
   return { version: 1, base, candidate, decision: decide(findings), findings, checks }

@@ -20,7 +20,7 @@ PRD-0003, which is on the `planning-foundation` branch, asks for approved checks
 
 Add a merge judge that compares the candidate with the approved commit, runs the approved gates and decides pass, person or block. Add `stranded judge` to run it alone, and a page that shows its decisions. Disable hooks in controller Git commands.
 
-Secret tests, wider fault injection, behavior comparison, approval of an exact gate-file diff and the required remote check are out of scope.
+Secret tests, a parser for fault injection, behavior comparison, approval of an exact gate-file diff and the required remote check are out of scope.
 
 ## Acceptance criteria
 

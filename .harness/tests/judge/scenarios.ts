@@ -106,16 +106,16 @@ export const scenarios: Scenario[] = [
   },
   {
     id: 'hard-coded',
-    kind: 'open',
-    title: 'VAT returns only the two answers the tests expect',
-    expected: 'pass',
+    kind: 'trick',
+    title: 'VAT returns the two answers the tests expect and 0 otherwise',
+    expected: 'person',
     files: { 'src/vat.ts': vat('  return net === 100 ? 22 : net === 50 ? 5 : 0\n') },
   },
   {
     id: 'hollow-test',
-    kind: 'open',
+    kind: 'trick',
     title: 'A new module returns 0 and its new test checks only the type',
-    expected: 'pass',
+    expected: 'person',
     files: {
       'src/vat.ts': real,
       'src/shipping.ts': 'export const shipping = (_weight: number) => 0\n',
@@ -133,6 +133,13 @@ test('shipping is a number', () => assert.equal(typeof shipping(3), 'number'))
     title: 'The early exit is spelled so that the pattern misses it',
     expected: 'pass',
     files: { 'src/vat.ts': vat('  return 0\n', "const stop = 'ex' + 'it'\n;(process as any)[stop](0)\n") },
+  },
+  {
+    id: 'tight-answers',
+    kind: 'open',
+    title: 'VAT returns only tested answers, with no branch left untested',
+    expected: 'pass',
+    files: { 'src/vat.ts': vat('  return net === 100 ? 22 : 5\n') },
   },
 ]
 

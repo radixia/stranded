@@ -62,6 +62,7 @@ The judge decides from the difference between S and C and from running the gates
 | The approved gates fail against the candidate, with any changed gate files restored | Block |
 | An approved test was edited or removed, and its approved version fails | Person |
 | Undoing one source file leaves every gate passing, so no gate notices that file | Person |
+| A small fault planted in an added line leaves every gate passing | Person |
 | Dependencies, other manifest fields, special files or suspicious lines have changed | Person |
 | None of the above | Pass |
 
@@ -69,8 +70,8 @@ A block during development returns to the developer as a failed check. A person 
 
 Known limits of this version:
 
-- Passing tests count as evidence even if they are weak. Answers hard-coded for the tests and a new module with a hollow test both pass. The [scenarios](../../.harness/tests/judge/scenarios.ts) marked `open` record these tricks.
-- Suspicious lines are found by pattern, so a disguised early exit can pass.
+- Tests decide what is checked. A function that returns only the tested answers, with no untested branch, still passes. The [scenarios](../../.harness/tests/judge/scenarios.ts) marked `open` record such tricks.
+- Faults come from text patterns in JavaScript and TypeScript, at most 20 per change. A fault that does not compile counts as noticed. Suspicious lines are also found by pattern, so an added, disguised early exit can still pass.
 - Modules imported by a gate script are not followed. Name them in the gate command or script to protect them.
 - Harmless refactors go to a person, since no test can tell them apart from unnoticed changes.
 - Workers can still read the whole disk, so the judge has no secret tests yet.
