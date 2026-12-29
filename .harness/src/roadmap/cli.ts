@@ -38,7 +38,8 @@ export function render(s: Summary) {
       [[left, 'to do'], [s.failed, 'failed'], [s.rejected, 'rejected'], [s.blocked, 'blocked']]
         .filter(([n]) => n).map(([n, what]) => ', ' + n + ' ' + what).join(''),
     'Time ' + time(s.elapsedMs) + ', of which waiting for people ' + time(s.humanMs) + '. Peak ' + s.peakAgents +
-      ' agents. ' + s.agentSteps + ' agent steps. Cost $' + s.spentUsd.toFixed(2),
+      ' agents. ' + s.agentSteps + ' agent steps. ' + (s.agentSteps && s.unpricedSteps === s.agentSteps ? 'Cost unknown'
+        : 'Cost $' + s.spentUsd.toFixed(2) + (s.unpricedSteps ? ' plus ' + s.unpricedSteps + ' steps of unknown cost' : '')),
     'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
   ]
   for (const f of s.features)

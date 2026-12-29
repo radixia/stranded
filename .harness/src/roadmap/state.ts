@@ -9,7 +9,7 @@ export type Event =
   | { type: 'run.resumed' }
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[] }
-  | { type: 'step.finished'; step: number; ms: number; cost: number; usage?: Usage; error?: string }
+  | { type: 'step.finished'; step: number; ms: number; cost?: number; usage?: Usage; error?: string }
   | { type: 'spec.proposed'; feature: string; text: string; sha: string }
   | { type: 'spec.asked'; feature: string }
   | { type: 'spec.decided'; feature: string; sha: string; approved: boolean }
@@ -56,6 +56,8 @@ export type State = {
   active: Map<number, { role: StepRole; route: string; features: string[] }>
   peak: number
   spent: number
+  // Agent calls whose price nobody reported. Never shown as free.
+  unpriced: number
   scores: Record<string, Score>
   landings: number
   splits: number
@@ -95,7 +97,7 @@ export function apply(state: State, event: Recorded) {
     case 'run.started':
       Object.assign(state, {
         run: event.run, name: event.name, base: event.base, branch: event.branch, merge: event.merge,
-        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0,
+        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0,
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
         features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0 }])),
       })
@@ -118,8 +120,9 @@ export function apply(state: State, event: Recorded) {
     case 'step.finished': {
       const step = state.active.get(event.step)
       state.active.delete(event.step)
-      state.spent += event.cost
-      if (step && !event.error) {
+      state.spent += event.cost ?? 0
+      if (event.cost === undefined) state.unpriced++
+      if (step && !event.error && event.cost !== undefined) {
         const s = score(state, step.role + ':' + step.route)
         s.calls++
         s.spent += event.cost
@@ -272,13 +275,18 @@ export function summary(state: State) {
     splits: state.splits,
     returns: state.returns,
     spentUsd: Number(state.spent.toFixed(4)),
+    unpricedSteps: state.unpriced,
     routes: state.scores,
     features: features.map((f) => ({
       id: f.id,
       title: f.title,
       status: lost(state, f) && !['failed', 'rejected'].includes(f.status) ? 'blocked' : f.status,
       attempts: f.attempts,
-      detail: f.detail,
+      detail:
+        f.detail ??
+        (f.status !== 'rejected' && lost(state, f)
+          ? 'Waits for ' + f.dependsOn.filter((d) => lost(state, state.features.get(d)!)).join(', ')
+          : undefined),
     })),
   }
 }

@@ -10,7 +10,7 @@ const deps: Deps = {
   approve: async () => true,
   backoffMs: 1,
   crash: (point) => {
-    if (++points === Number(killAt)) {
+    if (++points === Number(killAt) || point === killAt) {
       console.log('killed', point)
       process.kill(process.pid, 'SIGKILL')
     }

@@ -211,13 +211,12 @@ export class Engine {
             usage?.costUsd ??
             (usage && route.price
               ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6
-              : (route.cost ?? 0))
+              : route.cost)
           this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost, usage })
           this.succeeded++
           return { output }
         } catch (error) {
-          const cost = route.cost ?? 0
-          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost, error: excerpt(error) })
+          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: route.cost, error: excerpt(error) })
           return { error }
         }
       })
