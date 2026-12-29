@@ -1,0 +1,71 @@
+/** The notes a draft opens: title, the block tags the RTS makes mandatory, what only the company can write, and which ledger lines to detail. */
+export interface NoteDef { id: string; it: string; en: string; /** widest tag first: each wraps the next */ tags: string[]; /** lines whose presence opens the note; none: always */ when?: 'always' | 'lines' | 'nci' | 'segments'; asks: [it: string, en: string, ref: string][] }
+const N = (id: string, it: string, en: string, tags: string[], when: NoteDef['when'], asks: NoteDef['asks']): NoteDef => ({ id, it, en, tags: tags.map(t => /^(Statement|Description)/.test(t) ? t : `DisclosureOf${t}Explanatory`), when, asks });
+
+export const NOTES: NoteDef[] = [
+  N('general', 'Informazioni generali', 'General information', ['GeneralInformationAboutFinancialStatements'], 'always', []),
+  N('basis', 'Criteri di redazione', 'Basis of preparation', ['BasisOfPreparationOfFinancialStatements'], 'always', [['Base di valutazione, principi di nuova applicazione e loro effetti', 'Measurement basis, newly applied standards and their effects', 'IAS 1.112(a); IAS 8.28']]),
+  N('compliance', 'Conformità agli IFRS', 'Compliance with IFRS', ['StatementOfIFRSCompliance'], 'always', [['Dichiarazione esplicita e senza riserve di conformità agli IFRS adottati dall’Unione europea, se ne ricorrono i presupposti', 'Explicit and unreserved statement of compliance with IFRS as adopted by the European Union, if it applies', 'IAS 1.16']]),
+  N('concern', 'Continuità aziendale', 'Going concern', ['GoingConcern'], 'always', [['Valutazione degli amministratori sulla continuità aziendale', "Directors' assessment of going concern", 'IAS 1.25']]),
+  N('policies', 'Principi contabili rilevanti', 'Material accounting policies', ['MaterialAccountingPolicyInformation'], 'always', []),
+  N('judgements', 'Giudizi e stime', 'Judgements and estimates', ['AccountingJudgementsAndEstimates'], 'always', [['Giudizi più significativi e principali fonti di incertezza nelle stime', 'Most significant judgements and main sources of estimation uncertainty', 'IAS 1.122, 125']]),
+  N('consolidation', 'Area di consolidamento', 'Basis of consolidation', ['BasisOfConsolidation', 'InterestsInOtherEntities'], 'always', [['Elenco delle società controllate, quote e variazioni dell’esercizio', 'List of subsidiaries, holdings and changes in the year', 'IFRS 12.10']]),
+  N('segments', 'Settori operativi', 'Operating segments', ['EntitysReportableSegments'], 'always', [['Settori oggetto di informativa, misura di risultato esaminata dal più alto livello decisionale, informazioni per area geografica e clienti principali', 'Reportable segments, profit measure reviewed by the chief operating decision maker, geographical information and major customers', 'IFRS 8.20–34']]),
+  N('revenue', 'Ricavi', 'Revenue', ['Revenue', 'RevenueFromContractsWithCustomers'], 'lines', [['Disaggregazione dei ricavi, obbligazioni di fare e saldi contrattuali', 'Disaggregation of revenue, performance obligations and contract balances', 'IFRS 15.110–129']]),
+  N('expenses', 'Costi operativi', 'Operating expenses', ['Expenses'], 'lines', [['Commento alle voci e componenti rilevanti', 'Comment on the items and material components', 'IAS 1.97, 104']]),
+  N('employees', 'Benefici ai dipendenti', 'Employee benefits', ['EmployeeBenefits'], 'lines', [['Piani, ipotesi attuariali, analisi di sensitività e numero di dipendenti', 'Plans, actuarial assumptions, sensitivity and number of employees', 'IAS 19.135–147']]),
+  N('impairment', 'Riduzioni di valore', 'Impairment of assets', ['ImpairmentOfAssets'], 'lines', [['Unità generatrici di flussi, ipotesi chiave e sensitività', 'Cash-generating units, key assumptions and sensitivity', 'IAS 36.126–137']]),
+  N('finance', 'Proventi e oneri finanziari', 'Finance income and costs', ['FinanceIncomeExpense'], 'lines', [['Interessi calcolati con il metodo dell’interesse effettivo e utili o perdite per categoria di strumenti', 'Interest calculated using the effective interest method and gains or losses by category of instrument', 'IFRS 7.20']]),
+  N('tax', 'Imposte sul reddito', 'Income taxes', ['IncomeTax', 'DeferredTaxes'], 'lines', [['Riconciliazione tra aliquota teorica ed effettiva e dettaglio delle imposte differite', 'Reconciliation of theoretical and effective tax rate and detail of deferred taxes', 'IAS 12.79–88']]),
+  N('eps', 'Utile per azione', 'Earnings per share', ['EarningsPerShare'], 'always', [['Numero medio ponderato di azioni e strumenti con effetto diluitivo', 'Weighted average number of shares and dilutive instruments', 'IAS 33.70']]),
+  N('ppe', 'Immobili, impianti e macchinari', 'Property, plant and equipment', ['PropertyPlantAndEquipment'], 'lines', [['Movimenti dell’esercizio per classe, vite utili e impegni di acquisto', 'Movements in the year by class, useful lives and purchase commitments', 'IAS 16.73–74']]),
+  N('intangibles', 'Avviamento e attività immateriali', 'Goodwill and intangible assets', ['IntangibleAssetsAndGoodwill', 'IntangibleAssets', 'Goodwill'], 'lines', [['Movimenti dell’esercizio per classe, vite utili e verifica di recuperabilità dell’avviamento', 'Movements in the year by class, useful lives and impairment test of goodwill', 'IAS 38.118; IAS 36.134']]),
+  N('leases', 'Leasing', 'Leases', ['Leases'], 'lines', [['Nuovi contratti, costi per leasing esclusi, scadenze e deflussi totali', 'Additions, expenses of excluded leases, maturities and total cash outflow', 'IFRS 16.53–58']]),
+  N('investmentProperty', 'Investimenti immobiliari', 'Investment property', ['InvestmentProperty'], 'lines', [['Modello di valutazione e fair value', 'Measurement model and fair value', 'IAS 40.75–79']]),
+  N('associates', 'Partecipazioni valutate con il metodo del patrimonio netto', 'Investments accounted for using the equity method', ['InvestmentsAccountedForUsingEquityMethod'], 'lines', [['Società, quote e dati economici di sintesi', 'Entities, holdings and summarised financial information', 'IFRS 12.21']]),
+  N('inventories', 'Rimanenze', 'Inventories', ['Inventories'], 'lines', [['Metodo di costo, svalutazioni e ripristini', 'Cost formula, write-downs and reversals', 'IAS 2.36']]),
+  N('receivables', 'Crediti commerciali e altri crediti', 'Trade and other receivables', ['TradeAndOtherReceivables'], 'lines', [['Scaduto per fasce e movimenti del fondo perdite attese', 'Ageing and movements in the loss allowance', 'IFRS 7.35H–35M']]),
+  N('otherAssets', 'Altre attività', 'Other assets', ['OtherAssets'], 'lines', [['Commento alle componenti rilevanti', 'Comment on the material components', 'IAS 1.77']]),
+  N('cash', 'Disponibilità liquide', 'Cash and cash equivalents', ['CashAndCashEquivalents'], 'lines', [['Componenti e disponibilità soggette a vincoli', 'Components and restricted balances', 'IAS 7.45, 48']]),
+  N('heldForSale', 'Attività possedute per la vendita e cessate', 'Assets held for sale and discontinued operations', ['NoncurrentAssetsHeldForSaleAndDiscontinuedOperations'], 'lines', [['Operazione, tempi e dettaglio dei risultati', 'Transaction, timing and analysis of the result', 'IFRS 5.30–42']]),
+  N('equity', 'Capitale e riserve', 'Share capital and reserves', ['ShareCapitalReservesAndOtherEquityInterest', 'IssuedCapital'], 'lines', [['Numero e valore delle azioni, diritti, natura delle riserve e gestione del capitale', 'Number and par value of shares, rights, nature of reserves and capital management', 'IAS 1.79, 134']]),
+  N('nci', 'Interessenze di terzi', 'Non-controlling interests', ['NoncontrollingInterests'], 'nci', [['Società con interessenze di terzi rilevanti e dati di sintesi', 'Subsidiaries with material non-controlling interests and summarised information', 'IFRS 12.12']]),
+  N('borrowings', 'Finanziamenti', 'Borrowings', ['Borrowings'], 'lines', [['Condizioni, scadenze, garanzie, covenant e riconciliazione delle passività finanziarie', 'Terms, maturities, security, covenants and reconciliation of financing liabilities', 'IFRS 7.7; IAS 1.76ZA; IAS 7.44A']]),
+  N('provisions', 'Fondi e passività potenziali', 'Provisions and contingent liabilities', ['OtherProvisionsContingentLiabilitiesAndContingentAssets', 'Provisions'], 'lines', [['Movimenti dell’esercizio, natura e tempi degli esborsi, passività potenziali', 'Movements in the year, nature and timing of outflows, contingent liabilities', 'IAS 37.84–86']]),
+  N('payables', 'Debiti commerciali e altre passività', 'Trade and other payables', ['TradeAndOtherPayables'], 'lines', [['Accordi di finanziamento dei fornitori e componenti rilevanti', 'Supplier finance arrangements and material components', 'IAS 7.44F–44H; IAS 1.77']]),
+  N('instruments', 'Strumenti finanziari, fair value e rischi', 'Financial instruments, fair value and risks', ['FinancialInstruments', 'FinancialRiskManagement', 'FairValueMeasurement'], 'always', [['Categorie, livelli di fair value, rischio di credito, liquidità e mercato', 'Categories, fair value levels, credit, liquidity and market risk', 'IFRS 7.8, 31–42; IFRS 13.91–99']]),
+  N('related', 'Parti correlate', 'Related parties', ['RelatedParty'], 'always', [['Rapporti, operazioni, saldi e compensi dei dirigenti con responsabilità strategiche', 'Relationships, transactions, balances and key management compensation', 'IAS 24.13–24']]),
+  N('commitments', 'Impegni', 'Commitments', ['Commitments'], 'always', [['Impegni assunti e garanzie prestate', 'Commitments made and guarantees given', 'IAS 1.114(c)']]),
+  N('dividends', 'Dividendi', 'Dividends', ['Dividends'], 'always', [['Dividendi proposti e importo per azione', 'Dividends proposed and amount per share', 'IAS 1.137']]),
+  N('auditors', 'Compensi della società di revisione', "Auditor's remuneration", ['AuditorsRemuneration'], 'always', [['Corrispettivi per revisione e altri servizi', 'Fees for audit and other services', 'Directive 2013/34/EU art. 18']]),
+  N('after', 'Fatti successivi alla chiusura', 'Events after the reporting period', ['EventsAfterReportingPeriod'], 'always', [['Fatti successivi rilevanti, o conferma che non ve ne sono', 'Material subsequent events, or confirmation that there are none', 'IAS 10.21']]),
+  N('authorisation', 'Autorizzazione alla pubblicazione', 'Authorisation for issue', ['AuthorisationOfFinancialStatements'], 'always', [['Data e organo che ha autorizzato la pubblicazione', 'Date and body that authorised the issue', 'IAS 10.17']]),
+];
+
+/** Topics for the policy text: key, tag, titles, lines that make the policy relevant, and words that recognise a heading. */
+export interface Topic { key: string; concept: string; it: string; en: string; lines: string[]; words: RegExp }
+const T = (key: string, concept: string, it: string, en: string, words: RegExp, ...lines: string[]): Topic => ({ key, concept: `DescriptionOfAccountingPolicyFor${concept}`, it, en, words, lines });
+export const POLICY_TOPICS: Topic[] = [
+  T('consolidation', 'SubsidiariesExplanatory', 'Società controllate', 'Subsidiaries', /consolidament|controllate|consolidation|subsidiar/i),
+  T('currency', 'ForeignCurrencyTranslationExplanatory', 'Conversione di valute estere', 'Foreign currency translation', /valut[ae] ester|conversione|foreign currenc/i, 'OtherComprehensiveIncomeNetOfTaxExchangeDifferencesOnTranslation'),
+  T('revenue', 'RecognitionOfRevenue', 'Ricavi', 'Revenue', /ricav|revenue/i, 'Revenue'),
+  T('ppe', 'PropertyPlantAndEquipmentExplanatory', 'Immobili, impianti e macchinari', 'Property, plant and equipment', /immobil.*(impiant|material)|property, plant/i, 'PropertyPlantAndEquipment'),
+  T('goodwill', 'GoodwillExplanatory', 'Avviamento', 'Goodwill', /avviamento|goodwill/i, 'Goodwill'),
+  T('intangibles', 'IntangibleAssetsOtherThanGoodwillExplanatory', 'Attività immateriali', 'Intangible assets', /immaterial|intangible/i, 'IntangibleAssetsOtherThanGoodwill'),
+  T('leases', 'LeasesExplanatory', 'Leasing', 'Leases', /leasing|\blease/i, 'RightofuseAssets'),
+  T('impairment', 'ImpairmentOfNonfinancialAssetsExplanatory', 'Riduzione di valore delle attività', 'Impairment of assets', /riduzion.* di valore|impairment/i, 'ImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss'),
+  T('inventories', 'MeasuringInventories', 'Rimanenze', 'Inventories', /rimanenz|inventor/i, 'Inventories'),
+  T('receivables', 'TradeAndOtherReceivablesExplanatory', 'Crediti commerciali', 'Trade receivables', /crediti|receivable/i, 'CurrentTradeReceivables'),
+  T('instruments', 'FinancialInstrumentsExplanatory', 'Strumenti finanziari', 'Financial instruments', /strumenti finanziari|financial instrument/i, 'OtherNoncurrentFinancialAssets', 'OtherCurrentFinancialAssets', 'LongtermBorrowings'),
+  T('employees', 'EmployeeBenefitsExplanatory', 'Benefici ai dipendenti', 'Employee benefits', /dipendent|employee/i, 'NoncurrentProvisionsForEmployeeBenefits', 'EmployeeBenefitsExpense'),
+  T('provisions', 'ProvisionsExplanatory', 'Fondi per rischi e oneri', 'Provisions', /fondi per|provision/i, 'OtherLongtermProvisions', 'OtherShorttermProvisions'),
+  T('tax', 'IncomeTaxExplanatory', 'Imposte sul reddito', 'Income taxes', /impost|\btax/i, 'IncomeTaxExpenseContinuingOperations'),
+];
+/** Splits one policy text into topics: a short first line of a paragraph is read as its heading. */
+export function splitPolicies(p: string | Record<string, string> | undefined): { topic?: Topic; title?: string; text: string }[] {
+  if (!p) return []; const byKey = (k: string) => POLICY_TOPICS.find(t => t.key === k) ?? POLICY_TOPICS.find(t => t.words.test(k));
+  if (typeof p !== 'string') return Object.entries(p).filter(([, v]) => v.trim()).map(([k, v]) => { const topic = byKey(k); return { topic, title: topic ? undefined : k, text: v.trim() }; });
+  const out: { topic?: Topic; title?: string; text: string }[] = [];
+  for (const b of p.replace(/\r/g, '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean)) { const [first, ...rest] = b.split('\n'), head = first!.replace(/^#+\s*|:$/g, '').trim(); if (rest.length && head.length < 80 && !/[.;]$/.test(head)) { const topic = POLICY_TOPICS.find(t => t.words.test(head)); out.push({ topic: out.some(o => o.topic === topic) ? undefined : topic, title: head, text: rest.join('\n') }); } else out.push({ text: b }); }
+  return out;
+}

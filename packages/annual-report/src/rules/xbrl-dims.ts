@@ -1,6 +1,6 @@
 /** XBRL Dimensions 1.0: is every context well formed, and is every fact allowed by the hypercubes of the extension? */
 import type { Ctx, RuleSet } from '../engine.ts';
-import { fileOf } from '../engine.ts';
+import { factEvidence } from './evidence.ts';
 import { baseKey, defaultMembers } from '../base.ts';
 import type { Context, Fact } from '../ixbrl.ts';
 import { AR, K, kLocal, NS } from '../ns.ts';
@@ -44,5 +44,5 @@ export const xbrlDims: RuleSet = { name: 'xbrl-dims', run(c: Ctx) {
     const mq = e.qname(e.text()), k = mq ? K(mq[0], mq[1]) : ''; if (!c.dts.concepts.has(k)) c.add({ code: 'undefinedMember', ...at, el: e, message: `Context ${x.id}: member ${e.text().trim()} of ${dc.local} is not defined in the taxonomy` }); else if (m.defaults.get(d) === k) c.add({ code: 'defaultMemberUsed', ...at, el: e, message: `Context ${x.id} names ${kLocal(k)}, the default member of ${dc.local}. A default must be left out` }); } }
   const groups = new Map<string, { why: string; facts: Fact[] }>(), cache = new Map<Context, { segment: Dims; scenario: Dims }>();
   for (const f of c.inst.facts) { if (!f.concept || !f.ctx || f.kind === 'tuple' || f.target !== undefined) continue; let d = cache.get(f.ctx); if (!d) cache.set(f.ctx, d = dimsOf(f.ctx)); const why = m.check(f.key, d); if (!why) continue; const g = groups.get(f.key + why); if (g) g.facts.push(f); else groups.set(f.key + why, { why, facts: [f] }); }
-  for (const { why, facts } of groups.values()) { const f = facts[0]!, d = Object.entries(f.ctx!.dims).map(([a, b]) => `${kLocal(a)} = ${kLocal(b)}`).join(', '); c.add({ code: 'dimensionallyInvalid', ...at, el: f.el, message: `${f.name}${d ? ` with ${d}` : ' without any axis'} is not allowed by the taxonomy (${why})${facts.length > 1 ? `; ${facts.length} facts` : ''}`, evidence: facts.slice(0, 5).map(x => ({ factIdx: x.idx, file: fileOf(x.el.doc.uri), line: x.el.line(), elementId: x.id, shown: x.shown.trim().slice(0, 80), value: x.value.slice(0, 80) })) }); }
+  for (const { why, facts } of groups.values()) { const f = facts[0]!, d = Object.entries(f.ctx!.dims).map(([a, b]) => `${kLocal(a)} = ${kLocal(b)}`).join(', '); c.add({ code: 'dimensionallyInvalid', ...at, el: f.el, message: `${f.name}${d ? ` with ${d}` : ' without any axis'} is not allowed by the taxonomy (${why})${facts.length > 1 ? `; ${facts.length} facts` : ''}`, evidence: facts.slice(0, 5).map(x => factEvidence(x)) }); }
 } };

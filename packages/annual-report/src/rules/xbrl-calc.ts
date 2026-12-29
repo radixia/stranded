@@ -1,8 +1,7 @@
 /** Calculation consistency: Calculations 1.1 (rounding intervals) for the 2023 arcrole, XBRL 2.1 rules where the extension still uses the 2003 one. */
 import type { Ctx, RuleSet } from '../engine.ts';
 import type { Arc } from '../dts.ts';
-import type { Evidence } from '../findings.ts';
-import { fileOf } from '../engine.ts';
+import { factEvidence } from './evidence.ts';
 import { ctxKey, unitKey, type Fact } from '../ixbrl.ts';
 import { otherContent } from '../formula.ts';
 import { AR, kLocal } from '../ns.ts';
@@ -29,9 +28,8 @@ export function calculate(c: Pick<Ctx, 'inst' | 'dts'>): Binding[] {
 }
 export const xbrlCalc: RuleSet = { name: 'xbrl-calc', run(c: Ctx) {
   if (!c.tagged) return; const name = (k: string) => c.dts.labels(k).find(l => l.lang === (c.lang ?? 'en') && /label$/i.test(l.role))?.text.trim() || kLocal(k); const seen = new Map<string, string[]>();
-  const ev = (f: Fact, label: string): Evidence => ({ factIdx: f.idx, file: fileOf(f.el.doc.uri), line: f.el.line(), elementId: f.id, shown: f.shown.trim().slice(0, 80), label, value: f.value });
   for (const b of calculate(c)) { if (b.ok) continue; const id = [b.total.best.idx, ...b.parts.map(p => `${p.point.best.idx}*${p.arc.weight}`).sort()].join(); const roles = seen.get(id); if (roles) { roles.push(b.elr); continue; } seen.set(id, [b.elr]); const x = b.total.best.ctx!, diff = add(b.reported, neg(b.expected)); const when = x.instant ?? `${x.start} to ${x.end}`, dims = Object.values(x.dims).map(kLocal).join(', ');
     c.add({ code: 'calculationInconsistency', source: 'xbrl', severity: 'warning', /* a component left out for this period or member may explain the gap */ confidence: b.missing.length ? 0.5 : 1, ref: b.version === '1.1' ? 'Calculations 1.1; ESEF Reporting Manual G3.4.1' : 'XBRL 2.1 5.2.5.2', el: b.total.best.el,
       message: `${name(b.total.best.key)} (${when}${dims ? ', ' + dims : ''}): reported ${text(b.reported)}, the ${b.parts.length} reported components add up to ${text(b.expected)}, difference ${text(diff)}${b.missing.length ? `. Not reported for this period: ${b.missing.slice(0, 4).map(kLocal).join(', ')}${b.missing.length > 4 ? ` and ${b.missing.length - 4} more` : ''}` : ''} [${b.elr.split('/').pop()}]`,
-      evidence: [ev(b.total.best, `total: ${name(b.total.best.key)}`), ...b.parts.map(p => ev(p.point.best, `${p.arc.weight < 0 ? 'less' : 'plus'}${Math.abs(p.arc.weight) === 1 ? '' : ` ${Math.abs(p.arc.weight)} x`}: ${name(p.arc.to)}`))] }); }
+      evidence: [factEvidence(b.total.best, `total: ${name(b.total.best.key)}`), ...b.parts.map(p => factEvidence(p.point.best, `${p.arc.weight < 0 ? 'less' : 'plus'}${Math.abs(p.arc.weight) === 1 ? '' : ` ${Math.abs(p.arc.weight)} x`}: ${name(p.arc.to)}`))] }); }
 } };
