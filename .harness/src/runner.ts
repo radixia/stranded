@@ -64,6 +64,14 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
 const paneResponse = z.object({ result: z.object({ root_pane: z.object({ pane_id: z.string().min(1) }) }) })
 
+function running(pidFile: string) {
+  try {
+    return process.kill(Number(readFileSync(pidFile, 'utf8').trim() || NaN), 0)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 // Wait for this specific interactive process to finish. Pane scrollback can contain
 // previous results and the prompt itself, neither of which is a verdict.
 async function interactive(job: Job, session: string, label: string, interrupt: AbortSignal, answer?: string) {
@@ -75,6 +83,7 @@ async function interactive(job: Job, session: string, label: string, interrupt: 
     const pane = paneResponse.parse(JSON.parse(created)).result.root_pane.pane_id
     const script = join(control, 'launch.sh')
     const status = join(control, 'status')
+    const alive = join(control, 'pid')
     const env = Object.entries(job.env)
       .filter(([, v]) => v !== undefined)
       .map(([k, v]) => k + '=' + v)
@@ -87,6 +96,7 @@ async function interactive(job: Job, session: string, label: string, interrupt: 
       script,
       [
         '#!/bin/sh',
+        'echo $$ > ' + quote(alive),
         'cd ' + quote(job.cwd) + ' || exit 1',
         start,
         'echo $? > ' + quote(status + '.tmp'),
@@ -97,8 +107,13 @@ async function interactive(job: Job, session: string, label: string, interrupt: 
     console.log('Herdr', session, pane, '— finish the ' + label + ' session and exit the CLI to continue.')
     await herdr('pane', 'run', pane, quote(script))
     const end = Date.now() + 3_600_000
+    let seen = false
     while (!existsSync(status)) {
       if (Date.now() > end) throw Error('Herdr session timed out')
+      const lives = running(alive)
+      // The script writes its status before it ends, so look once more.
+      if (seen && !lives && !existsSync(status)) throw Error('The Herdr pane was closed before the ' + label + ' CLI finished')
+      seen ||= lives
       await sleep(500, undefined, { signal: interrupt })
     }
     if (readFileSync(status, 'utf8').trim() !== '0') throw Error(label + ' CLI failed in Herdr')
