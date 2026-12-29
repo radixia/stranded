@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createServer } from 'node:net'
+import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
 import { git } from '../src/git.js'
 import { environment, isolated, redact, run, temp, discard } from '../src/process.js'
@@ -189,5 +190,34 @@ test('a worktree under /tmp works in the sandbox, and nothing beside it can be w
   } finally {
     discard(root)
     discard(elsewhere)
+  }
+})
+
+if (process.platform === 'linux') test('sockets that would act for a step outside the sandbox are out of its reach', async () => {
+  // Outside /tmp, which a step does not see anyway.
+  const home = mkdtempSync('/var/tmp/stranded-home-')
+  const cwd = temp()
+  const saved = { ...process.env }
+  const paths = ['.docker/run/docker.sock', '.ssh/agent/s.1', '.gnupg/S.gpg-agent', 'given.sock', 'other.sock'].map((path) => join(home, path))
+  const servers = await Promise.all(paths.map(async (path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    const server = createServer((socket) => socket.end())
+    await new Promise<void>((ready) => server.listen(path, ready))
+    return server
+  }))
+  try {
+    Object.assign(process.env, { HOME: home, SSH_AUTH_SOCK: join(home, 'given.sock') })
+    const script = `for (const path of process.argv.slice(1)) require('net').connect(path)
+      .on('connect', () => console.log(path)).on('error', () => {})`
+    for (const writable of [true, false])
+      // An ordinary socket stays reachable, for example that of a local database.
+      assert.equal(await isolated(cwd, ['node', '-e', script, ...paths], writable), join(home, 'other.sock'))
+  } finally {
+    for (const name of ['HOME', 'SSH_AUTH_SOCK'])
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    for (const server of servers) server.close()
+    discard(cwd)
+    discard(home)
   }
 })

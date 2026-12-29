@@ -2,7 +2,7 @@ import { isUtf8 } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -224,6 +224,30 @@ function needed(shared: string, cwd: string, argv: string[], env: NodeJS.Process
   )
 }
 
+// Sockets of services that act for whoever connects, outside the fence: container engines and the message bus
+// can start any command, and key agents sign with the user's keys. A read-only mount does not stop a connection.
+// This covers the usual places. Other sockets, and Linux sockets that have no file, stay reachable.
+function doors() {
+  const home = homedir()
+  const uid = process.getuid?.()
+  const given = ['DOCKER_HOST', 'CONTAINER_HOST', 'SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS']
+    .map((name) => process.env[name]?.replace(/^unix:(?:path=|\/\/)?/, '').split(/[,;]/)[0] ?? '')
+  const files = [
+    '/run/docker.sock', '/run/podman/podman.sock', '/run/containerd/containerd.sock', '/run/crio/crio.sock',
+    '/run/buildkit/buildkitd.sock', '/run/dbus/system_bus_socket', '/run/systemd/private', ...given,
+    ...['.docker/run/docker.sock', '.docker/desktop/docker.sock', '.colima/default/docker.sock', '.1password/agent.sock',
+      '.gnupg/S.gpg-agent', '.gnupg/S.gpg-agent.extra', '.gnupg/S.gpg-agent.ssh'].map((path) => join(home, path)),
+  ]
+  // The first is where the desktop, rootless containers and most agents keep theirs.
+  const folders = ['/run/user/' + uid, join(home, '.ssh/agent')]
+  const real = (paths: string[], fits: (path: string) => boolean | undefined) =>
+    [...new Set(paths.filter((path) => isAbsolute(path) && existsSync(path)).map((path) => realpathSync(path)))].filter(fits)
+  return {
+    files: real(files, (path) => statSync(path, { throwIfNoEntry: false })?.isSocket()),
+    folders: real(folders, (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory()),
+  }
+}
+
 // Run untrusted tools, external CLIs and build scripts under a write fence.
 // Only the controller can write Git metadata. Never silently run unsandboxed.
 export function fenced(cwd: string, scratch: string, argv: string[], writable = true): Job {
@@ -267,6 +291,21 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
       '--proc',
       '/proc',
     ]
+    const { files, folders } = doors()
+    // Version managers keep links to Node in the same folder as the sockets.
+    const shown: string[] = []
+    const show = (folder: string) => {
+      for (const path of needed(folder, cwd, argv, env)) {
+        if (statSync(path).isSocket()) continue
+        args.push('--ro-bind', path, path)
+        shown.push(path)
+      }
+    }
+    const covered = folders.filter((path) => path !== cwd)
+    for (const path of covered) {
+      args.push('--tmpfs', path)
+      show(path)
+    }
     // Some tools write to a fixed place in /tmp whatever TMPDIR says, as pnpm does with its lock. Give each
     // step its own /tmp on the scratch disk, where nothing of the machine's /tmp shows except what it needs.
     const shared = existsSync('/tmp') ? realpathSync('/tmp') : ''
@@ -274,8 +313,12 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
       const own = join(scratch, '.tmp')
       mkdirSync(own, { recursive: true })
       args.push('--bind', own, shared)
-      for (const path of needed(shared, cwd, argv, env)) args.push('--ro-bind', path, path)
+      covered.push(shared)
+      show(shared)
     }
+    const inside = (list: string[], path: string) => list.some((entry) => path === entry || path.startsWith(entry + '/'))
+    for (const path of files)
+      if (!inside(covered, path) || inside(shown, path)) args.push('--ro-bind', '/dev/null', path)
     args.push('--bind', scratch, scratch)
     if (writable) {
       args.push('--bind', cwd, cwd)
