@@ -167,7 +167,7 @@ export class Engine {
         if (f.status === 'landed') await g(this.config.repo, 'update-ref', '-d', this.ref(f.id))
       return summary(state)
     } finally {
-      this.checkouts.close()
+      await this.checkouts.clear().catch((error) => console.warn('Check temporary worktrees:', excerpt(error)))
       this.journal.close()
     }
   }
@@ -549,22 +549,36 @@ export class Engine {
       this.emit({ type: 'landing.split', onto, features: taken.map((f) => f.id), kind, detail: message })
       if (kind === 'checks') {
         // Find every feature that fails on its own, all at once, and land the others together.
-        const alone = await Promise.all(taken.map((f) => this.alone(f, onto)))
+        const alone = await Promise.all(taken.map((f) => this.attempt([f], onto)))
         const good = taken.filter((_, i) => !alone[i])
         taken.forEach((f, i) => alone[i] && this.giveBack(f, onto, alone[i]!))
         if (!good.length) return
         if (good.length < taken.length) return this.landGroup(good)
+        // They only fail together. Land the longest start of the queue that passes. The feature after
+        // it stays queued, and fails on its own once the others are in.
+        let passes = 1
+        let fails = taken.length
+        while (fails - passes > 1) {
+          const tries = Math.min(this.settings.checks, fails - passes - 1)
+          const sizes = Array.from({ length: tries }, (_, i) => passes + Math.ceil(((fails - passes) * (i + 1)) / (tries + 1)))
+          const results = await Promise.all(sizes.map((size) => this.attempt(taken.slice(0, size), onto)))
+          const first = results.findIndex((result) => result)
+          if (first >= 0) fails = sizes[first]
+          passes = first === 0 ? passes : sizes[(first < 0 ? sizes.length : first) - 1]
+        }
+        return this.landGroup(taken.slice(0, passes))
       }
-      // They only fail together.
+      // The reviewer refuses the combination, so ask about smaller ones.
       const half = Math.ceil(taken.length / 2)
       await this.landGroup(taken.slice(0, half))
       await this.landGroup(taken.slice(half))
     }
   }
-  private alone(f: FeatureState, onto: string) {
+  // Only the checks, without a review. Cheap enough to try several combinations at once.
+  private attempt(group: FeatureState[], onto: string) {
     return this.checks.run(() =>
-      this.checkouts.use('alone', onto, async (cwd) => {
-        await merge(cwd, f.revision!, 'Try ' + f.id, this.options)
+      this.checkouts.use('attempt', onto, async (cwd) => {
+        for (const f of group) await merge(cwd, f.revision!, 'Try ' + f.id, this.options)
         try {
           await this.install(cwd)
           await this.commands(cwd, this.settings.landing)

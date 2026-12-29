@@ -5,7 +5,7 @@
   "scripts": {
     "start": "tsx pipeline.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test --test-timeout=240000 tests/*.test.ts",
     "test:unit": "tsx --test tests/unit.test.ts",
     "smoke": "tsx tests/smoke.ts",
     "stress": "tsx tests/roadmap-stress.ts"

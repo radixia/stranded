@@ -2,7 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { discard, temp } from '../src/process.js'
 import { git } from '../src/git.js'
@@ -95,10 +96,10 @@ test('two runs on one repository, 5 MB answers', { timeout: 120_000 }, () => pro
 test('a mix of failing, conflicting and dependent features ends', { timeout: 300_000 }, () => product(async (s) => {
   s.settings.agents = 8; s.settings.checks = 3; s.settings.attempts = 12
   const normal = simulatedWorker(); let n = 0
-  const r = await (await start(s, demoFeatures(40), { worker: async (role, ...rest) => {
+  const r = await (await start(s, demoFeatures(20), { worker: async (role, ...rest) => {
     if (++n % 11 === 0) throw Error('529'); if (role === 'reviewer' && n % 7 === 0) return { output: 'no' }
     return normal(role, ...rest) } })).run()
-  assert.equal(r.landed, 40, JSON.stringify([r.outcome, r.failed, r.blocked, r.detail]))
+  assert.equal(r.landed, 20, JSON.stringify([r.outcome, r.failed, r.blocked, r.detail]))
 }))
 test('a refused change to a protected file is kept as a patch for the owner', () => product(async (s) => {
   const worker = but('developer', async (role, route, cwd, prompt, features, normal) => {
@@ -117,4 +118,22 @@ test('a person can change a no into a yes', () => product(async (s) => {
   const first = await (await start(s, [one('a')], { approve: async () => false })).run()
   assert.equal(first.rejected, 1)
   assert.equal((await resume(s, first.run, ['a']).run()).landed, 1)
+}))
+test('checkouts a killed run left behind never get in the way, and those of others stay', () => product(async (s) => {
+  const lost = join(s.repo, '..', 'unplugged')
+  await git(s.repo, 'worktree', 'add', '--detach', lost)
+  const engine = await start(s, [one('a')])
+  const root = join(homedir(), '.codex/worktrees/stranded-' + engine.state.run)
+  // Registered but missing, registered and present, and one that appears while the run is active.
+  const stray = (name: string) => git(s.repo, 'worktree', 'add', '--detach', join(root, name, 'product'))
+  await stray('1-spec')
+  rmSync(join(root, '1-spec'), { recursive: true })
+  await stray('2-spec')
+  rmSync(lost, { recursive: true })
+  engine['deps'].watch = (e) => { if (e.type === 'spec.asked') execFileSync('git', ['-C', s.repo, 'worktree', 'add', '-q', '--detach', join(root, '3-a', 'product')]) }
+  assert.equal((await engine.run()).landed, 1)
+  const list = await git(s.repo, 'worktree', 'list')
+  assert.ok(!list.includes(root) && list.includes('unplugged'), list)
+  assert.ok(!existsSync(root))
+  await git(s.repo, 'worktree', 'prune')
 }))

@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { randomBytes } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { flat, git, locked } from '../git.js'
 import { environment } from '../process.js'
@@ -33,6 +34,8 @@ export class Checkouts {
   readonly root: string
   private readonly registry = new Limit(1)
   private count = 0
+  // A Git command can outlive a killed controller and still register its checkout. Never reuse its name.
+  private readonly session = randomBytes(3).toString('hex')
   constructor(
     readonly repo: string,
     run: string,
@@ -40,7 +43,7 @@ export class Checkouts {
     this.root = join(homedir(), '.codex', 'worktrees', 'stranded-' + run)
   }
   async use<T>(label: string, sha: string, action: (cwd: string) => Promise<T>) {
-    const parent = join(this.root, ++this.count + '-' + label)
+    const parent = join(this.root, this.session + '-' + ++this.count + '-' + label)
     const path = join(parent, basename(this.repo))
     mkdirSync(parent, { recursive: true })
     // Git can fail when two processes register worktrees at once. Only that part takes turns.
@@ -64,21 +67,15 @@ export class Checkouts {
   private register(...args: string[]) {
     return this.registry.run(() => locked(this.repo, 'worktrees', () => g(this.repo, 'worktree', ...args)))
   }
-  // Only call while holding the run's lock: everything below the root then belongs to a dead process.
+  // Only call while holding the run's lock and using no checkout. Whatever is left then belongs to a
+  // process that died. Leave other checkouts of the repository alone, even if their folder is missing.
   async clear() {
-    if (existsSync(this.root)) {
-      const root = realpathSync(this.root)
-      for (const line of lines(await g(this.repo, 'worktree', 'list', '--porcelain', '-z')))
-        if (line.startsWith('worktree ' + root + '/'))
-          await this.register('remove', '--force', '--force', line.slice(9)).catch(() => {})
-      rmSync(root, { recursive: true, force: true })
-      await this.register('prune')
-    }
-  }
-  close() {
-    try {
-      if (existsSync(this.root) && !readdirSync(this.root).length) rmdirSync(this.root)
-    } catch {}
+    mkdirSync(this.root, { recursive: true })
+    const root = realpathSync(this.root)
+    for (const line of lines(await g(this.repo, 'worktree', 'list', '--porcelain', '-z')))
+      if (line.startsWith('worktree ' + root + '/'))
+        await this.register('remove', '--force', '--force', line.slice(9)).catch(() => {})
+    rmSync(root, { recursive: true, force: true })
   }
 }
 

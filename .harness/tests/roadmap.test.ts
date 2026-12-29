@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { configure, roadmap, roadmapSettings, type Config } from '../src/config.js'
 import { git, head } from '../src/git.js'
 import { discard, temp } from '../src/process.js'
-import { Engine } from '../src/roadmap/engine.js'
+import { Engine, type Worker } from '../src/roadmap/engine.js'
 import { Journal, readJournal } from '../src/roadmap/journal.js'
 import { readRoadmap, sha256 } from '../src/roadmap/model.js'
 import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
@@ -40,6 +40,34 @@ test('features that conflict, break each other or need a stronger route all land
     // Every state the branch ever had was reviewed as exactly that commit.
     for (const e of events(s, result.run)) if (e.type === 'landing.landed') assert.ok(seen.includes(e.candidate))
     assert.equal(await git(s.repo, 'for-each-ref', 'refs/stranded'), '')
+  }))
+
+test('of a batch that only fails together, everything before the culprit lands at once', () =>
+  product(async (s) => {
+    const ids = Array.from({ length: 10 }, (_, i) => 'f' + i)
+    // f3 and f7 cannot exist together until f7 has been fixed.
+    s.settings.batch = 10
+    s.settings.landing = [['node', '-e', "const fs = require('fs'); if (fs.existsSync('src/f3.mjs') && fs.existsSync('src/f7.mjs') && !fs.existsSync('fixed')) process.exit(1)"]]
+    let arrived = 0
+    let open: () => void
+    const all = new Promise<void>((resolve) => (open = resolve))
+    // Every feature is ready before the queue takes its first batch.
+    const worker = but('reviewer', async (role, route, cwd, prompt, features, normal) => {
+      if (prompt.startsWith('Review this feature') && ++arrived === ids.length) open()
+      await all
+      return normal(role, route, cwd, prompt, features)
+    })
+    const fixing: Worker = async (role, route, cwd, prompt, features) => {
+      const answer = await worker(role, route, cwd, prompt, features)
+      if (role === 'developer' && prompt.includes('not accepted')) writeFileSync(join(cwd, 'fixed'), '')
+      return answer
+    }
+    const engine = await start(s, ids.map((id) => one(id)), { worker: fixing })
+    const result = await engine.run()
+    assert.equal(result.landed, 10, JSON.stringify(result.features))
+    assert.equal(result.returns, 1)
+    const batches = events(s, result.run).flatMap((e) => (e.type === 'landing.landed' ? [e.features.length] : []))
+    assert.ok(batches.length <= 5, batches.join())
   }))
 
 test('dependent features start only after what they need has landed', () =>

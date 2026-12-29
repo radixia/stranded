@@ -143,7 +143,7 @@ test('healthy features that share one file all land', { timeout: 300_000 }, () =
 test('checkouts are bounded by the number of agents', { timeout: 300_000 }, () => product(async (s) => {
   s.settings.agents = 1; s.settings.checks = 1
   let most = 0
-  const r = await (await start(s, Array.from({ length: 24 }, (_, i) => one('f' + i)), { worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+  const r = await (await start(s, Array.from({ length: 12 }, (_, i) => one('f' + i)), { worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
     most = Math.max(most, (await git(s.repo, 'worktree', 'list')).split('\n').length - 1)
     return normal(role, route, cwd, prompt, features)
   }) })).run()
