@@ -47,7 +47,7 @@ a{color:var(--blue)}
 <section class="band"><div class="cols">
 <div><h2>Trucchi ancora aperti</h2><p class="mute">Il judge approva questi trucchi e non dovrebbe. Li puoi aprire dall'elenco in alto.</p><ul id="open"></ul></div>
 <div><h2>Lacune note</h2><ul>
-<li>I test che passano valgono come prova anche se sono deboli. Il judge inserisce difetti semplici nelle righe nuove, al massimo 20 per modifica. Mancano i test segreti ricavati dalla specifica.</li>
+<li>I test che passano valgono come prova anche se sono deboli. Il judge inserisce difetti semplici nelle righe nuove, al massimo 20 per modifica. Mancano i test segreti ricavati dalla specifica, decisi con ADR-0001 ma non ancora costruiti.</li>
 <li>Gli agenti possono ancora leggere tutto il disco, quindi un test segreto non resterebbe tale.</li>
 <li>Un refactoring innocuo finisce a una persona, perché nessun test lo distingue da una modifica non verificata.</li>
 <li>I moduli importati da uno script di gate non sono protetti se il comando non li nomina.</li>
@@ -56,7 +56,6 @@ a{color:var(--blue)}
 </div></section>
 <section class="band zone"><h2>Cosa serve da Luca</h2><div class="cols"><ul>
 <li><strong>Adesso:</strong> la revisione della pull request. I file del judge sono file di gate, quindi li approva una persona.</li>
-<li>Una decisione su ADR-0001, che tiene i controlli di accettazione fuori dalla portata degli sviluppatori.</li>
 <li>Un limite di spesa e le chiavi di almeno due fornitori di modelli, inserite come segreti.</li></ul><ul>
 <li>Accesso in lettura a repository privati con una storia di correzioni.</li>
 <li>Un account AWS o un altro archivio per l'esame.</li>

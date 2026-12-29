@@ -61,7 +61,7 @@ Use the [ADR template](../.project/templates/adr.md) for one decision. Document 
 2. After review, record `accepted` or `rejected`, the decision makers and the decision date. Preserve the rationale either way.
 3. When replacing an accepted choice, create a new ADR. Once accepted, mark the old ADR `superseded`, set its `superseded_by` and add the old ID to the new ADR's `supersedes` list. Keep the original reasoning intact.
 
-See [ADR-0001](../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) for a proposed decision about the sample product's acceptance checks.
+See [ADR-0001](../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) for an accepted decision about where acceptance checks live.
 
 ## Product requirements documents
 

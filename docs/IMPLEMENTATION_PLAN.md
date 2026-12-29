@@ -39,7 +39,7 @@ Each step is a reviewable change. Steps 1 and 3 can proceed in parallel. Automat
 
 ### 1. Exercise the complete workflow on a small product
 
-The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.md) defines the user outcomes. [ADR-0001](../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) proposes where to keep acceptance checks. Track the first change as `ISSUE-0001` using the [project workflow](PROJECT_WORKFLOW.md).
+The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.md) defines the user outcomes. [ADR-0001](../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) keeps acceptance checks outside developer worktrees. Track the first change as `ISSUE-0001` using the [project workflow](PROJECT_WORKFLOW.md).
 
 - [ ] Create a minimal npm project under `.harness/tests/fixtures/health/` with an API, a page and a lockfile. Copy it into a temporary Git repository for each scenario. Keep the test driver and expected results outside the developer checkouts.
 - [ ] Use the requirement “Show Ready when GET /health returns the expected status and Unavailable when the service is down.” Follow the [sample product contract](architecture/TECHNICAL_DESIGN.md#6-sample-product-contract).
