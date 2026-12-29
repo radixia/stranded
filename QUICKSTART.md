@@ -242,7 +242,6 @@ The runner needs `cli: strands`, `provider: bedrock` and a Bedrock model or infe
 - Nothing has run on real AWS. The AgentCore runner has been tested against workers on the same machine and a simulated service.
 - No paid model has been called in a roadmap run. All agents were simulated, which says nothing about the quality of real results.
 - There are no speed or cost figures from real use.
-- Roadmap runs have not been tested on macOS.
 
 Start with a few small features, a spending limit and no `--merge`.
 

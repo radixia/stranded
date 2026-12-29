@@ -186,7 +186,7 @@ Only one loop moves the integration branch.
 1. It compares every queued feature with the tip, using `git merge-tree`. This needs Git 2.38 or later. A feature that conflicts goes back to its developer, but only one at a time for each contested file. It lands next once it is resolved.
 2. It merges up to `batch` of the others on the tip in a fresh checkout. It runs setup, the `landing` checks and a review on that exact commit, even for a single feature. A developer's own checkout can hold files that Git ignores, so it is never used for landing.
 3. After a pass, it records the intended move, updates the branch only if its tip has not changed, and records the landing.
-4. If the checks fail, it runs them for each feature alone, several at once. Features that fail alone go back, and the others are tried together again. If they fail only together, or the review rejects them, the batch is split in half.
+4. If the checks fail, it runs them for each feature alone, several at once. Features that fail alone go back, and the others are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
 5. A failure other than a conflict counts against the route that built the feature.
 
 With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
@@ -205,7 +205,7 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 - The journal format has no version number yet. Finish or abandon open runs before updating the harness.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
-- Roadmap runs have been tested with simulated agents on Linux. No paid model has been called, nothing has run on macOS, and there are no speed or cost figures from real use.
+- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
 
 ## 10. Steps on AgentCore
 

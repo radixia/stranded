@@ -67,7 +67,7 @@ Propose a local event journal and a batch landing queue, both run by a single co
 1. Find which queued features conflict with the current tip. Send each one back to its developer, but only one at a time for each contested file, because the next one would conflict again. A feature that resolved a conflict lands next.
 2. Merge a batch of the others on the tip in a fresh checkout. Run setup, checks and review on that commit, even for one feature.
 3. If they pass, record the intended move, then advance the branch with a compare-and-swap: Git updates it only if its tip is still the one the batch was built on. Record the landing.
-4. If the checks fail, run them for each feature alone, in parallel. Return the ones that fail to their developer step with the error, and try the rest together again. If they fail only together, or the review rejects them, split the batch in half. The second half is checked on whatever tip the first half left.
+4. If the checks fail, run them for each feature alone, in parallel. Return the ones that fail to their developer step with the error, and try the rest together again. If they fail only together, search for the longest start of the queue that passes, trying several lengths in parallel, and land it. The next feature stays queued and fails alone on the new tip. If the review rejects the batch, split it in half. The second half is checked on whatever tip the first half left.
 
 A project can name files that features only add lines to, such as an index. Git then keeps the lines of both sides instead of reporting a conflict, and the combined commit is checked like any other.
 

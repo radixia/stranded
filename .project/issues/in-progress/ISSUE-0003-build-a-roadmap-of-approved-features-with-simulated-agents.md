@@ -50,9 +50,6 @@ Run `npm run typecheck`, `npm test` and `npm run test:smoke`. For restarts, run 
 Pending. The code for every point in the scope exists on this branch. These points are open:
 
 - the owner's decision on PRD-0004 and both ADRs;
-- one roadmap finished both with a local runner and with AgentCore workers, changing only the settings file;
-- a run of the tests on macOS;
-- keeping a refused change to a protected file as a diff for the owner (R11);
 - a choice of route for architect and reviewer steps (R7).
 
 No paid model has been called and nothing has run on real AWS.
