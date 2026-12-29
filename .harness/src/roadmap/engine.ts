@@ -254,7 +254,9 @@ export class Engine {
   }
   private wait(fault: number, atLeast = 0) {
     const ms = Math.min(atLeast, 3_600_000) + Math.min((this.deps.backoffMs ?? 2000) * 2 ** fault, 300_000) * (0.5 + Math.random() / 2)
-    return Promise.race([sleep(ms), this.stopped])
+    // A timer that is left behind would keep the process alive after a stop.
+    const timer = new AbortController()
+    return Promise.race([sleep(ms, undefined, { signal: timer.signal }).catch(() => {}), this.stopped]).finally(() => timer.abort())
   }
   // Ctrl+C reaches child processes too. Give the signal a moment, so that their end is not taken for a failure.
   private async pause() {

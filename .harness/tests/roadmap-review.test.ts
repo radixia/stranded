@@ -300,3 +300,15 @@ test('keeping a refused change runs no diff command from the Git settings', () =
   assert.ok(readFileSync(r.features[0].patch!, 'utf8').includes('+fund=false'))
   assert.ok(!existsSync(mark), 'the controller ran ' + tool)
 }))
+
+test('a waiting retry does not keep the process alive after a stop', { timeout: 60_000 }, () => product(async (s) => {
+  const engine: Engine = await start(s, [one('a')], { backoffMs: 60_000, worker: but('architect', async () => {
+    setTimeout(() => engine.halt(new Halt('Stopped by the user')), 300)
+    throw Error('503')
+  }) })
+  assert.equal((await engine.run()).outcome, 'paused')
+  // The test itself has its own timer. Only one more would be the retry.
+  const timers = process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(timers, 0, timers + ' timers left')
+}))
