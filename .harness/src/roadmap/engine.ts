@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Config, Route, Settings } from '../config.js'
 import { baseline, clean, head, locked, promote } from '../git.js'
-import { isolated } from '../process.js'
+import { StepError, isolated } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
 import { Checkouts, Conflict, Limit, conflicts, forbidden, g, isAncestor, keepLanded, merge, record, unresolved } from './checkout.js'
@@ -237,28 +237,24 @@ export class Engine {
     let succeeded = -1
     for (let fault = 0; ; fault++) {
       const failure = await this.agents.run(async () => {
-        if (this.halted) throw this.halted
-        const { budgetUsd } = this.settings
-        const due = [...this.state.active.values()].reduce((sum, s) => sum + (this.price(s.role, s.route) ?? 0), 0)
-        if (budgetUsd !== undefined && this.state.spent + due + (this.price(role, route.name) ?? 0) > budgetUsd) {
-          this.halt(new Halt('The spending limit of $' + budgetUsd + ' is reached'))
-          throw this.halted
-        }
+        // Nothing may be awaited between the last look and the start, or two steps could take the same money.
+        while (!this.fits(role, route)) await this.until(() => this.fits(role, route))
         const step = this.state.steps + 1
         this.emit({ type: 'step.started', step, role, route: route.name, features })
         const begin = Date.now()
+        const cost = (usage?: Usage) =>
+          usage?.costUsd ??
+          (usage && route.price
+            ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6
+            : route.cost)
         try {
           const { output, usage } = await this.deps.worker(role, route, cwd, prompt, features)
-          const cost =
-            usage?.costUsd ??
-            (usage && route.price
-              ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6
-              : route.cost)
-          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost, usage })
+          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: cost(usage), usage })
           this.succeeded++
           return { output }
         } catch (error) {
-          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: route.cost, error: excerpt(error) })
+          const usage = error instanceof StepError ? error.usage : undefined
+          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: cost(usage), usage, error: excerpt(error) })
           return { error }
         }
       })
@@ -278,9 +274,25 @@ export class Engine {
       if (this.halted) throw this.halted
     }
   }
+  // Whether a step fits under the limit together with everything in flight. Steps usually cost less
+  // than what is reserved for them, so it may fit later. Stops the run if it never can.
+  private fits(role: StepRole, route: Route) {
+    if (this.halted) throw this.halted
+    const { state, settings: { budgetUsd } } = this
+    if (budgetUsd === undefined) return true
+    const left = budgetUsd - state.spent - (this.price(role, route.name) ?? 0)
+    if (left < 0) {
+      this.halt(new Halt('The spending limit of $' + budgetUsd + ' is reached'))
+      throw this.halted
+    }
+    return [...state.active.values()].reduce((sum, s) => sum + (this.price(s.role, s.route) ?? 0), 0) <= left
+  }
+  // What to reserve for a call. An average would let hundreds of calls start on the strength of a cheap
+  // one. A single call that costs more than the estimate and every call before it can still cross the limit.
   private price(role: StepRole, name: string) {
-    const s = this.state.scores[role + ':' + name]
-    return s?.calls ? s.spent / s.calls : this.settings.routes[role].find((r) => r.name === name)?.cost
+    const cost = this.settings.routes[role].find((r) => r.name === name)?.cost
+    const most = this.state.scores[role + ':' + name]?.most
+    return cost === undefined && !most ? undefined : Math.max(cost ?? 0, most ?? 0)
   }
 
   // The life of one feature, from its specification until it lands or needs a person.

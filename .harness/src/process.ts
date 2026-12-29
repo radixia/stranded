@@ -6,6 +6,12 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
+// What a runner knows about a step that failed.
+export class StepError extends Error {
+  usage?: { inputTokens: number; outputTokens: number; costUsd?: number }
+  kind?: 'stopped' | 'throttled'
+  retryAfterMs?: number
+}
 export type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
 type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string }
 export async function run(

@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { discard, temp } from '../src/process.js'
+import { StepError, discard, temp } from '../src/process.js'
 import { git } from '../src/git.js'
 import { render, roadmapMain } from '../src/roadmap/cli.js'
 import { Engine, Halt, type Deps } from '../src/roadmap/engine.js'
@@ -142,3 +142,56 @@ test('no real run starts or continues without a spending limit', async () => {
   for (const command of ['run', 'resume'])
     await assert.rejects(roadmapMain([command, 'roadmap.yaml'], never), /Set a spending limit first/)
 })
+const paid = (costUsd: number) => ({ inputTokens: 1, outputTokens: 1, costUsd })
+test('the limit holds with many calls in flight after calls that cost far less than estimated', { timeout: 60_000 }, () => product(async (s) => {
+  s.settings.budgetUsd = 20
+  s.settings.agents = 200
+  let calls = 0, open = 0, most = 0
+  const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
+    most = Math.max(most, ++open)
+    // The first call costs $0.02 instead of $1. The others cost what was estimated.
+    const costUsd = ++calls === 1 ? 0.02 : 1
+    if (calls > 1) await new Promise((r) => setTimeout(r, 1500))
+    open--
+    return { ...(await normal(role, route, cwd, prompt, features)), usage: paid(costUsd) }
+  })
+  const features = Array.from({ length: 60 }, (_, i) => one('f' + i))
+  const r = await (await start(s, features, { worker, approve: () => new Promise((r) => setTimeout(r, 4000, undefined)) })).run()
+  assert.equal(r.outcome, 'paused')
+  assert.ok(most <= 20, most + ' steps of $1 at once under a limit of $20')
+  assert.ok(r.spentUsd <= 20, 'spent $' + r.spentUsd)
+}))
+test('steps wait for the reservations of others instead of stopping a run that has money left', () => product(async (s) => {
+  // Two calls at a time fit. Each really costs a twentieth of its estimate.
+  s.settings.budgetUsd = 2.5
+  const normal = simulatedWorker({ poor: 0, ms: 50 })
+  const worker: Deps['worker'] = async (...args) => ({ ...(await normal(...args)), usage: paid(0.05) })
+  const r = await (await start(s, [one('a'), one('b'), one('c')], { worker })).run()
+  assert.equal(r.landed, 3, r.detail)
+}))
+test('a failed call is booked at the cost it reports, and later reservations rise with it', () => product(async (s) => {
+  s.settings.budgetUsd = 100
+  s.settings.agents = 1
+  let calls = 0
+  const first = await start(s, [one('a')], { worker: but('architect', async () => {
+    if (++calls === 1) throw Object.assign(new StepError('529 overloaded'), { usage: paid(7) })
+    return new Promise(() => {})
+  }) })
+  void first.run()
+  while (calls < 2) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(first.state.spent, 7)
+  ;(first as unknown as { journal: Journal }).journal.close()
+  // The second call was cut off. It is expected to cost as much as the most expensive one so far.
+  const again = resume(s, first.state.run, [])
+  assert.equal(again.state.spent, 14)
+  await again.run()
+}))
+test('a step that could cost as much as the most expensive one does not start above the limit', () => product(async (s) => {
+  s.settings.budgetUsd = 13
+  let calls = 0
+  const r = await (await start(s, [one('a')], { worker: but('architect', async () => {
+    calls++
+    throw Object.assign(new StepError('529 overloaded'), { usage: paid(7) })
+  }) })).run()
+  assert.deepEqual([r.outcome, calls, r.spentUsd], ['paused', 1, 7])
+}))

@@ -48,7 +48,14 @@ export type FeatureState = Feature & {
   detail?: string
   landedAt?: number
 }
-export type Score = { tries: number; passes: number; calls: number; spent: number }
+export type Score = {
+  tries: number
+  passes: number
+  calls: number
+  spent: number
+  // The most expensive call so far, including failed ones.
+  most: number
+}
 export type State = {
   run: string
   name: string
@@ -90,7 +97,7 @@ export function fold(events: Recorded[]) {
 }
 
 const score = (state: State, route: string) =>
-  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0 })
+  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0, most: 0 })
 
 export function apply(state: State, event: Recorded) {
   const feature = (name: string) => {
@@ -133,10 +140,13 @@ export function apply(state: State, event: Recorded) {
       state.active.delete(event.step)
       state.spent += event.cost ?? 0
       if (event.cost === undefined) state.unpriced++
-      if (step && !event.error && event.cost !== undefined) {
+      if (step && event.cost !== undefined) {
         const s = score(state, step.role + ':' + step.route)
-        s.calls++
-        s.spent += event.cost
+        s.most = Math.max(s.most, event.cost)
+        if (!event.error) {
+          s.calls++
+          s.spent += event.cost
+        }
       }
       break
     }
@@ -255,7 +265,7 @@ export const settled = (state: State) =>
 export type Priced = { name: string; cost?: number }
 // Expected price of a passing result when starting at each route and climbing after a failure.
 // Unknown pass rates start at one half, so the cheapest route goes first until it proves poor.
-export function choose(state: Pick<State, 'scores'>, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
+export function choose(state: { scores: Record<string, Omit<Score, 'most'>> }, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
   let first = 0
   routes.forEach((r, i) => {
     if ((failures[r.name] ?? 0) >= climbAfter) first = Math.min(i + 1, routes.length - 1)
