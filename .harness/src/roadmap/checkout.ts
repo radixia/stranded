@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { flat, git, locked } from '../git.js'
-import { environment } from '../process.js'
+import { clip, environment } from '../process.js'
 
 // Hundreds of commits at once would trigger housekeeping in the shared object store.
 export const g = (cwd: string, ...args: string[]) =>
@@ -79,9 +79,15 @@ export class Checkouts {
   }
 }
 
+// File names for a prompt or a message. Some runners pass the prompt as one argument, which has a maximum length.
+export function some(files: string[]) {
+  let size = 0
+  const shown = files.filter((file) => (size += Buffer.byteLength(file) + 2) <= 4000)
+  return shown.join(', ') + (shown.length < files.length ? ' and ' + (files.length - shown.length) + ' more' : '')
+}
 export class Conflict extends Error {
   constructor(readonly files: string[]) {
-    super('Conflicting changes in ' + files.join(', '))
+    super('Conflicting changes in ' + some(files))
   }
 }
 // On a conflict the merge stays open in the checkout, for a developer to resolve or the caller to abort.
@@ -95,18 +101,24 @@ export async function merge(cwd: string, revision: string, message: string, opti
   }
 }
 // Which files two commits would conflict in, without a checkout. Needs Git 2.38 or later.
-export const conflicts = (repo: string, ours: string, theirs: string, options: string[] = []) =>
-  new Promise<string[]>((resolve, reject) =>
-    execFile(
-      'git', [...options, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs],
-      { cwd: repo, env: environment(), maxBuffer: 8 * 1024 * 1024 },
-      (error, stdout) => {
-        if (!error) return resolve([])
-        if (error.code === 1) return resolve(lines(stdout).slice(1))
-        reject(Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + error.message.slice(-500)))
-      },
-    ),
+// Since 2.41, Git can take the merge rules from our commit, as a real merge does. Before, it takes them
+// from the user's checkout, so only the real merge has the last word.
+let attributes = true
+export async function conflicts(repo: string, ours: string, theirs: string, options: string[] = []): Promise<string[]> {
+  const source = attributes ? ['--attr-source=' + ours] : []
+  const args = [...options, ...source, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs]
+  const { error, stdout, stderr } = await new Promise<{ error: Error & { code?: unknown } | null; stdout: string; stderr: string }>((resolve) =>
+    execFile('git', args, { cwd: repo, env: environment(), maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) =>
+      resolve({ error, stdout, stderr })),
   )
+  if (!error) return []
+  if (error.code === 1) return lines(stdout).slice(1)
+  if (attributes && /unknown option.*attr-source/.test(stderr)) {
+    attributes = false
+    return conflicts(repo, ours, theirs, options)
+  }
+  throw Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + clip(error.message, 500))
+}
 export const isAncestor = async (cwd: string, older: string, newer: string) =>
   (await g(cwd, 'merge-base', older, newer)) === older
 
@@ -154,7 +166,7 @@ export async function forbidden(cwd: string, before: string, after: string, prot
       cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ':(top,glob)**/package.json',
     )
     const scripts = async (sha: string, file: string) => {
-      const source = await g(cwd, 'show', sha + ':' + file).catch(() => '{}')
+      const source = await g(cwd, 'show', '--no-textconv', sha + ':' + file).catch(() => '{}')
       try {
         return (JSON.parse(source).scripts ?? {}) as Record<string, unknown>
       } catch {
@@ -163,7 +175,10 @@ export async function forbidden(cwd: string, before: string, after: string, prot
     }
     for (const file of lines(manifests)) {
       const [old, now] = [await scripts(before, file), await scripts(after, file)]
-      for (const name of Object.keys(old)) if (old[name] !== now[name]) bad.push(file + ' script "' + name + '"')
+      // npm also runs "pretest" and "posttest" with "test", so adding one changes what a check does.
+      const hooks = Object.keys(old).flatMap((name) => ['pre' + name, 'post' + name])
+      for (const name of new Set([...Object.keys(old), ...hooks]))
+        if (old[name] !== now[name]) bad.push(file + ' script "' + name + '"')
     }
   }
   return bad

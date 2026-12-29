@@ -168,7 +168,7 @@ test('a feature that changes its dependencies can pass', () => product(async (s)
 
 test('a check log with a NUL byte does not wedge the run', () => product(async (s) => {
   s.settings.faults = 1
-  s.settings.developer = [['node', '-e', "if (!require('fs').existsSync('ok')) { process.stdout.write('bad \\0 byte'); process.exit(1) }"]]
+  s.settings.developer = [['node', '-e', "if (require('fs').existsSync('src/a.mjs') && !require('fs').existsSync('ok')) { process.stdout.write('bad \\0 byte'); process.exit(1) }"]]
   // The headless runner passes the prompt as a process argument, so do the same here.
   const worker = but('developer', async (role, route, cwd, prompt, features, normal) => {
     execFileSync('true', [prompt])

@@ -10,7 +10,7 @@ const { parse, stringify } = createRequire(join(harness, 'package.json'))('yaml'
 const files = {}
 for (const file of [
   'pipeline.ts', 'tsconfig.json', 'package-lock.json', '.env.example', 'start-herdr.sh',
-  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts',
+  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts',
   'src/strands-coder.ts', 'src/agentcore/protocol.ts', 'src/agentcore/checkout.ts',
   'src/agentcore/client.ts', 'src/agentcore/worker.ts', 'agentcore/Dockerfile',
   'agentcore/Dockerfile.dockerignore', 'agentcore/README.md', 'agentcore/execution-policy.json',

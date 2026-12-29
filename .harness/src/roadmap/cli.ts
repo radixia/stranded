@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface, type Interface } from 'node:readline'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { configure, dir, roadmapSettings, type Config } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
@@ -8,7 +9,7 @@ import { Engine, Halt, type Deps, type Worker } from './engine.js'
 import { readJournal } from './journal.js'
 import { plain, readRoadmap } from './model.js'
 import { demoFeatures, demoRepository, simulatedWorker } from './simulate.js'
-import { fold, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
+import { fold, longestChain, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
 
 export const usage = `stranded roadmap run FILE [--merge] [--repo PATH] [--profile NAME]
 stranded roadmap resume [RUN] [--retry FEATURE]
@@ -16,19 +17,26 @@ stranded roadmap status [RUN] [--json]
 stranded roadmap demo [FEATURES] [--agents N]     Simulated agents, no model calls`
 
 const runs = join(dir, '.runs')
-const file = (run: string) => join(runs, run, 'journal.jsonl')
+const file = (run: string, folder = runs) => join(folder, run, 'journal.jsonl')
 const time = (ms: number) => {
   const s = Math.round(ms / 1000)
   return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h'
 }
 
-function latest(open: boolean) {
-  const all = existsSync(runs) ? readdirSync(runs).filter((r) => existsSync(file(r))) : []
-  all.sort((a, b) => statSync(file(b)).mtimeMs - statSync(file(a)).mtimeMs)
-  const found = open ? all.find((r) => fold(readJournal(file(r)).events).outcome !== 'complete') : all[0]
+// A crash before the first event leaves a journal without one, and nothing to continue.
+const begun = (path: string) => readFileSync(path).includes('\n')
+export function latest(open: boolean, folder = runs) {
+  const at = (run: string) => file(run, folder)
+  const all = existsSync(folder) ? readdirSync(folder).filter((r) => existsSync(at(r)) && begun(at(r))) : []
+  all.sort((a, b) => statSync(at(b)).mtimeMs - statSync(at(a)).mtimeMs)
+  const found = open ? all.find((r) => fold(readJournal(at(r)).events).outcome !== 'complete') : all[0]
   if (!found) throw Error(open ? 'No unfinished roadmap run' : 'No roadmap run yet')
   return found
 }
+
+const chainLine = (chain: string[], total: number) =>
+  'Longest chain of dependencies: ' + chain.length + ' of ' + total + ' features' +
+  (chain.length > 1 ? ', which can only land one after the other: ' + (chain.length > 8 ? [...chain.slice(0, 4), '…', ...chain.slice(-3)] : chain).join(' → ') : '')
 
 export function render(s: Summary) {
   const left = s.total - s.landed - s.failed - s.rejected - s.blocked
@@ -40,18 +48,37 @@ export function render(s: Summary) {
     'Time ' + time(s.elapsedMs) + ', of which waiting for people ' + time(s.humanMs) + '. Peak ' + s.peakAgents +
       ' agents. ' + s.agentSteps + ' agent steps. ' + (s.agentSteps && s.unpricedSteps === s.agentSteps ? 'Cost unknown'
         : 'Cost $' + s.spentUsd.toFixed(2) + (s.unpricedSteps ? ' plus ' + s.unpricedSteps + ' steps of unknown cost' : '')),
+    ...(s.landed
+      ? [
+          'Cost per landed feature ' + (s.costPerLandedUsd === null ? 'unknown' : '$' + s.costPerLandedUsd.toFixed(2)),
+          'Time in the landing queue: median ' + time(s.queue.medianMs) + ', 90% within ' + time(s.queue.p90Ms) + ', longest ' +
+            time(s.queue.maxMs) + '. Something was waiting to land for ' + Math.round(s.queue.share * 100) + '% of the run',
+        ]
+      : []),
+    ...(s.landingChecks
+      ? [
+          s.landingChecks + ' landing checks, ' + s.discardedChecks + ' discarded because an earlier candidate failed' +
+            (s.discardedReviews ? ', with ' + s.discardedReviews + ' paid reviews' : ''),
+        ]
+      : []),
+    ...(s.idleForDependenciesMs ? ['Free agents while features waited for others to land: ' + time(s.idleForDependenciesMs) + ' of agent time'] : []),
+    chainLine(s.longestChain, s.total),
     'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
   ]
   for (const f of s.features)
     if (['failed', 'rejected', 'blocked'].includes(f.status))
       lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + plain(f.detail).split('\n')[0].slice(0, 160) : ''))
+  const flaky = Object.entries(s.flakyChecks)
+  if (flaky.length)
+    lines.push('Unreliable checks, which failed and then passed on the same commit:', ...flaky.map(([command, n]) => '  ' + n + ' × ' + plain(command).split('\n')[0].slice(0, 160)))
   const patches = s.features.filter((f) => f.patch)
   if (patches.length) lines.push('Refused changes to protected files, for you to decide on:', ...patches.map((f) => '  ' + f.patch))
   return lines.join('\n')
 }
 
 // Reads answers line by line, and holds progress messages back while a question is open.
-class Console {
+export class Console {
+  constructor(private readonly input: NodeJS.ReadableStream = process.stdin) {}
   private readonly lines: string[] = []
   private readonly held: string[] = []
   private reader?: Interface
@@ -63,10 +90,13 @@ class Console {
   }
   approve = async (f: FeatureState) => {
     if (!this.reader) {
-      this.reader = createInterface({ input: process.stdin })
+      this.reader = createInterface({ input: this.input })
       this.reader.on('line', (line) => (this.lines.push(line), this.asking?.()))
       this.reader.on('close', () => ((this.closed = true), this.asking?.()))
     }
+    // Lines that arrived earlier answer a text nobody had seen. Let the terminal deliver them, then drop them.
+    await sleep(100)
+    this.lines.length = 0
     console.log('\n--- ' + f.id + ': ' + f.title + '\n' + f.text + '\n---')
     process.stdout.write('Approve this specification? [y/N] ')
     while (!this.lines.length && !this.closed) await new Promise<void>((r) => (this.asking = r))
@@ -88,6 +118,8 @@ function progress(log: (text: string) => void) {
     if (event.type === 'work.failed') log('↻ ' + event.feature + ': ' + event.kind + ' failed on ' + event.route)
     if (event.type === 'feature.queued') log('· ' + event.feature + ' is ready to land')
     if (event.type === 'landing.split') log('÷ ' + event.features.length + ' features fail together (' + event.kind + '). Trying them in halves')
+    if (event.type === 'check.flaky') log('? ' + plain(event.command).split('\n')[0].slice(0, 160) + ' failed and then passed on the same commit (' + event.features.join(', ') + ')')
+    if (event.type === 'landing.discarded') log('× ' + event.features.join(', ') + ' will be checked again, because an earlier candidate failed')
     if (event.type === 'landing.returned') log('← ' + event.feature + ' goes back to its developer: ' + event.kind)
     if (event.type === 'landing.landed' && event.features.length) log('✓ ' + event.features.join(', ') + '  [' + landed + '/' + state.features.size + ']')
     if (event.type === 'feature.failed') log('✗ ' + event.feature + ': ' + event.detail.split('\n')[0])
@@ -172,6 +204,7 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
     if (!config.requirement) throw Error(usage)
     const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)
     const plan = readRoadmap(readFileSync(path, 'utf8'))
+    console.log(chainLine(longestChain(plan.features), plan.features.length))
     await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config)), screen)
   } else if (command === 'resume') {
     const run = config.requirement || latest(true)

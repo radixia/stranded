@@ -49,6 +49,8 @@ export const roadmap = z.strictObject({
   agents: z.number().int().min(1).max(1000).default(4),
   checks: z.number().int().min(1).max(256).default(2),
   batch: z.number().int().min(1).max(64).default(8),
+  // Combined commits checked at once, each built on the one before. Each needs its own checkout, setup and checks.
+  lanes: z.number().int().min(1).max(16).default(1),
   attempts: z.number().int().min(1).max(50).default(6),
   climbAfter: z.number().int().min(1).max(10).default(2),
   faults: z.number().int().min(0).max(20).default(5),
@@ -71,7 +73,11 @@ export const roadmap = z.strictObject({
     .array(z.string().min(1))
     .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
       // Instructions that the reviewing agent would load from the checkout.
-      '**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '**/.claude/**', '**/.codex/**', '**/.gemini/**', 'package.json#scripts']),
+      '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
+      // The folders, and a link that takes the place of one.
+      ...['.claude', '.codex', '.gemini'].flatMap((folder) => ['**/' + folder, '**/' + folder + '/**']),
+      // Settings that make a package manager run code during setup or tests.
+      '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts']),
 })
 const schema = z.strictObject({
   session: name,

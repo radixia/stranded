@@ -54,6 +54,7 @@ roadmap:
   agents: 4            # agent steps at once
   checks: 2            # feature check runs at once
   batch: 8             # most features in one landing
+  lanes: 1             # combined commits checked at once, each built on the one before
   attempts: 6          # failed attempts before a feature stops
   climbAfter: 2        # failures before moving to the next developer route
   faults: 5            # retries after a temporary fault
@@ -66,7 +67,7 @@ roadmap:
   # additive: [CHANGELOG.md]
 ```
 
-`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, `.harness/`, `.github/`, package scripts, `.npmrc`, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
+`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 
 The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap, set `routes`.
 
