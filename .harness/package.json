@@ -8,7 +8,9 @@
     "test": "tsx --test --test-timeout=240000 tests/*.test.ts",
     "test:unit": "tsx --test tests/unit.test.ts",
     "smoke": "tsx tests/smoke.ts",
-    "stress": "tsx tests/roadmap-stress.ts"
+    "stress": "tsx tests/roadmap-stress.ts",
+    "replay": "tsx src/replay/cli.ts",
+    "measure": "tsx src/measure/cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.109.1",
