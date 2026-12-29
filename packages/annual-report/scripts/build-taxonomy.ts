@@ -20,7 +20,7 @@ const YEARS: Record<string, Partial<Record<Framework, string>>> = {
 };
 /** Only read the languages we ship; the rest of the 24 would be ~150 MB of XML. */
 const skip = (u: string) => { const m = /-(lab|gen|doc)[^/]*?-([a-z]{2})(?:[-_.][^/]*)?\.xml$/.exec(u); return !!m && !LANGS.includes(m[2]!); };
-for (const y of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(YEARS)) {
+if (process.argv[1]?.endsWith('build-taxonomy.ts')) for (const y of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(YEARS)) {
   const t0 = Date.now(), all: { fw: Framework; dts: Dts }[] = [];
   for (const [fw, uri] of Object.entries(YEARS[y]!) as [Framework, string][]) { const d = new Dts({ get: u => skip(u) ? undefined : webStore.get(u) }); d.load(uri);
     const ifrs = `https://xbrl.ifrs.org/taxonomy/${y}/full_ifrs`;

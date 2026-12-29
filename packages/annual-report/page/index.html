@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Annual-report engine</title>
+<meta name="claude:search" content="A private working tool that opens a listed company's ESEF annual report, checks its tags against format, taxonomy and accounting rules, and shows each finding beside the page that proves it. Also shows build progress, test scores, gaps and what is needed from the owner. Pink newspaper look with teal and claret.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css"></head><body>
+<header><div class="w"><h1>Annual-report engine</h1><p id="stamp"></p></div></header>
+<main>
+<section class="w" id="tool">
+ <div id="open"><label class="btn" for="file">Open a report</label><input id="file" type="file" accept=".xbri,.zip,.xhtml,.html"><button id="demo" type="button">Use a filed 2025 report</button><p id="say" role="status">Drop an ESEF package (.xbri or .zip) anywhere on this page. It is checked in your browser and is not uploaded.</p></div>
+ <div id="res" hidden>
+  <div id="sum"></div>
+  <nav id="tabs" role="tablist"><button role="tab" id="t-find" aria-selected="true">Findings</button><button role="tab" id="t-stat" aria-selected="false">Statements</button><button role="tab" id="t-tags" aria-selected="false">All tags</button></nav>
+  <div class="split"><div id="left"></div><aside id="right" aria-label="Proof"><div id="cap"><p>Pick a finding or a number to see where it stands in the report.</p></div><div id="fit"><div id="host"></div></div><pre id="src" hidden></pre></aside></div>
+ </div>
+</section>
+<section id="needs"><div class="w"><h2>What I need from you</h2><div id="needlist"></div></div></section>
+<section class="w" id="scores"><h2>Where it stands against the goal</h2><div id="scorelist"></div><div class="two"><div><h3>Works now</h3><ul id="works"></ul></div><div><h3>Does not work yet</h3><ul id="gaps"></ul></div></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"></script>
+<script src="status.js"></script><script src="app.js"></script></body></html>
