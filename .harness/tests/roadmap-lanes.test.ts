@@ -124,6 +124,8 @@ test('lanes check at once, but no more than the setting allows, and land in orde
   return judged(s, async ({ files }) => {
     if (files.length <= 2) return true
     most = Math.max(most, ++now)
+    // The first checks wait for each other, however slow the machine is. A fourth would have time to start.
+    for (const end = Date.now() + 30_000; most < 3 && Date.now() < end; ) await pause(20)
     await pause(600)
     now--
     return true
