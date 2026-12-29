@@ -130,10 +130,10 @@ stranded roadmap run roadmap.yaml
 stranded roadmap run roadmap.yaml --merge
 ```
 
-1. The controller runs setup and the landing checks on the starting commit. If they fail, it starts nothing.
-2. It shows each specification and asks for approval, one at a time. Only `y` approves. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. Approved features start while you read the next one.
+1. The controller runs setup, the landing checks and the feature checks on the starting commit. If they fail, it starts nothing.
+2. It shows each specification and asks for approval, one at a time. Only `y` approves, and only after the specification is shown: anything typed or piped in earlier is dropped. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. Approved features start while you read the next one.
 3. Each feature is built in its own worktree. A developer step writes it, then the controller runs the checks and asks for a review. After a failure, the developer gets the error and tries again.
-4. Finished features land in batches on `stranded/roadmap-<id>`. Every landing, even of one feature, is merged, checked and reviewed in a fresh checkout. If a batch fails, the controller tries each feature alone, returns the ones that fail and lands the rest.
+4. Finished features land in batches on `stranded/roadmap-<id>`. Every landing, even of one feature, is merged, checked and reviewed in a fresh checkout. If a batch fails its checks, the controller runs them again on the same commit and tries each feature alone. It returns the features that fail twice and lands the rest.
 5. A feature that conflicts with one that landed goes back to its developer. When several features conflict in the same file, one resolves it at a time and the others wait.
 6. With `--merge`, `mainBranch` moves forward once, at the end, and only if every feature landed. If it moved during the run, the combination is checked and reviewed first. If that fails, `mainBranch` stays as it is. Nothing is ever pushed.
 
@@ -150,7 +150,13 @@ stranded roadmap resume                # the latest unfinished run
 stranded roadmap resume RUN --retry order-export
 ```
 
-The outcome is `complete`, `incomplete` when some features need a person or `mainBranch` could not move, or `paused` when the run stopped early. The report shows landed, failed, rejected and blocked features, time, time spent waiting for people, agent steps and cost.
+The outcome is `complete`, `incomplete` when some features need a person or `mainBranch` could not move, or `paused` when the run stopped early. The report shows landed, failed, rejected and blocked features, time, time spent waiting for people, agent steps and cost. It also shows the longest chain of dependencies, which `run` prints before it starts too.
+
+Three figures help you tune a run:
+
+- **Time in the landing queue.** If something is waiting to land for most of the run, more agents will not help. Raise `batch`, then `lanes`.
+- **Cost per landed feature.** This is everything spent so far, including failed attempts and discarded reviews, divided by the features that landed. It is unknown when any step has no known cost.
+- **Unreliable checks.** These failed and then passed on the same commit. A passing run is enough to go on to the review, which is told about the failure. Repair these checks: each one costs an extra run and may hide a real fault.
 
 - **Stop.** Press Ctrl+C once. The controller starts nothing new and keeps every commit it recorded. Your terminal also sends Ctrl+C to agent and check processes, so a step in progress can end early and runs again after `resume`.
 - **Continue.** `resume` also works after a crash or a restart of the machine. It never lands a feature twice. A step that was cut off runs again, and its estimated cost is added to the total. Pass the same `--repo`, `--config` and `--profile` as before. Settings are read again, so you can raise a limit first.
@@ -199,10 +205,11 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `agents` | 4 | Agent steps at once, and features being built at once. Up to 1,000. |
 | `checks` | 2 | Feature check runs at once. The checks on a landing do not wait for these. |
 | `batch` | 8 | Most features in one landing, up to 64. |
+| `lanes` | 1 | Combined commits checked at once, up to 16. With 3, the second is built on the first and the third on the second, and all three are checked together. They land in order. If one fails, those built on it are discarded and built again. Each lane needs a checkout, a setup and a check run of its own, so the machine must have room for them. |
 | `attempts` | 6 | Failed attempts before a feature stops. It also stops after more than twice as many returns from landing. |
 | `climbAfter` | 2 | Failures on one developer route before the feature moves to the next one. |
-| `faults` | 5 | Retries after a temporary fault, such as a rate limit, with growing delays. They do not count as failed attempts. If a service keeps failing and nothing else succeeds, the run pauses. |
-| `budgetUsd` | required | Spending limit in USD. The run pauses before a step that would cross it. |
+| `faults` | 5 | Retries after a temporary fault, with growing delays. They do not count as failed attempts. When a model refuses calls because of a rate limit, fewer calls to it run at once until they succeed again. If a service keeps failing and nothing else succeeds, the run pauses. |
+| `budgetUsd` | required | Spending limit in USD. The run pauses before a step whose estimate would cross it. |
 | `routes` | active profile | Lists of routes for `architect`, `developer` and `reviewer`. |
 | `developer` | `gates.backend.commands` | Checks on each feature before it can land. |
 | `landing` | `gates.verifier.commands` | Checks on every combined commit. |
@@ -211,9 +218,9 @@ The costs above are placeholders, not measurements. Replace them with your own e
 
 **Routes.** A route has the same fields as a role in a profile. It can also have a `name`, a `cost` and a `price`. Put the cheapest first and the strongest last. For developer steps, the controller starts with the route that has the lowest expected cost for the pass rate so far and moves up after failures, including failed landings. The architect and the reviewer take exactly one route.
 
-**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of all three roles, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. The limit is based on these figures, so also set a limit with your provider.
+**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of all three roles, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. A single call that costs more than its reservation can still cross the limit, so also set a limit with your provider.
 
-**Protected files.** By default these are the approved specifications, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, agent instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.codex/`, `.gemini/`) and the existing scripts in every `package.json`. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
+**Protected files.** By default these are the approved specifications, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`) and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
 
 Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. Name another runner in `routes`.
 

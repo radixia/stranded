@@ -211,6 +211,27 @@ test('a review that was discarded still counts as spent', () => product((s) => {
   })
 }))
 
+test('a stop during paid reviews still lands what they accept, in order', () => product((s) => {
+  Object.assign(s.settings, { lanes: 2, batch: 1 })
+  return judged(s, () => true, async (passed) => {
+    let combined = 0
+    const worker = inOrder(['a', 'b'])
+    const engine: Engine = await start(s, [one('a'), one('b')], { worker: async (role, route, cwd, prompt, features) => {
+      if (prompt.startsWith('Review this combined')) {
+        if (++combined === 2) engine.halt(new Halt('Stopped by the user'))
+        // The second review ends first.
+        while (!engine['halted']) await pause(10)
+        await pause(features[0] === 'a' ? 500 : 0)
+      }
+      return worker(role, route, cwd, prompt, features)
+    } })
+    const r = await engine.run()
+    assert.deepEqual([r.outcome, r.landed], ['paused', 2])
+    assert.deepEqual(of(events(s, r.run), 'landing.landed').flatMap((e) => e.features), ['a', 'b'])
+    await sound(s, r.branch, r.run, passed)
+  })
+}))
+
 test('a stop in the middle of the landing checks lands nothing', () => product((s) => {
   Object.assign(s.settings, { lanes: 2, batch: 1 })
   let engine: Engine

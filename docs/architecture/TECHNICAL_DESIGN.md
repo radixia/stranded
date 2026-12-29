@@ -186,8 +186,18 @@ Only one loop moves the integration branch.
 1. It compares every queued feature with the tip, using `git merge-tree`. This needs Git 2.38 or later. A feature that conflicts goes back to its developer, but only one at a time for each contested file. It lands next once it is resolved.
 2. It merges up to `batch` of the others on the tip in a fresh checkout. It runs setup, the `landing` checks and a review on that exact commit, even for a single feature. A developer's own checkout can hold files that Git ignores, so it is never used for landing.
 3. After a pass, it records the intended move, updates the branch only if its tip has not changed, and records the landing.
-4. If the checks fail, it runs them for each feature alone, several at once. Features that fail alone go back, and the others are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
-5. A failure other than a conflict counts against the route that built the feature.
+4. If the checks fail, it runs them again on the same commit, and at the same time for each feature alone. A second run that passes counts, and the failure is recorded as `check.flaky`. After a second failure, features that failed alone are also run again on the same commit. They go back only if that fails too. The others do not wait for this and are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
+5. A failure other than a conflict counts against the route that built the feature. A failing setup counts against nobody if it also fails on the tip. The run then pauses.
+
+With `lanes` above 1, up to that many candidates are checked at once. Each is built on the one before, so it already contains everything that would have landed. These rules keep it safe:
+
+- Only the first candidate can land, by the same compare-and-swap, after its own checks and review. The next one is then first.
+- A paid review starts only when the checks of that candidate and of all before it have passed.
+- If the first candidate fails, the others are discarded, whatever their result. Their features never left the queue, and new candidates are built on what has landed.
+- Only a conflict with the tip sends a feature back. A conflict with a candidate that may never land just makes the feature wait.
+- Candidates live in memory. After a crash they are gone, and the journal and the branch agree as with one lane.
+
+[ADR-0008](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md) proposes this and has measurements.
 
 With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
 
@@ -195,14 +205,15 @@ With `--merge`, a complete run then moves `mainBranch` under the same lock as `s
 
 For each developer step, the controller computes the expected cost of a passing result from each route, using the pass rate seen in this run. An untried route counts as one half. After `climbAfter` failures of one feature on a route, that feature moves to a later one. The architect and the reviewer have exactly one route.
 
-An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt.
+An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. When a model refuses calls because of a rate limit, the controller halves the calls it makes to that model at once, then adds one for every full round that succeeds. Waiting for a turn fails no feature. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt. A reviewer that does so refuses the change, so a batch is split. A full disk pauses the run.
 
-The cost of a call is the one its runner reports, then tokens times `price`, then the route's `cost`. A failed call is billed at `cost`. Calls cut off by a crash are added at their estimate on resume. Before each step, the controller adds the estimates of running calls to the amount spent, and pauses if the next one would cross `budgetUsd`.
+The cost of a call is the one its runner reports, then tokens times `price`, then the route's `cost`. A failed call is booked at the usage its runner reports, or else at `cost`. Each call reserves the higher of `cost` and the most expensive call on its route so far. Calls cut off by a crash are added at that amount on resume. A step starts only if the amount spent, all reservations and its own stay within `budgetUsd`. It waits if it would fit once others finish, and the run pauses if it would not. One call that costs more than its reservation can still cross the limit.
 
 ### Limits
 
 - One controller on one machine runs a roadmap. Losing the machine loses the run and its local branches.
-- The journal format has no version number yet. Finish or abandon open runs before updating the harness.
+- The first event of a journal holds the format version. Journals without one still open. A newer version than the harness knows is refused. There is no conversion between versions.
+- A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
 - Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
