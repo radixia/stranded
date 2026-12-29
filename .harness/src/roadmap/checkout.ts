@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { git } from '../git.js'
+import { environment } from '../process.js'
 
 // Hundreds of commits at once would trigger housekeeping in the shared object store.
 export const g = (cwd: string, ...args: string[]) =>
@@ -83,15 +85,28 @@ export class Conflict extends Error {
   }
 }
 // On a conflict the merge stays open in the checkout, for a developer to resolve or the caller to abort.
-export async function merge(cwd: string, revision: string, message: string) {
+export async function merge(cwd: string, revision: string, message: string, options: string[] = []) {
   try {
-    await g(cwd, 'merge', '--no-ff', '--no-edit', '-m', message, revision)
+    await g(cwd, ...options, 'merge', '--no-ff', '--no-edit', '-m', message, revision)
   } catch (error) {
     const files = lines(await g(cwd, 'diff', '--name-only', '--diff-filter=U', '-z'))
     if (files.length) throw new Conflict(files)
     throw error
   }
 }
+// Which files two commits would conflict in, without a checkout. Needs Git 2.38 or later.
+export const conflicts = (repo: string, ours: string, theirs: string, options: string[] = []) =>
+  new Promise<string[]>((resolve, reject) =>
+    execFile(
+      'git', [...options, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs],
+      { cwd: repo, env: environment(), maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout) => {
+        if (!error) return resolve([])
+        if (error.code === 1) return resolve(lines(stdout).slice(1))
+        reject(Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + error.message.slice(-500)))
+      },
+    ),
+  )
 export const isAncestor = async (cwd: string, older: string, newer: string) =>
   (await g(cwd, 'merge-base', older, newer)) === older
 

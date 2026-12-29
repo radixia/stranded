@@ -21,7 +21,8 @@ const checks = [['node', '--test']]
 const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
 const settings = {
   ...roadmapSettings(config),
-  agents: Number(process.env.AGENTS ?? 32), checks: 4, batch: 4, attempts: 12, developer: checks, landing: checks,
+  agents: Number(process.env.AGENTS ?? 32), checks: 4, batch: Number(process.env.BATCH ?? 4),
+  additive: process.env.ADDITIVE ? [process.env.ADDITIVE] : [], attempts: 12, developer: checks, landing: checks,
   routes: {
     architect: [{ ...cheap, name: 'cheap', cost: 0.01 }],
     developer: [{ ...cheap, name: 'cheap', cost: 0.01 }, { ...cheap, name: 'strong', cost: 0.1 }],

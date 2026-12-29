@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Config, Route, Settings } from '../config.js'
 import { baseline, clean, head, locked } from '../git.js'
 import { isolated } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
-import { Checkouts, Conflict, Limit, forbidden, g, isAncestor, merge, record, unresolved } from './checkout.js'
+import { Checkouts, Conflict, Limit, conflicts, forbidden, g, isAncestor, merge, record, unresolved } from './checkout.js'
 import { Journal } from './journal.js'
 import { sha256, specFile, type Feature } from './model.js'
 import {
@@ -44,8 +45,8 @@ export class Engine {
   private readonly people = new Limit(1)
   private waiters: (() => void)[] = []
   private halted?: Error
-  private batch: number
   private succeeded = 0
+  private readonly options: string[]
 
   private constructor(
     private readonly config: Config,
@@ -57,7 +58,9 @@ export class Engine {
     this.checkouts = new Checkouts(config.repo, state.run)
     this.agents = new Limit(settings.agents)
     this.checks = new Limit(settings.checks)
-    this.batch = settings.batch
+    const attributes = join(dirname(journal.file), 'attributes')
+    writeFileSync(attributes, settings.additive.map((pattern) => pattern + ' merge=union\n').join(''))
+    this.options = settings.additive.length ? ['-c', 'core.attributesFile=' + attributes] : []
   }
 
   static async start(config: Config, settings: Settings, name: string, features: Feature[], runs: string, deps: Deps) {
@@ -296,39 +299,41 @@ export class Engine {
     // Take the newest base for new or returned work. Otherwise continue from the last recorded commit.
     const base = f.onto || !f.revision ? state.tip : f.base!
     await this.checkouts.use(f.id, f.revision ?? base, async (cwd) => {
-      let conflicts: string[] = []
+      let open: string[] = []
       if (!f.revision) {
         await isolated(cwd, [fsTool, 'write', spec, f.text + '\n'])
         await record(cwd, 'docs: record approved specification ' + f.id)
       } else if (f.onto && !(await isAncestor(cwd, base, f.revision))) {
         try {
-          await merge(cwd, base, 'Merge the current roadmap into ' + f.id)
+          await merge(cwd, base, 'Merge the current roadmap into ' + f.id, this.options)
         } catch (error) {
           if (!(error instanceof Conflict)) throw error
-          conflicts = error.files
+          open = error.files
         }
       }
       let installed = false
       while (f.status === 'approved') {
-        if (f.attempts >= settings.attempts)
-          throw Error('No passing result after ' + f.attempts + ' attempts. Last problem:\n' + f.feedback)
+        if (f.attempts >= settings.attempts || f.returns > 2 * settings.attempts)
+          throw Error(
+            'No passing result after ' + f.attempts + ' failed attempts and ' + f.returns + ' returns. Last problem:\n' + f.feedback,
+          )
         const route = settings.routes.developer[
           choose(state, 'developer', settings.routes.developer, f.failures, settings.climbAfter)
         ]
         try {
-          if (!installed && !conflicts.length) {
+          if (!installed && !open.length) {
             await this.checks.run(() => this.commands(cwd, config.setup))
             await clean(cwd, await head(cwd))
             installed = true
           }
           // Workers cannot write Git metadata inside the sandbox. This proves it for every runner.
           const before = await head(cwd)
-          await this.step('developer', route, cwd, this.brief(f, spec, conflicts), [f.id])
+          await this.step('developer', route, cwd, this.brief(f, spec, open), [f.id])
           if ((await head(cwd)) !== before) throw fatal('A worker changed Git metadata for ' + f.id)
-          const open = unresolved(cwd, conflicts)
-          if (open.length) throw new Rejection('conflict', 'Conflict markers remain in ' + open.join(', '))
+          const left = unresolved(cwd, open)
+          if (left.length) throw new Rejection('conflict', 'Conflict markers remain in ' + left.join(', '))
           const revision = await record(cwd, 'feat(' + f.id + '): ' + f.title)
-          conflicts = []
+          open = []
           await g(config.repo, 'update-ref', this.ref(f.id), revision)
           this.emit({ type: 'work.recorded', feature: f.id, revision, base })
           const bad = await forbidden(cwd, base, revision, settings.protect, spec)
@@ -349,12 +354,12 @@ export class Engine {
       }
     })
   }
-  private brief(f: FeatureState, spec: string, conflicts: string[]) {
+  private brief(f: FeatureState, spec: string, open: string[]) {
     return [
       'Read ' + spec + ' and implement it completely, with tests. Leave Git operations and running the checks to the controller.',
       'Do not edit the specification or these protected files: ' + this.settings.protect.join(', ') + '.',
-      conflicts.length
-        ? 'Other features landed first. Merge conflict markers are open in ' + conflicts.join(', ') +
+      open.length
+        ? 'Other features landed first. Merge conflict markers are open in ' + open.join(', ') +
           '. Resolve them so that both sides keep working.'
         : '',
       f.feedback ? 'The last attempt was not accepted. Correct the problem. ' + data + f.feedback : '',
@@ -392,11 +397,62 @@ export class Engine {
   // The landing queue. Only this loop moves the integration branch.
   private async land() {
     const { state } = this
+    const situation = () =>
+      [state.tip, ...state.queue, [...state.features.values()].filter((f) => f.status === 'failed').length].join()
     while (true) {
       await this.until(() => state.queue.length > 0 || settled(state))
       if (!state.queue.length) return
-      await this.landGroup(state.queue.slice(0, this.batch).map((name) => state.features.get(name)!))
+      const ready = await this.mergeable()
+      if (ready.length) await this.landGroup(ready.slice(0, this.settings.batch))
+      else {
+        const now = situation()
+        await this.until(() => situation() !== now)
+      }
     }
+  }
+  // What still merges with the tip may land. A conflict goes back to its developer, but only one
+  // feature at a time for each contested file, because the next one would only conflict again.
+  private async mergeable() {
+    const { state } = this
+    const owner = new Map<string, FeatureState>()
+    const resolving = [...state.features.values()].filter((f) => f.resolving && ['approved', 'queued'].includes(f.status))
+    for (const f of resolving) for (const file of f.resolving!) if (!owner.has(file)) owner.set(file, f)
+    const ready: FeatureState[] = []
+    const parked: [FeatureState, string[]][] = []
+    const back = (f: FeatureState, files: string[]) =>
+      this.giveBack(f, state.tip, new Rejection('conflict', new Conflict(files).message), files)
+    let working = resolving.some((f) => f.status === 'approved')
+    for (const f of state.queue.map((name) => state.features.get(name)!)) {
+      const key = state.tip + f.revision
+      const files = this.compared.get(key) ?? (await conflicts(this.config.repo, state.tip, f.revision!, this.options))
+      this.compared.set(key, files)
+      if (!files.length) ready.push(f)
+      else if (files.some((file) => owner.has(file) && owner.get(file) !== f)) parked.push([f, files])
+      else {
+        for (const file of files) owner.set(file, f)
+        back(f, files)
+        working = true
+      }
+    }
+    // Two features can hold a file each and wait for the other. Let the first one go ahead.
+    if (!ready.length && !working && parked.length) back(...parked[0])
+    return ready
+  }
+  private readonly compared = new Map<string, string[]>()
+
+  private async combine(cwd: string, group: FeatureState[]) {
+    const taken: FeatureState[] = []
+    for (const f of group) {
+      try {
+        await merge(cwd, f.revision!, 'Land ' + f.id + ': ' + f.title, this.options)
+        taken.push(f)
+      } catch (error) {
+        if (!(error instanceof Conflict)) throw error
+        // It merges with the tip but not with this group. It stays in the queue for the next round.
+        await g(cwd, 'merge', '--abort')
+      }
+    }
+    return taken
   }
   private async landGroup(group: FeatureState[]): Promise<void> {
     const { state, settings, config } = this
@@ -404,38 +460,52 @@ export class Engine {
     const [only] = group
     // The exact commit was already checked and reviewed on this base, so there is nothing left to prove.
     if (group.length === 1 && only.base === onto) return this.advance(only.revision!, onto, [only])
+    const checks = [...config.setup, ...settings.landing]
     let taken: FeatureState[] = []
     try {
       await this.checkouts.use('landing', onto, async (cwd) => {
-        for (const f of group) {
-          try {
-            await merge(cwd, f.revision!, 'Land ' + f.id + ': ' + f.title)
-            taken.push(f)
-          } catch (error) {
-            if (!(error instanceof Conflict)) throw error
-            await g(cwd, 'merge', '--abort')
-            // A conflict with another feature of this group waits for the next round.
-            if (!taken.length) this.giveBack(f, onto, new Rejection('conflict', error.message))
-          }
-        }
+        taken = await this.combine(cwd, group)
+        // Only possible for the second half of a split, when the first half conflicts with it.
         if (!taken.length) return
         const candidate = await head(cwd)
-        await this.verify(cwd, candidate, [...config.setup, ...settings.landing], taken, 'combined change')
+        await this.verify(cwd, candidate, checks, taken, 'combined change')
         await this.advance(candidate, onto, taken)
-        this.batch = Math.min(settings.batch, this.batch * 2)
       })
     } catch (error) {
       if (!(error instanceof Rejection)) throw error
       if (taken.length === 1) return this.giveBack(taken[0], onto, error)
-      this.emit({ type: 'landing.split', onto, features: taken.map((f) => f.id), kind: error.kind, detail: error.message })
+      const { kind, message } = error
+      this.emit({ type: 'landing.split', onto, features: taken.map((f) => f.id), kind, detail: message })
+      if (kind === 'checks') {
+        // Find every feature that fails on its own, all at once, and land the others together.
+        const alone = await Promise.all(taken.map((f) => this.alone(f, onto, checks)))
+        const good = taken.filter((_, i) => !alone[i])
+        taken.forEach((f, i) => alone[i] && this.giveBack(f, onto, alone[i]!))
+        if (!good.length) return
+        if (good.length < taken.length) return this.landGroup(good)
+      }
+      // They only fail together.
       const half = Math.ceil(taken.length / 2)
-      this.batch = Math.max(1, half)
       await this.landGroup(taken.slice(0, half))
       await this.landGroup(taken.slice(half))
     }
   }
-  private giveBack(f: FeatureState, onto: string, reason: Rejection) {
-    this.emit({ type: 'landing.returned', feature: f.id, onto, kind: reason.kind, detail: reason.message })
+  private alone(f: FeatureState, onto: string, checks: string[][]) {
+    return this.checks.run(() =>
+      this.checkouts.use('alone', onto, async (cwd) => {
+        await merge(cwd, f.revision!, 'Try ' + f.id, this.options)
+        try {
+          await this.commands(cwd, checks)
+          await clean(cwd, await head(cwd))
+        } catch (error) {
+          if (this.halted) throw this.halted
+          return new Rejection('checks', excerpt(error))
+        }
+      }),
+    )
+  }
+  private giveBack(f: FeatureState, onto: string, { kind, message }: Rejection, files?: string[]) {
+    this.emit({ type: 'landing.returned', feature: f.id, onto, kind, detail: message, files })
   }
   private async advance(candidate: string, onto: string, group: FeatureState[]) {
     const features = group.map((f) => f.id)
@@ -455,7 +525,7 @@ export class Engine {
       if (!(await isAncestor(repo, main, this.state.tip))) {
         const onto = this.state.tip
         await this.checkouts.use('main', onto, async (cwd) => {
-          await merge(cwd, main, 'Merge ' + mainBranch + ' into the roadmap')
+          await merge(cwd, main, 'Merge ' + mainBranch + ' into the roadmap', this.options)
           const candidate = await head(cwd)
           const checks = [...this.config.setup, ...this.settings.landing]
           await this.verify(cwd, candidate, checks, [...this.state.features.values()], 'combined change')

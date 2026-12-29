@@ -17,7 +17,7 @@ export type Event =
   | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
   | { type: 'landing.split'; onto: string; features: string[]; kind: Kind; detail: string }
-  | { type: 'landing.returned'; feature: string; onto: string; kind: Kind; detail: string }
+  | { type: 'landing.returned'; feature: string; onto: string; kind: Kind; detail: string; files?: string[] }
   | { type: 'landing.prepared'; candidate: string; onto: string; features: string[] }
   | { type: 'landing.landed'; candidate: string; onto: string; features: string[] }
   | { type: 'feature.failed'; feature: string; detail: string }
@@ -34,7 +34,9 @@ export type FeatureState = Feature & {
   base?: string
   onto?: string
   feedback?: string
-  conflict?: boolean
+  // Files this feature is resolving a conflict in. Others that conflict there wait for it.
+  resolving?: string[]
+  returns: number
   failures: Record<string, number>
   attempts: number
   detail?: string
@@ -99,7 +101,7 @@ export function apply(state: State, event: Recorded) {
         run: event.run, name: event.name, base: event.base, branch: event.branch, merge: event.merge,
         tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0,
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
-        features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0 }])),
+        features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0 }])),
       })
       break
     case 'run.resumed':
@@ -159,9 +161,10 @@ export function apply(state: State, event: Recorded) {
       if (f.status !== 'approved') throw Error(f.id + ' was queued while ' + f.status)
       Object.assign(f, { status: 'queued', revision: event.revision, base: event.base })
       delete f.feedback
-      delete f.conflict
       delete f.onto
-      state.queue.push(f.id)
+      // Whoever resolved a conflict lands next, before the files change again.
+      if (f.resolving) state.queue.unshift(f.id)
+      else state.queue.push(f.id)
       const s = score(state, 'developer:' + event.route)
       s.tries++
       s.passes++
@@ -172,8 +175,8 @@ export function apply(state: State, event: Recorded) {
       break
     case 'landing.returned': {
       const f = feature(event.feature)
-      Object.assign(f, { status: 'approved', onto: event.onto, conflict: event.kind === 'conflict', feedback: event.detail })
-      f.attempts++
+      Object.assign(f, { status: 'approved', onto: event.onto, resolving: event.files, feedback: event.detail })
+      f.returns++
       state.queue = state.queue.filter((name) => name !== f.id)
       state.returns++
       break
@@ -198,7 +201,7 @@ export function apply(state: State, event: Recorded) {
       state.queue = state.queue.filter((name) => name !== event.feature)
       break
     case 'feature.retried':
-      Object.assign(feature(event.feature), { status: 'approved', failures: {}, attempts: 0, detail: undefined })
+      Object.assign(feature(event.feature), { status: 'approved', failures: {}, attempts: 0, returns: 0, detail: undefined })
       break
     case 'run.finished':
       Object.assign(state, { outcome: event.outcome, detail: event.detail, merged: event.merged })
@@ -282,6 +285,7 @@ export function summary(state: State) {
       title: f.title,
       status: lost(state, f) && !['failed', 'rejected'].includes(f.status) ? 'blocked' : f.status,
       attempts: f.attempts,
+      returns: f.returns,
       detail:
         f.detail ??
         (f.status !== 'rejected' && lost(state, f)

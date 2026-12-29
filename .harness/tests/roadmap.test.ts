@@ -83,6 +83,31 @@ test('dependent features start only after what they need has landed', () =>
     assert.deepEqual(order, ['a', 'b', 'c'])
   }))
 
+test('additive files merge without a developer, and only one feature at a time resolves a contested file', () =>
+  product(async (s) => {
+    const shares = Array.from({ length: 5 }, (_, i) => one('shares-' + i))
+    const together = () => {
+      let count = 0
+      let open: () => void
+      const all = new Promise<void>((resolve) => (open = resolve))
+      return but('developer', async (role, route, cwd, prompt, features, normal) => {
+        if (++count === shares.length) open()
+        await all
+        return normal(role, route, cwd, prompt, features)
+      })
+    }
+    const contested = await (await start(s, shares, { worker: together() })).run()
+    assert.equal(contested.landed, 5)
+    // The second to the fifth each resolve it once. Nobody resolves it in vain.
+    assert.equal(contested.returns, 4)
+    s.settings.additive = ['src/index.mjs']
+    const additive = await (await start(s, shares, { worker: together() })).run()
+    assert.equal(additive.landed, 5)
+    assert.equal(additive.returns, 0)
+    const index = await git(s.repo, 'show', additive.branch + ':src/index.mjs')
+    for (const f of shares) assert.equal(index.split(f.id + '.mjs').length, 2)
+  }))
+
 for (const [what, tamper] of Object.entries({
   'the approved specification': (cwd: string) => writeFileSync(join(cwd, 'docs/architecture/specs/a.md'), '# Easier'),
   'another specification': (cwd: string) => writeFileSync(join(cwd, 'docs/architecture/specs/b.md'), '# New'),

@@ -46,6 +46,9 @@ const roadmap = z.strictObject({
     .default({}),
   developer: commands.min(1).optional(),
   landing: commands.min(1).optional(),
+  // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
+  // Git keeps the lines of both sides there, and the combined commit is checked like any other.
+  additive: z.array(z.string().regex(/^[^\s#!"][^\s"]*$/)).default([]),
   // Globs from the repository root that workers must leave alone.
   protect: z
     .array(z.string().min(1))
