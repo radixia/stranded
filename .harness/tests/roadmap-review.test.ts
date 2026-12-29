@@ -268,3 +268,17 @@ for (const when of ['work.recorded', 'feature.queued'])
     assert.deepEqual([r.outcome, r.features[0].attempts, r.returns], ['paused', 0, 0], r.detail)
     assert.match(r.detail!, /unchanged code[^]*registry down/)
   }))
+
+test('a step cut off on a route that was renamed since still counts', () => product(async (s) => {
+  s.settings.budgetUsd = 100
+  let called!: () => void
+  const running = new Promise<void>((r) => (called = r))
+  const first = await start(s, [one('a')], { worker: but('architect', () => (called(), new Promise(() => {}))) })
+  void first.run()
+  await running
+  ;(first as unknown as { journal: Journal }).journal.close()
+  s.settings.routes.architect[0].name = 'renamed'
+  const again = Engine.resume(s.config, s.settings, first.state.run, s.runs, [], { worker: simulatedWorker({ poor: 0 }), approve: async () => true })
+  assert.deepEqual([again.state.spent, again.state.unpriced], [1, 0])
+  await again.run()
+}))

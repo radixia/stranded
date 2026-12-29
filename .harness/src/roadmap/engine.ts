@@ -121,7 +121,7 @@ export class Engine {
     const { journal, events } = Journal.open(join(runs, run, 'journal.jsonl'))
     try {
       const engine = new Engine(config, settings, deps, journal, fold(events))
-      const open = [...engine.state.active.values()].map((s) => engine.price(s.role, s.route))
+      const open = [...engine.state.active.values()].map((s) => engine.reserved(s))
       const unpriced = open.filter((price) => price === undefined).length
       engine.emit({ type: 'run.resumed', cut: open.reduce<number>((sum, price) => sum + (price ?? 0), 0), unpriced, agents: settings.agents })
       for (const feature of retry) {
@@ -285,7 +285,7 @@ export class Engine {
         if (lane?.dropped) throw new Rejection('review', 'Nobody needs this answer any more')
         if (lane) lane.reviewed = true
         const step = this.state.steps + 1
-        this.emit({ type: 'step.started', step, role, route: route.name, features })
+        this.emit({ type: 'step.started', step, role, route: route.name, features, cost: this.price(role, route.name) })
         const begin = Date.now()
         const cost = (usage?: Usage) =>
           usage?.costUsd ??
@@ -349,7 +349,12 @@ export class Engine {
       this.halt(new Halt('The spending limit of $' + budgetUsd + ' is reached'))
       throw this.halted
     }
-    return [...state.active.values()].reduce((sum, s) => sum + (this.price(s.role, s.route) ?? 0), 0) <= left
+    return [...state.active.values()].reduce((sum, s) => sum + (this.reserved(s) ?? 0), 0) <= left
+  }
+  // The settings may no longer know the route of a call that was cut off, so the journal keeps the amount.
+  private reserved({ role, route, cost }: { role: StepRole; route: string; cost?: number }) {
+    const now = this.price(role, route)
+    return now === undefined ? cost : Math.max(now, cost ?? 0)
   }
   // What to reserve for a call. An average would let hundreds of calls start on the strength of a cheap
   // one. A single call that costs more than the estimate and every call before it can still cross the limit.

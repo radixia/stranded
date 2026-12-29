@@ -10,7 +10,7 @@ export type Event =
   | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; agents?: number; features: Feature[] }
   | { type: 'run.resumed'; cut: number; unpriced?: number; agents?: number }
   | { type: 'base.checked'; ms: number }
-  | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[] }
+  | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
   | { type: 'step.finished'; step: number; ms: number; cost?: number; usage?: Usage; error?: string }
   | { type: 'spec.proposed'; feature: string; text: string; sha: string }
   | { type: 'spec.asked'; feature: string }
@@ -79,7 +79,7 @@ export type State = {
   queue: string[]
   prepared?: { candidate: string; onto: string; features: string[] }
   steps: number
-  active: Map<number, { role: StepRole; route: string; features: string[] }>
+  active: Map<number, { role: StepRole; route: string; features: string[]; cost?: number }>
   peak: number
   spent: number
   // Agent calls whose price nobody reported. Never shown as free.
