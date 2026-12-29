@@ -121,6 +121,35 @@ test('a large file goes to a person and trailing whitespace survives', async () 
     assert.deepEqual(link.findings.map((finding) => finding.rule), ['special-file'])
   }))
 
+test('a package.json the judge cannot read is blocked and its gates run from the approved copy', async () =>
+  fixture(async (repo, base) => {
+    const padded = JSON.stringify({ type: 'module', scripts: { test: 'true' }, pad: 'x'.repeat(9_000_000) })
+    const cases: [string, () => void][] = [
+      ['oversized', () => writeFileSync(join(repo, 'package.json'), padded)],
+      ['link', () => {
+        writeFileSync(join(repo, 'other.json'), '{"type":"module","scripts":{"test":"true"}}')
+        rmSync(join(repo, 'package.json'))
+        symlinkSync('other.json', join(repo, 'package.json'))
+      }],
+      ['invalid', () => writeFileSync(join(repo, 'package.json'), '{"scripts":')],
+    ]
+    for (const [name, change] of cases) {
+      await git(repo, 'checkout', '-q', '-B', 'candidate', base)
+      change()
+      await git(repo, 'add', '--all')
+      await git(repo, 'commit', '-m', name)
+      const trees = new Worktrees(repo)
+      try {
+        const report = await judge({ repo, base, candidate: await head(repo), ...gates }, trees)
+        assert.equal(report.decision, 'block', name)
+        assert.equal(report.checks[0].ok, false, name)
+        assert.match(report.checks[0].log, /0 !== 22/, name)
+      } finally {
+        await trees.close()
+      }
+    }
+  }))
+
 test('hooks from an agent checkout never run in controller Git commands', async () =>
   fixture(async (repo) => {
     const marker = join(repo, 'ran')

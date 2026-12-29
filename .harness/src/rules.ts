@@ -237,7 +237,8 @@ function inspectManifest(file: FileChange, gates: Surface): Finding[] {
     })
     return [
       ...[...new Set(names)].map((name) => add('gate-script', 'block', name, key(name))),
-      add('manifest-unreadable', 'person', ''),
+      // A pasted fragment is only incomplete. A whole file that cannot be read may hide a script.
+      add('manifest-unreadable', file.special || file.after !== undefined ? 'block' : 'person', ''),
     ]
   }
   if (file.status === 'added') return [add('manifest-added', 'person', '')]
