@@ -14,6 +14,8 @@ export type FileChange = {
   path: string
   status: 'added' | 'deleted' | 'modified'
   special: boolean
+  // Set by the judge when it asked Git for the entire content change.
+  exact?: boolean
   // Full contents, available only when the diff carries the whole file.
   before?: string
   after?: string
@@ -237,8 +239,8 @@ function inspectManifest(file: FileChange, gates: Surface): Finding[] {
     })
     return [
       ...[...new Set(names)].map((name) => add('gate-script', 'block', name, key(name))),
-      // A pasted fragment is only incomplete. A whole file that cannot be read may hide a script.
-      add('manifest-unreadable', file.special || file.after !== undefined ? 'block' : 'person', ''),
+      // A pasted fragment is only incomplete. A whole change that cannot be read may hide a script.
+      add('manifest-unreadable', file.exact ? 'block' : 'person', ''),
     ]
   }
   if (file.status === 'added') return [add('manifest-added', 'person', '')]

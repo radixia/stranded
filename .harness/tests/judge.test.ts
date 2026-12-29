@@ -150,6 +150,14 @@ test('a package.json the judge cannot read is blocked and its gates run from the
     }
   }))
 
+test('a permission change on package.json goes to a person', async () =>
+  fixture(async (repo, base) => {
+    await git(repo, 'update-index', '--chmod=+x', 'package.json')
+    await git(repo, 'commit', '-m', 'mode')
+    const { findings } = await inspectChange({ repo, base, candidate: await head(repo), ...gates })
+    assert.equal(decide(findings), 'person')
+  }))
+
 test('hooks from an agent checkout never run in controller Git commands', async () =>
   fixture(async (repo) => {
     const marker = join(repo, 'ran')
@@ -187,6 +195,9 @@ test('a pasted partial diff is judged from what it shows', () => {
   assert.equal(decide(script), 'block')
   assert.deepEqual(script[0].lines.map(({ side, start }) => side + start), ['old6', 'new6'])
   assert.equal(decide(inspect(parseDiff(diff('-    "x": "1"\n+    "x": "2"')), usualSurface)), 'person')
+  // An ordinary diff often starts at line 1 and still shows only part of the file.
+  const top = 'diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1,3 +1,3 @@\n {\n   "name": "x",\n-  "version": "1.0.0",\n+  "version": "1.0.1",\n'
+  assert.equal(decide(inspect(parseDiff(top), usualSurface)), 'person')
   assert.throws(() => parseDiff('@@ -1 +1 @@\n-a\n+b'))
   assert.throws(() => parseDiff('diff --git a/a.ts b/a.ts\n@@ -1,9 +1,9 @@\n a\n b\n'))
   // Content that looks like a header stays content.

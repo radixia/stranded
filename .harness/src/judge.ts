@@ -69,13 +69,13 @@ export async function inspectChange({ repo, base, candidate, setup, commands }: 
       const found = parseDiff(diff).filter((file) => file.path === path)
       if (letter === 'T' && found.length)
         // A file that became a link, or the reverse, appears as a removal and an addition.
-        files.push({ path, status, special: true, rows: found.flatMap((file) => file.rows) })
-      else if (found.length === 1) files.push(found[0])
+        files.push({ path, status, special: true, exact: true, rows: found.flatMap((file) => file.rows) })
+      else if (found.length === 1) files.push({ ...found[0], exact: found[0].rows.length > 0 })
       else throw Error('The judge could not read ' + path)
     } catch (error) {
       if (!String(error).includes('MAXBUFFER')) throw error
       // Too large to read here, so a person reads it.
-      files.push({ path, status, special: true, rows: [] })
+      files.push({ path, status, special: true, exact: true, rows: [] })
     }
   }
   return { files, gates, tree: new Set(tree), findings: inspect(files, gates) }
