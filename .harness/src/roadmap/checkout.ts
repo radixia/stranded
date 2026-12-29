@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { flat, git, locked } from '../git.js'
-import { environment } from '../process.js'
+import { clip, environment } from '../process.js'
 
 // Hundreds of commits at once would trigger housekeeping in the shared object store.
 export const g = (cwd: string, ...args: string[]) =>
@@ -117,7 +117,7 @@ export async function conflicts(repo: string, ours: string, theirs: string, opti
     attributes = false
     return conflicts(repo, ours, theirs, options)
   }
-  throw Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + error.message.slice(-500))
+  throw Error('Cannot compare ' + ours + ' with ' + theirs + ': ' + clip(error.message, 500))
 }
 export const isAncestor = async (cwd: string, older: string, newer: string) =>
   (await g(cwd, 'merge-base', older, newer)) === older

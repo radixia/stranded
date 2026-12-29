@@ -372,3 +372,25 @@ test('of several stale attempts that overlap in one file, one resolves it at a t
   assert.equal(most, 1, 'one feature at a time resolves the shared file')
   assert.ok(r.features.every((f) => f.attempts === 1), JSON.stringify(r.features))
 }))
+
+test('feedback keeps the start and the end of a long answer, without a password at the cut', { timeout: 60_000 }, () => product(async (s) => {
+  const before = process.env.HTTPS_PROXY
+  process.env.HTTPS_PROXY = 'http://someone:hunter2secret@proxy.example:3128'
+  try {
+    let told = '', reviews = 0
+    // The password ends up on both sides of where the text is cut.
+    const long = 'First: the real problem\n' + 'hunter2secret '.repeat(3000) + '\nLast: 1 test failed'
+    const r = await (await start(s, [one('a')], { worker: async (role, route, cwd, prompt, features) => {
+      if (role === 'reviewer' && !reviews++) return { output: long }
+      if (role === 'developer' && prompt.includes('not accepted')) told = prompt
+      return simulatedWorker({ poor: 0 })(role, route, cwd, prompt, features)
+    } })).run()
+    assert.equal(r.landed, 1)
+    assert.match(told, /First: the real problem[^]*characters left out[^]*Last: 1 test failed/)
+    assert.ok(told.length < 4000)
+    assert.ok(!/hunter|secret/.test(told), told)
+  } finally {
+    if (before === undefined) delete process.env.HTTPS_PROXY
+    else process.env.HTTPS_PROXY = before
+  }
+}))

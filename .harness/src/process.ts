@@ -6,12 +6,21 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
-// What a runner knows about a step that failed.
+// A failed agent step: what it used anyway, and why it ended. 'stopped' means that the agent ran and reached
+// a limit, so the same thing again would do the same. 'throttled' means that the service was too busy.
+type Details = { usage?: { inputTokens: number; outputTokens: number; costUsd?: number }; kind?: 'stopped' | 'throttled'; retryAfterMs?: number }
 export class StepError extends Error {
-  usage?: { inputTokens: number; outputTokens: number; costUsd?: number }
-  kind?: 'stopped' | 'throttled'
+  usage?: Details['usage']
+  kind?: Details['kind']
   retryAfterMs?: number
+  constructor(message: string, { usage, kind, retryAfterMs }: Details = {}) {
+    super(message)
+    this.usage = usage
+    this.kind = kind
+    this.retryAfterMs = retryAfterMs
+  }
 }
+
 export type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
 type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string }
 export async function run(
@@ -101,6 +110,16 @@ export function redact(text: string, env: NodeJS.ProcessEnv = {}) {
     .replace(/(:(?:\\{0,4}\/){2})[^\s/?#"<>\\]*@/g, '$1***@')
     .replace(encodedLogin, '$1***@')
     .replace(authorization, '$1***')
+}
+
+// Shortens text to `max` characters from its start and its end. Some tools print the problem first, others last.
+// Use redact first: a cut can go through a password, and no pattern would recognise the rest.
+export function clip(text: string, max: number) {
+  if (text.length <= max) return text
+  const note = (left: number) => '\n[' + left + ' characters left out]\n'
+  const keep = Math.max(0, max - note(text.length).length)
+  const head = Math.ceil(keep / 2)
+  return text.slice(0, head) + note(text.length - keep) + text.slice(text.length - (keep - head))
 }
 
 export function temp(prefix = 'stranded-') {
