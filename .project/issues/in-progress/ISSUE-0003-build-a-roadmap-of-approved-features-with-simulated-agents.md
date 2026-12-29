@@ -26,7 +26,7 @@ Build the first version of [PRD-0004](../../prds/PRD-0004-build-a-roadmap-of-app
 
 Paid model calls, AWS calls, private repositories, pushes and the quality, cost and speed targets are outside this issue. They need the owner's decisions and accounts.
 
-The PRD is a draft and both ADRs are proposed. The work stays on its own branch, and does not reach `main`, until the owner approves the PRD. If a decision changes, this issue changes with it.
+The owner approved the PRD and both ADRs on 2026-12-29. If a decision changes, this issue changes with it.
 
 ## Acceptance criteria
 
@@ -49,7 +49,7 @@ Run `npm run typecheck`, `npm test` and `npm run test:smoke`. For restarts, run 
 
 Pending. The code for every point in the scope exists on this branch. These points are open:
 
-- the owner's decision on PRD-0004 and both ADRs;
+- the owner's review and merge of this branch;
 - a choice of route for architect and reviewer steps (R7).
 
 No paid model has been called and nothing has run on real AWS.

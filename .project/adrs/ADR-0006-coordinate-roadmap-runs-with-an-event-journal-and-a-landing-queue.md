@@ -1,9 +1,9 @@
 ---
 id: "ADR-0006"
-status: proposed
+status: accepted
 created: "2026-12-29"
-decision_date: null
-decision_makers: []
+decision_date: "2026-12-29"
+decision_makers: [aletheia]
 supersedes: []
 superseded_by: null
 related: [PRD-0004, ADR-0007]
@@ -11,11 +11,13 @@ related: [PRD-0004, ADR-0007]
 
 # ADR-0006 — Coordinate roadmap runs with an event journal and a landing queue
 
+The project owner accepted this decision on 2026-12-29.
+
 ## Context and decision drivers
 
 [PRD-0004](../prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) asks one run to build many features, land them together and survive a restart. `stranded run` builds one feature through a fixed graph, keeps its state in memory and removes its worktrees when it fails. It has no notion of features that depend on each other or land together.
 
-This decision is proposed. A first version follows it, so that the owner can judge working code. This record describes that version.
+A first version follows this decision. This record describes that version.
 
 The drivers, most important first:
 

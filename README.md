@@ -102,6 +102,6 @@ After a build, try it without any model call:
 node dist/stranded.mjs roadmap demo
 ```
 
-The [roadmap guide](QUICKSTART.md#build-a-roadmap) covers the file, the commands and the settings. Roadmap runs are new, and [PRD-0004](.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) is still a draft. They have been tested with simulated agents on Linux only. They have not been used with paid models, on real AWS or on macOS, and there are no speed or cost figures from real use.
+The [roadmap guide](QUICKSTART.md#build-a-roadmap) covers the file, the commands and the settings. Roadmap runs are new. [PRD-0004](.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) defines them. They have been tested with simulated agents on Linux and macOS. They have not been used with paid models or on real AWS, and there are no speed or cost figures from real use.
 
 The sandbox restricts writes but allows network access and reads of files accessible to the user. Run only trusted projects and commands.

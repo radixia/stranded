@@ -1,9 +1,9 @@
 ---
 id: "ADR-0007"
-status: proposed
+status: accepted
 created: "2026-12-29"
-decision_date: null
-decision_makers: []
+decision_date: "2026-12-29"
+decision_makers: [aletheia]
 supersedes: []
 superseded_by: null
 related: [PRD-0004, ADR-0006]
@@ -11,11 +11,13 @@ related: [PRD-0004, ADR-0006]
 
 # ADR-0007 — Run cloud steps on Bedrock AgentCore behind the runner interface
 
+The project owner accepted this decision on 2026-12-29.
+
 ## Context and decision drivers
 
 [PRD-0004](../prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) proposes at least 200 agents at the peak. One machine is unlikely to run that many. The same roadmap must also run on own machines, changing only the settings file. The other runners are local and work directly in a worktree.
 
-This decision is proposed. A first version follows it, tested without AWS, so that the owner can judge working code. This record describes that version.
+A first version follows this decision and has been tested without AWS. This record describes that version.
 
 The drivers, most important first:
 

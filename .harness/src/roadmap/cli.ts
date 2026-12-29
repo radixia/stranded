@@ -166,6 +166,8 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
   }
   const config = configure(given)
   const settings = roadmapSettings(config)
+  if (['run', 'resume'].includes(command) && settings.budgetUsd === undefined)
+    throw Error('Set a spending limit first: budgetUsd, and a cost for every route, in the roadmap section of harness.yaml')
   if (command === 'run') {
     if (!config.requirement) throw Error(usage)
     const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)

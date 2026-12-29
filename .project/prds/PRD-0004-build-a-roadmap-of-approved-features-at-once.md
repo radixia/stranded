@@ -1,25 +1,25 @@
 ---
 id: "PRD-0004"
-status: draft
+status: approved
 created: "2026-12-29"
-owner: null
+owner: aletheia
 reviewers: []
 related: [PRD-0002, PRD-0003, ADR-0006, ADR-0007, ISSUE-0003]
 ---
 
 # PRD-0004 — Build a roadmap of approved features at once
 
-This is a draft for the project owner. Only the owner can approve it. Every target below is a proposal until then.
+The project owner approved this PRD on 2026-12-29, with the recommended answer to each open question.
 
 ## Problem and users
 
 A developer or small team has a list of approved features and wants them built together. `stranded run` builds one feature. Before this work, several runs could start at once but did not cooperate: with `--merge`, the first run to finish moved the base and the others refused to land. An interrupted run removes its worktrees and starts again from nothing. Every role has one fixed model, and nothing records what a run costs.
 
-A first version of this draft now exists on its own branch, for the owner to judge. It has been tested with simulated agents only. It has not called a paid model or run on real AWS. No measurement of real time or cost per feature exists yet. The figures below marked as simulated come from runs without model calls and say nothing about quality.
+A first version exists. It has been tested with simulated agents only. It has not called a paid model or run on real AWS. No measurement of real time or cost per feature exists yet. The figures below marked as simulated come from runs without model calls and say nothing about quality.
 
 ## Goals and success measures
 
-| Outcome | Baseline before this work | Proposed target | How to measure |
+| Outcome | Baseline before this work | Target | How to measure |
 | --- | --- | --- | --- |
 | Features that finish together all land | 1 of 8 concurrent runs with `--merge` (simulated) | 8 of 8 | Integration test with simulated agents on a sample repository |
 | Six months of merged work is rebuilt in a day | Not measured. Four features take 65.9 s in sequence and 16.9 s at once (simulated) | Last feature lands within 24 hours, with at least 200 agents at the peak. Time waiting for people is reported separately | Replay a private repository from a past date, starting the clock once its specs are approved |
@@ -86,18 +86,18 @@ Specs are shown for approval in the terminal while the run is active. `stranded 
 
 ## Relation to PRD-0003
 
-[PRD-0003](PRD-0003-shape-ideas-into-approved-features-and-milestones.md) is approved and does not cover many features in one run, cloud workers or automatic choice of model. This draft delivers parts of it early and conflicts with it in two places. It does not edit that record.
+[PRD-0003](PRD-0003-shape-ideas-into-approved-features-and-milestones.md) is approved and does not cover many features in one run, cloud workers or automatic choice of model. This PRD delivers parts of it early and departs from it in two places, for roadmap runs only. The owner accepted both. It does not edit that record.
 
 | PRD-0003 | What this covers | What it changes or leaves for later |
 | --- | --- | --- |
 | R5, approval bound to text | Each spec is approved by a person and tied to its hash. A later edit has no effect on the run | **Conflict.** R5 also needs an approved PRD and ADRs first, and covers a whole feature folder with its mockups and contracts. Here the approval covers one spec file. See question 3 |
 | R7, implementer and reviewer | Both roles for every feature. Independent features run in parallel | Milestones inside a feature come later |
-| R8, pauses and retries | Increasing delays for temporary faults. An immediate, limited retry after a failed check | **Conflict.** R8 pauses the build when a feature is complete. A roadmap run would continue. Detecting deviations and pausing at checkpoint categories come later. See question 2 |
+| R8, pauses and retries | Increasing delays for temporary faults. An immediate, limited retry after a failed check | **Conflict.** R8 pauses the build when a feature is complete. A roadmap run continues. Detecting deviations and pausing at checkpoint categories come later. See question 2 |
 | R9 and R16, protected records and checks | Agents cannot land changes to specs or check files | The full protected list, approval of the exact diff and remote enforcement come later |
 | R18, supported hosts | Adds AWS as a place to run Strands steps | |
 | R19, pushes and merge agent | Nothing. The controller moves local branches only | All of R19 comes later. The queue does not replace the merge agent's remote rules |
 | R20, one CLI | The new commands belong to `stranded` | |
-| Rollout order | | PRD-0003 delivers sessions, then feature planning, then milestone builds. This would come first. See question 1 |
+| Rollout order | | PRD-0003 delivers sessions, then feature planning, then milestone builds. This comes first. See decision 1 |
 
 The [release policy](../../docs/IMPLEMENTATION_PLAN.md#release-policy) also leaves automatic resumption out of the first release. Approving R6 changes that.
 
@@ -113,17 +113,17 @@ The [release policy](../../docs/IMPLEMENTATION_PLAN.md#release-policy) also leav
 | People cannot approve hundreds of specs well | Report approval time. Do not offer one approval for all specs |
 | Cheap models cost more after retries | Count failed attempts in the route's cost and compare with the strongest model throughout |
 | A local worker can read files the user can read, including hidden tests | Keep sealed specs and tests on machines and accounts the workers cannot reach |
-| Source code leaves the user's machines | Keep AWS off by default. See question 5 |
+| Source code leaves the user's machines | Keep AWS off by default. See decision 5 |
 
 Roll out in four steps: simulated agents on a sample repository, paid models on practice repositories, the replay, then one live roadmap. Move on only when the previous step meets its targets. If a feature lands without a passing combined check, lands twice or was built from unapproved text, stop using roadmap runs until the cause is fixed. Without `--merge`, deleting the integration branch undoes the run.
 
-## Open questions
+## Decisions
 
-All six are for the project owner.
+The owner accepted all six on 2026-12-29.
 
-1. **Does this land before PRD-0003's milestone builds?** Recommendation: yes, as a separate command. It fixes landing and recovery, which milestone builds also need, and a milestone can later use the same queue. The cost is a delay to sessions and feature planning. Blocks the merge of this work.
-2. **May a roadmap continue after each finished feature, instead of pausing as PRD-0003 R8 requires?** Recommendation: yes, because the user reviews the integration branch before it reaches `main`. Until checkpoint categories exist, keep features that touch security, data migration or a public interface out of roadmap runs. Blocks R3.
-3. **What must be approved before a feature builds, until feature folders exist?** Recommendation: accept one approved spec file per feature as an interim rule, and require PRD-0003 R5 in full once feature folders are built. Blocks R2.
-4. **May `--merge` move local `main` automatically at the end?** Recommendation: yes, only when the user passes the flag for that run, every feature has landed and the final commit has passed on the current base. Keep it off by default and out of the settings file. Blocks R12.
-5. **May cloud workers receive source code, and in which region?** Recommendation: decide per project, off by default. Start with public or sample code. For private code, use one EU region, such as Frankfurt, model access limited to the EU, no retention of prompts, and restricted outbound network access. Blocks R9 and R10 for private repositories.
-6. **What is the spending limit per run?** Recommendation: require one for every paid run, with no default. Set a small limit for the first practice run, then set the replay limit from its measured cost per feature. Blocks all paid runs.
+1. **Does this land before PRD-0003's milestone builds?** Yes, as a separate command. It fixes landing and recovery, which milestone builds also need, and a milestone can later use the same queue. The cost is a delay to sessions and feature planning.
+2. **May a roadmap continue after each finished feature, instead of pausing as PRD-0003 R8 requires?** Yes, because the user reviews the integration branch before it reaches `main`. Until checkpoint categories exist, keep features that touch security, data migration or a public interface out of roadmap runs.
+3. **What must be approved before a feature builds, until feature folders exist?** Accept one approved spec file per feature as an interim rule, and require PRD-0003 R5 in full once feature folders are built.
+4. **May `--merge` move local `main` automatically at the end?** Yes, only when the user passes the flag for that run, every feature has landed and the final commit has passed on the current base. Keep it off by default and out of the settings file.
+5. **May cloud workers receive source code, and in which region?** Decide per project, off by default. Start with public or sample code. For private code, use one EU region, such as Frankfurt, model access limited to the EU, no retention of prompts, and restricted outbound network access.
+6. **What is the spending limit per run?** Require one for every paid run, with no default. Set a small limit for the first practice run, then set the replay limit from its measured cost per feature.

@@ -47,7 +47,7 @@ Without the `stranded` command, use `npm --prefix .harness start -- --roadmap` i
 
 You approve each specification in the terminal. Finished features land on a local branch, `stranded/roadmap-<id>`, after setup, checks and review of the combined commit. With `run --merge`, the base branch moves once, at the end, if every feature landed. `resume --retry ID` gives a failed feature new attempts.
 
-The architect, `backend` and `verifier` roles do the work. By default, the `backend` commands check each feature and the `verifier` commands check each landing. An optional `roadmap` section in `harness.yaml` changes this:
+The architect, `backend` and `verifier` roles do the work. By default, the `backend` commands check each feature and the `verifier` commands check each landing. The `roadmap` section in `harness.yaml` changes this. A spending limit is required:
 
 ```yaml
 roadmap:
@@ -57,10 +57,10 @@ roadmap:
   attempts: 6          # failed attempts before a feature stops
   climbAfter: 2        # failures before moving to the next developer route
   faults: 5            # retries after a temporary fault
-  # budgetUsd: 20      # needs a cost on every route of all three roles
-  # routes:            # architect, developer and reviewer, each a list
-  #   developer:       # cheapest first; the other two roles take one route
-  #     - { name: small, runner: strands, cli: strands, provider: anthropic, model: claude-haiku-4-5, cost: 0.1 }
+  budgetUsd: 20        # required, with a cost on every route of all three roles
+  routes:              # also set architect and reviewer, with one route each
+    developer:         # cheapest first
+      - { name: small, runner: strands, cli: strands, provider: anthropic, model: claude-haiku-4-5, cost: 0.1 }
   # developer: [[npm, test]]
   # landing: [[npm, test]]
   # additive: [CHANGELOG.md]
@@ -68,6 +68,6 @@ roadmap:
 
 `protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, `.harness/`, `.github/`, package scripts, `.npmrc`, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 
-The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap with requirements, use `--profile pure_strands` or set `routes`.
+The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap, set `routes`.
 
-To run steps in AWS, see [agentcore/README.md](agentcore/README.md). Roadmap runs and the AWS runner have been tested only on Linux, with simulated agents and services. They have not been used with paid models, on real AWS or on macOS. Start small, with a spending limit and without `--merge`.
+To run steps in AWS, see [agentcore/README.md](agentcore/README.md). Roadmap runs and the AWS runner have been tested with simulated agents and services only. They have not been used with paid models or on real AWS. Start small, with a spending limit and without `--merge`.

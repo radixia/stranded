@@ -137,6 +137,8 @@ stranded roadmap run roadmap.yaml --merge
 5. A feature that conflicts with one that landed goes back to its developer. When several features conflict in the same file, one resolves it at a time and the others wait.
 6. With `--merge`, `mainBranch` moves forward once, at the end, and only if every feature landed. If it moved during the run, the combination is checked and reviewed first. If that fails, `mainBranch` stays as it is. Nothing is ever pushed.
 
+Keep features that touch security, data migration or a public interface out of a roadmap for now. A run does not pause for you after each feature.
+
 A specification is fixed when the run starts from it. Editing the file later does not change the run. The approved text is committed as `docs/architecture/specs/<id>.md`.
 
 ### Check, stop and continue
@@ -159,7 +161,7 @@ The history of a run is in `.harness/.runs/<run>/journal.jsonl`. It contains the
 
 ### Settings
 
-Everything has a default, so the `roadmap` section of `harness.yaml` is optional. Without it, the architect, `backend` and `verifier` roles of the active profile do the work, and the `backend` and `verifier` gates supply the checks. The `ui` role and gate are not used, so add the UI checks to `developer` and `landing` if your features need them. The `maxRetries` of the gates does not apply.
+`run` and `resume` need a spending limit, `budgetUsd`, and a `cost` for each route in the `roadmap` section of `harness.yaml`. Everything else has a default. Without `routes`, the architect, `backend` and `verifier` roles of the active profile do the work, and the `backend` and `verifier` gates supply the checks. The `ui` role and gate are not used, so add the UI checks to `developer` and `landing` if your features need them. The `maxRetries` of the gates does not apply.
 
 ```yaml
 roadmap:
@@ -200,7 +202,7 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `attempts` | 6 | Failed attempts before a feature stops. It also stops after more than twice as many returns from landing. |
 | `climbAfter` | 2 | Failures on one developer route before the feature moves to the next one. |
 | `faults` | 5 | Retries after a temporary fault, such as a rate limit, with growing delays. They do not count as failed attempts. If a service keeps failing and nothing else succeeds, the run pauses. |
-| `budgetUsd` | none | Spending limit in USD. The run pauses before a step that would cross it. |
+| `budgetUsd` | required | Spending limit in USD. The run pauses before a step that would cross it. |
 | `routes` | active profile | Lists of routes for `architect`, `developer` and `reviewer`. |
 | `developer` | `gates.backend.commands` | Checks on each feature before it can land. |
 | `landing` | `gates.verifier.commands` | Checks on every combined commit. |
@@ -209,11 +211,11 @@ The costs above are placeholders, not measurements. Replace them with your own e
 
 **Routes.** A route has the same fields as a role in a profile. It can also have a `name`, a `cost` and a `price`. Put the cheapest first and the strongest last. For developer steps, the controller starts with the route that has the lowest expected cost for the pass rate so far and moves up after failures, including failed landings. The architect and the reviewer take exactly one route.
 
-**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. A spending limit needs a `cost` on every route of all three roles. It is based on these figures, so also set a limit with your provider.
+**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of all three roles, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. The limit is based on these figures, so also set a limit with your provider.
 
 **Protected files.** By default these are the approved specifications, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, agent instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.codex/`, `.gemini/`) and the existing scripts in every `package.json`. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
 
-Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. For a roadmap, choose `--profile pure_strands` or set `routes`.
+Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. Name another runner in `routes`.
 
 ### Run steps in AWS
 

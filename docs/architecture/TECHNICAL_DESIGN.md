@@ -152,7 +152,7 @@ Installing a newer CLI leaves existing harnesses unchanged. Compare a freshly ge
 
 ## 9. Roadmap runs
 
-`stranded roadmap` builds many features in one run. It does not use the graph in section 2. The [quickstart](../../QUICKSTART.md#build-a-roadmap) covers its use, and [ADR-0006](../../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md) records the choices, which are still proposed.
+`stranded roadmap` builds many features in one run. It does not use the graph in section 2. The [quickstart](../../QUICKSTART.md#build-a-roadmap) covers its use, and [ADR-0006](../../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md) records the choices.
 
 | Module | Responsibility |
 | --- | --- |

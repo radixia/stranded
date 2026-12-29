@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { discard, temp } from '../src/process.js'
 import { git } from '../src/git.js'
-import { render } from '../src/roadmap/cli.js'
+import { render, roadmapMain } from '../src/roadmap/cli.js'
 import { Engine, Halt, type Deps } from '../src/roadmap/engine.js'
 import { Journal, readJournal } from '../src/roadmap/journal.js'
 import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
@@ -137,3 +137,8 @@ test('checkouts a killed run left behind never get in the way, and those of othe
   assert.ok(!existsSync(root))
   await git(s.repo, 'worktree', 'prune')
 }))
+test('no real run starts or continues without a spending limit', async () => {
+  const never = () => async () => assert.fail('no agent may start')
+  for (const command of ['run', 'resume'])
+    await assert.rejects(roadmapMain([command, 'roadmap.yaml'], never), /Set a spending limit first/)
+})

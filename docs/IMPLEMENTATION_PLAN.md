@@ -109,11 +109,11 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 
 ### 9. Build a roadmap of features
 
-[PRD-0004](../.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) is a draft, and [ADR-0006](../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md) and [ADR-0007](../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) are proposed. Track delivery in `ISSUE-0003`. The [technical design](architecture/TECHNICAL_DESIGN.md#9-roadmap-runs) describes what exists.
+[PRD-0004](../.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) is approved, and [ADR-0006](../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md) and [ADR-0007](../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) are accepted. Track delivery in `ISSUE-0003`. The [technical design](architecture/TECHNICAL_DESIGN.md#9-roadmap-runs) describes what exists.
 
 - [x] Add `stranded roadmap` with `run`, `resume`, `status` and `demo`. Cover approvals, parallel builds, batch landing, routes and the spending limit with simulated agents.
 - [x] Add the AgentCore runner, its worker image and deployment guide. Test the runner with workers on the same machine and a simulated service.
-- [ ] Get the owner's decision on PRD-0004, its open questions and both ADRs.
+- [x] Get the owner's decision on PRD-0004, its open questions and both ADRs.
 - [x] Run the tests on macOS.
 - [ ] Finish one roadmap with local workers and again with AgentCore workers, changing only the settings file.
 - [ ] Deploy the worker to a separate AWS account with a budget alarm. Run one step, then ten.
