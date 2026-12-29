@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { checkSpec, dir, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
-import { environment, fenced, interruptible, redact, run, StepError, type Job } from './process.js'
+import { clip, environment, fenced, interruptible, redact, run, StepError, type Job } from './process.js'
 import { discardOwn, ownTemp, sweep } from './scratch.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
@@ -155,7 +155,7 @@ export function claudeResult(raw: string): StepResult {
   }
   if ((parsed as { type?: unknown } | null)?.type !== 'result') return { output: raw }
   const { data } = envelope.safeParse(parsed)
-  if (!data) throw Error('claude\n' + redact(raw).slice(-2000))
+  if (!data) throw Error('claude\n' + clip(redact(raw), 2000))
   const usage = data.usage && {
     inputTokens: data.usage.input_tokens + data.usage.cache_creation_input_tokens + data.usage.cache_read_input_tokens,
     outputTokens: data.usage.output_tokens,
@@ -165,7 +165,7 @@ export function claudeResult(raw: string): StepResult {
   if (data.subtype.startsWith('error_max_')) throw new StepError('Agent stopped: ' + data.subtype, { usage, kind: 'stopped' })
   if (data.is_error || data.subtype !== 'success' || data.result === undefined) {
     const text = redact([data.result, ...(data.errors ?? [])].filter(Boolean).join('\n') || data.subtype)
-    throw new StepError('claude\n' + text.slice(-2000), { usage, ...busy(text) })
+    throw new StepError('claude\n' + clip(text, 2000), { usage, ...busy(text) })
   }
   return { output: data.result.trim(), usage }
 }

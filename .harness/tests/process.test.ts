@@ -221,3 +221,23 @@ if (process.platform === 'linux') test('sockets that would act for a step outsid
     discard(home)
   }
 })
+
+test('a failed command keeps the start and the end of its output, without a password across the gap', async () => {
+  const cwd = temp()
+  try {
+    await network({ HTTPS_PROXY: 'http://me:pa55-w0rd@proxy.invalid:1' }, async () => {
+      // As esbuild does: the problem first, then a long command line and a stack trace.
+      for (const stream of ['stdout', 'stderr']) {
+        const script = `process.${stream}.write('src/a.ts:3:7: ERROR: Expected ";"\\n' + 'pa55-w0rd at x\\n'.repeat(500) + 'the end', () => process.exit(1))`
+        const { message } = await isolated(cwd, ['node', '-e', script], false).then(() => assert.fail(), (error: Error) => error)
+        assert.match(message, /ERROR: Expected ";"/)
+        assert.match(message, /the end$/)
+        assert.match(message, /\[\d+ characters left out\]/)
+        assert.doesNotMatch(message, /pa55|w0rd/)
+        assert.ok(message.length < 2100)
+      }
+    })
+  } finally {
+    discard(cwd)
+  }
+})

@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import type { Model } from '@strands-agents/sdk'
-import { discard, environment, isolated, redact, run, StepError, temp } from '../process.js'
+import { clip, discard, environment, isolated, redact, run, StepError, temp } from '../process.js'
 import { fsTool, runStrands, type Execute } from '../strands-coder.js'
 import { unpack } from './checkout.js'
 import {
@@ -54,7 +54,7 @@ export function createWorker({ microvm, model, lease = LEASE }: Settings) {
     } catch (error) {
       const { usage, kind, retryAfterMs } = error instanceof StepError ? error : ({} as Partial<StepError>)
       return {
-        ...reply, status: 'failed', error: redact(String((error as Error).message)).slice(0, 2000), usage, kind,
+        ...reply, status: 'failed', error: clip(redact(String((error as Error).message)), 2000), usage, kind,
         ...(retryAfterMs === undefined ? {} : { retryAfterMs: Math.min(retryAfterMs, MAX_RETRY_AFTER) }),
       }
     } finally {

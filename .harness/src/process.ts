@@ -50,9 +50,9 @@ export async function run(
     const e = error as Failure
     // Output that stops mid-line can end inside a password, where no pattern would recognise it.
     const cut = e.signal || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-    const tail = (output = '') =>
-      redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env).slice(-2000)
-    const message = [file, e.signal || e.code, tail(e.stdout), tail(e.stderr)].filter(Boolean).join('\n')
+    const shown = (output = '') =>
+      clip(redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env), 2000)
+    const message = [file, e.signal || e.code, shown(e.stdout), shown(e.stderr)].filter(Boolean).join('\n')
     const timedOut = !!e.killed && !signal?.aborted && e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
     throw failed?.(message, { stdout: e.stdout ?? '', stderr: e.stderr ?? '', timedOut }) ?? Error(message)
   }
@@ -127,6 +127,16 @@ export function redact(text: string, env: NodeJS.ProcessEnv = {}) {
     .replace(/(:(?:\\{0,4}\/){2})[^\s/?#"<>\\]*@/g, '$1***@')
     .replace(encodedLogin, '$1***@')
     .replace(authorization, '$1***')
+}
+
+// Shortens text to `max` characters from its start and its end. Some tools print the problem first, others last.
+// Use redact first: a cut can go through a password, and no pattern would recognise the rest.
+export function clip(text: string, max: number) {
+  if (text.length <= max) return text
+  const note = (left: number) => '\n[' + left + ' characters left out]\n'
+  const keep = Math.max(0, max - note(text.length).length)
+  const head = Math.ceil(keep / 2)
+  return text.slice(0, head) + note(text.length - keep) + text.slice(text.length - (keep - head))
 }
 
 // Lets actions through in order while their weights fit in `size`. One that never fits runs alone.
