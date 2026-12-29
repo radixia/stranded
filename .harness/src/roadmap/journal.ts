@@ -1,25 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { hold } from '../git.js'
 import type { Event, Recorded } from './state.js'
-
-// A process ID can be reused after a restart, so remember when the process started too.
-function started(pid: number) {
-  try {
-    process.kill(pid, 0)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return
-  }
-  try {
-    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-      encoding: 'utf8',
-      env: { PATH: process.env.PATH, LC_ALL: 'C', TZ: 'UTC' },
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim() || undefined
-  } catch {
-    return 'unknown'
-  }
-}
 
 export function readJournal(file: string) {
   const text = readFileSync(file, 'utf8')
@@ -40,55 +22,50 @@ export function readJournal(file: string) {
 
 // One writer, and every event is on disk before the controller acts on it.
 export class Journal {
+  private broken = false
   private constructor(
     readonly file: string,
     private readonly fd: number,
+    private readonly release: () => void,
     private seq: number,
+    private bytes: number,
   ) {}
   static open(file: string) {
     mkdirSync(dirname(file), { recursive: true })
-    const lock = file + '.lock'
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const fd = openSync(lock, 'wx', 0o600)
-        writeSync(fd, JSON.stringify({ pid: process.pid, started: started(process.pid) }))
-        closeSync(fd)
-        break
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        let holder: { pid: number; started?: string } | undefined
-        try {
-          holder = JSON.parse(readFileSync(lock, 'utf8'))
-        } catch {}
-        const now = holder && started(holder.pid)
-        if (attempt > 1 || (now && (now === 'unknown' || now === holder?.started)))
-          throw Error('This run is already active in process ' + holder?.pid + '. Lock file: ' + lock)
-        rmSync(lock, { force: true })
-      }
-    }
+    const release = hold(file + '.lock')
+    if (!release) throw Error('This run is already active in another process: ' + file)
     try {
-      const previous = existsSync(file) ? readJournal(file) : { events: [], bytes: 0 }
+      const { events, bytes } = existsSync(file) ? readJournal(file) : { events: [], bytes: 0 }
       const fd = openSync(file, 'a', 0o600)
-      ftruncateSync(fd, previous.bytes)
+      ftruncateSync(fd, bytes)
       const dir = openSync(dirname(file), 'r')
       fsyncSync(dir)
       closeSync(dir)
-      return { journal: new Journal(file, fd, previous.events.length), events: previous.events }
+      return { journal: new Journal(file, fd, release, events.length, bytes), events }
     } catch (error) {
-      rmSync(lock, { force: true })
+      release()
       throw error
     }
   }
   append(event: Event): Recorded {
+    if (this.broken) throw Error('The journal could not be written before: ' + this.file)
     const recorded = { seq: this.seq + 1, at: Date.now(), ...event }
     const line = Buffer.from(JSON.stringify(recorded) + '\n')
-    for (let sent = 0; sent < line.length; ) sent += writeSync(this.fd, line, sent)
-    fsyncSync(this.fd)
+    try {
+      for (let sent = 0; sent < line.length; ) sent += writeSync(this.fd, line, sent)
+      fsyncSync(this.fd)
+    } catch (error) {
+      // A full disk can leave half a line. Remove it, so that nothing is ever written after it.
+      this.broken = true
+      ftruncateSync(this.fd, this.bytes)
+      throw error
+    }
     this.seq++
+    this.bytes += line.length
     return recorded
   }
   close() {
     closeSync(this.fd)
-    rmSync(this.file + '.lock', { force: true })
+    this.release()
   }
 }

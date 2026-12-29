@@ -6,7 +6,7 @@ import { git } from '../git.js'
 import { discard, temp } from '../process.js'
 import { Engine, Halt, type Deps, type Worker } from './engine.js'
 import { readJournal } from './journal.js'
-import { readRoadmap } from './model.js'
+import { plain, readRoadmap } from './model.js'
 import { demoFeatures, demoRepository, simulatedWorker } from './simulate.js'
 import { fold, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
 
@@ -33,7 +33,7 @@ function latest(open: boolean) {
 export function render(s: Summary) {
   const left = s.total - s.landed - s.failed - s.rejected - s.blocked
   const lines = [
-    s.name + ' (' + s.run + '): ' + s.outcome + (s.detail ? '. ' + s.detail : ''),
+    s.name + ' (' + s.run + '): ' + s.outcome + (s.detail ? '. ' + plain(s.detail) : ''),
     s.landed + ' of ' + s.total + ' landed' +
       [[left, 'to do'], [s.failed, 'failed'], [s.rejected, 'rejected'], [s.blocked, 'blocked']]
         .filter(([n]) => n).map(([n, what]) => ', ' + n + ' ' + what).join(''),
@@ -44,7 +44,7 @@ export function render(s: Summary) {
   ]
   for (const f of s.features)
     if (['failed', 'rejected', 'blocked'].includes(f.status))
-      lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + f.detail.split('\n')[0].slice(0, 160) : ''))
+      lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + plain(f.detail).split('\n')[0].slice(0, 160) : ''))
   return lines.join('\n')
 }
 
@@ -162,7 +162,7 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
     }
     return
   }
-  const config = configure(command === 'resume' ? given.filter((a, i) => i || a.startsWith('--')) : given)
+  const config = configure(given)
   const settings = roadmapSettings(config)
   if (command === 'run') {
     if (!config.requirement) throw Error(usage)
@@ -170,7 +170,7 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
     const plan = readRoadmap(readFileSync(path, 'utf8'))
     await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config)), screen)
   } else if (command === 'resume') {
-    const run = given[0] && !given[0].startsWith('--') ? given[0] : latest(true)
+    const run = config.requirement || latest(true)
     if (!existsSync(file(run))) throw Error('Unknown run ' + run)
     await drive(Engine.resume(config, settings, run, runs, retry, deps(config)), screen)
   } else throw Error(usage)

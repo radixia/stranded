@@ -2,49 +2,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { configure, roadmapSettings, type Config, type Settings } from '../src/config.js'
+import { configure, roadmap, roadmapSettings, type Config } from '../src/config.js'
 import { git, head } from '../src/git.js'
 import { discard, temp } from '../src/process.js'
-import { Engine, type Deps, type Worker } from '../src/roadmap/engine.js'
+import { Engine } from '../src/roadmap/engine.js'
 import { Journal, readJournal } from '../src/roadmap/journal.js'
-import { readRoadmap, sha256, type Feature } from '../src/roadmap/model.js'
-import { demoFeatures, demoRepository, simulatedWorker } from '../src/roadmap/simulate.js'
+import { readRoadmap, sha256 } from '../src/roadmap/model.js'
+import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
 import { choose, fold } from '../src/roadmap/state.js'
-
-type Setup = { config: Config; settings: Settings; repo: string; runs: string; main: string }
-async function product(action: (s: Setup) => Promise<void>) {
-  const root = temp('stranded roadmap ')
-  const repo = join(root, 'product')
-  try {
-    mkdirSync(repo)
-    await demoRepository(repo)
-    const config = { ...configure(['--repo', repo]), setup: [] as string[][] }
-    const checks = [['node', '--test']]
-    const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
-    const settings: Settings = {
-      ...roadmapSettings(config), agents: 16, checks: 4, developer: checks, landing: checks,
-      routes: {
-        architect: [{ ...cheap, name: 'cheap', cost: 1 }],
-        developer: [{ ...cheap, name: 'cheap', cost: 1 }, { ...cheap, name: 'strong', cost: 10 }],
-        reviewer: [{ ...cheap, name: 'strong', cost: 1 }],
-      },
-    }
-    await action({ config, settings, repo, runs: join(root, 'runs'), main: await head(repo) })
-    assert.equal((await git(repo, 'worktree', 'list')).split('\n').length, 1, 'no worktree is left')
-  } finally {
-    discard(root)
-  }
-}
-const yes = async () => true as boolean | undefined
-const one = (id: string, dependsOn: string[] = []): Feature => ({ id, title: 'Add ' + id, requirement: 'Add ' + id, dependsOn })
-const start = (s: Setup, features: Feature[], deps: Partial<Deps> = {}) =>
-  Engine.start(s.config, s.settings, 'Test', features, s.runs, { worker: simulatedWorker({ poor: 0 }), approve: yes, backoffMs: 1, ...deps })
-const events = (s: Setup, run: string) => readJournal(join(s.runs, run, 'journal.jsonl')).events
-// Behaves normally except where the test overrides one role.
-const but = (role: string, change: (...args: [...Parameters<Worker>, Worker]) => ReturnType<Worker>): Worker => {
-  const normal = simulatedWorker({ poor: 0 })
-  return (...args) => (args[0] === role ? change(...args, normal) : normal(...args))
-}
+import { but, events, one, product, start, yes } from './roadmap-setup.js'
 
 test('features that conflict, break each other or need a stronger route all land, and main is left alone', () =>
   product(async (s) => {
@@ -252,11 +218,11 @@ test('the journal drops a cut-off line, refuses damage and has one writer', () =
     appendFileSync(file, '{"seq":2,"type":"base.che')
     const again = Journal.open(file)
     assert.equal(again.events.length, 1)
-    again.journal.append({ type: 'run.resumed' })
+    again.journal.append({ type: 'run.resumed', cut: 0 })
     again.journal.close()
     assert.equal(fold(readJournal(file).events).run, 'r')
-    // A lock left by a dead process does not block a restart.
-    writeFileSync(file + '.lock', JSON.stringify({ pid: 2 ** 22 - 3, started: 'long ago' }))
+    // The operating system releases the lock of a dead process, so the file alone blocks nobody.
+    assert.ok(existsSync(file + '.lock'))
     Journal.open(file).journal.close()
     writeFileSync(file, readFileSync(file, 'utf8').replace('"seq":1', '"seq":7'))
     assert.throws(() => Journal.open(file), /Missing journal entry/)
@@ -283,4 +249,15 @@ test('a roadmap file is checked before anything runs', () => {
   assert.throws(() => plan('  - { id: a, title: A, requirement: x, dependsOn: [b] }'), /unknown feature/)
   assert.throws(() => plan('  - { id: a, title: A, requirement: x }\n  - { id: a, title: B, requirement: x }'), /own id/)
   assert.throws(() => plan('  - { id: a, title: A, requirement: x, dependsOn: [b] }\n  - { id: b, title: B, requirement: x, dependsOn: [a] }'), /Circular/)
+})
+
+test('roadmap routes follow the same rules as the other steps', () => {
+  const config = configure([])
+  const routed = (route: object, agentcore?: object) =>
+    roadmapSettings({ ...config, agentcore, roadmap: roadmap.parse({ routes: { developer: [route] } }) } as Config)
+  const cloud = { runner: 'agentcore', cli: 'strands', model: 'amazon.nova-pro-v1:0', provider: 'bedrock', cost: 0.1 }
+  assert.throws(() => routed(cloud), /needs an agentcore section/)
+  const runtimeArn = 'arn:aws:bedrock-agentcore:eu-west-1:123456789012:runtime/stranded-abc'
+  assert.equal(routed(cloud, { runtimeArn, region: 'eu-west-1' }).routes.developer[0].name, 'agentcore-amazon.nova-pro-v1:0')
+  assert.throws(() => routed({ runner: 'headless', cli: 'codex', model: 'claude-sonnet' }), /matching CLI and model/)
 })

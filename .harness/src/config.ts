@@ -45,7 +45,7 @@ const route = spec.extend({
   price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
 })
 export type Route = z.infer<typeof route> & { name: string }
-const roadmap = z.strictObject({
+export const roadmap = z.strictObject({
   agents: z.number().int().min(1).max(1000).default(4),
   checks: z.number().int().min(1).max(256).default(2),
   batch: z.number().int().min(1).max(64).default(8),
@@ -68,7 +68,9 @@ const roadmap = z.strictObject({
   // Globs from the repository root that workers must leave alone.
   protect: z
     .array(z.string().min(1))
-    .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '.gitattributes', '.gitmodules', 'package.json#scripts']),
+    .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
+      // Instructions that the reviewing agent would load from the checkout.
+      '**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '**/.claude/**', '**/.codex/**', '**/.gemini/**', 'package.json#scripts']),
 })
 const schema = z.strictObject({
   session: name,

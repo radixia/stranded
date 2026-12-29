@@ -80,6 +80,19 @@ function sqlite() {
   }
 }
 
+// Take a lock file now or return nothing. The operating system releases it when the process ends.
+export function hold(path: string) {
+  const db = new (sqlite().DatabaseSync)(path)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    return () => db.close()
+  } catch (error) {
+    db.close()
+    const busy = 5
+    if (((error as { errcode?: number }).errcode ?? 0) % 256 !== busy) throw error
+  }
+}
+
 // Let one process at a time run an action on a repository. SQLite asks the operating system for the
 // lock, which ends with its holder: nothing goes stale, and waiters never have to break a lock.
 // Never delete the lock file. A holder would keep the old file while the next process locks a new one.
@@ -94,28 +107,22 @@ export async function locked<T>(
   const folder = join(resolve(repo, await git(repo, 'rev-parse', '--git-common-dir')), 'stranded')
   mkdirSync(folder, { recursive: true })
   const path = join(folder, name + '.lock')
-  const db = new (sqlite().DatabaseSync)(path)
-  try {
-    const started = Date.now()
-    for (let announced = false; ; await sleep(50 + Math.random() * 150)) {
-      try {
-        db.exec('BEGIN IMMEDIATE')
-        break
-      } catch (error) {
-        const busy = 5
-        if (((error as { errcode?: number }).errcode ?? 0) % 256 !== busy) throw error
-      }
-      const waited = Date.now() - started
-      if (waited > patience)
-        throw Error('Another run still holds ' + path + ' after ' + Math.round(waited / 1000) + ' seconds')
-      if (waited > 5000 && !announced) {
-        console.log('Waiting for another run:', name)
-        announced = true
-      }
+  const started = Date.now()
+  let release = hold(path)
+  for (let announced = false; !release; release = hold(path)) {
+    const waited = Date.now() - started
+    if (waited > patience)
+      throw Error('Another run still holds ' + path + ' after ' + Math.round(waited / 1000) + ' seconds')
+    if (waited > 5000 && !announced) {
+      console.log('Waiting for another run:', name)
+      announced = true
     }
+    await sleep(50 + Math.random() * 150)
+  }
+  try {
     return await action()
   } finally {
-    db.close()
+    release()
   }
 }
 

@@ -4,17 +4,23 @@ import { z } from 'zod'
 
 export const id = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/, 'use lowercase letters, digits and hyphens')
 const path = z.string().regex(/^(?![/-])(?!.*(?:^|\/)\.\.?(?:\/|$))[^\0\n\\]+$/, 'use a path inside the repository')
+// Text a person is asked to approve must not contain anything a terminal hides or obeys.
+export const hidden = (text: string) => /[^\P{C}\n\t\u200d]/u.test(text)
+export const plain = (text: string) =>
+  text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)/g, '').replace(/[^\P{C}\n\t]/gu, '')
+const visible = (max: number) =>
+  z.string().trim().min(1).max(max).refine((text) => !hidden(text), 'remove control and invisible characters')
 const feature = z
   .strictObject({
     id,
-    title: z.string().trim().min(1).max(200),
+    title: visible(200).refine((t) => !/[\n\t]/.test(t), 'use one line'),
     spec: path.optional(),
-    requirement: z.string().trim().min(1).max(20_000).optional(),
+    requirement: visible(20_000).optional(),
     dependsOn: z.array(id).default([]),
   })
   .refine((f) => !!f.spec !== !!f.requirement, 'give either a committed spec file or a requirement')
 export type Feature = z.infer<typeof feature>
-const roadmap = z.strictObject({ name: z.string().trim().min(1).max(200), features: z.array(feature).min(1).max(2000) })
+const roadmap = z.strictObject({ name: visible(200), features: z.array(feature).min(1).max(2000) })
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 export const specFile = (feature: string) => 'docs/architecture/specs/' + feature + '.md'

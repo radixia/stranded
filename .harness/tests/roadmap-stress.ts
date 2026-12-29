@@ -21,7 +21,7 @@ function controller(args: string[], killAfter?: number) {
     p.on('close', (code, signal) => (clearTimeout(timer), resolve({ code, signal, output, errors })))
   })
 }
-export async function crashRun(count: number, next: (attempt: number) => { point?: number; ms?: number } | undefined) {
+export async function crashRun(count: number, next: (attempt: number) => { point?: number | string; ms?: number } | undefined) {
   const root = temp('stranded-crash-')
   const repo = join(root, 'product'), runs = join(root, 'runs')
   try {
@@ -83,6 +83,7 @@ if (process.argv[1] === import.meta.filename) {
         const planned = 12
         const r = await crashRun(count, (n) =>
           n >= planned ? undefined
+            : n === 3 ? { point: 'between branch and journal' }
             : Math.random() < 0.7 ? { point: 1 + Math.floor(Math.random() * 60) } : { ms: 350 + Math.random() * 1500 })
         kills += r.kills
         runs++

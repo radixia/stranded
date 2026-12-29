@@ -1,0 +1,100 @@
+// Spending, interrupts, outages, damaged files and several runs at once.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { discard, temp } from '../src/process.js'
+import { Engine, Halt, type Deps } from '../src/roadmap/engine.js'
+import { Journal, readJournal } from '../src/roadmap/journal.js'
+import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
+import { fold } from '../src/roadmap/state.js'
+import { but, events, one, product, start, yes, type Setup } from './roadmap-setup.js'
+
+const resume = (s: Setup, run: string, retry: string[], deps: Partial<Deps> = {}) =>
+  Engine.resume(s.config, s.settings, run, s.runs, retry, { worker: simulatedWorker({ poor: 0 }), approve: yes, backoffMs: 1, ...deps })
+test('the limit works when no route has a price', () => product(async (s) => {
+  s.settings.budgetUsd = 0.01
+  for (const list of Object.values(s.settings.routes)) for (const r of list) delete r.cost
+  await assert.rejects(start(s, [one('a')]), /spending limit needs an estimated cost/)
+}))
+test('steps cut off by a crash count towards the limit', () => product(async (s) => {
+  s.settings.budgetUsd = 100
+  const first = await start(s, [one('a')], { worker: but('architect', async () => new Promise(() => {})) })
+  void first.run()
+  while (!events(s, first.state.run).some((e) => e.type === 'step.started')) await new Promise((r) => setTimeout(r, 20))
+  // As after a crash: the call never got an answer, and another process takes over the journal.
+  ;(first as unknown as { journal: Journal }).journal.close()
+  const again = resume(s, first.state.run, [])
+  assert.equal(again.state.spent, 1)
+  await again.run()
+}))
+test('a halt ends the run while a question is open', { timeout: 30_000 }, () => product(async (s) => {
+  const engine: Engine = await start(s, [one('a')], { approve: () => {
+    setTimeout(() => engine.halt(new Halt('Stopped by the user')), 50)
+    return new Promise(() => {})
+  } })
+  assert.deepEqual([(await engine.run()).outcome, events(s, engine.state.run).some((e) => e.type === 'spec.decided')], ['paused', false])
+}))
+test('Ctrl+C does not fail features', { timeout: 60_000 }, () => product(async (s) => {
+  const file = join(import.meta.dirname, 'roadmap-interrupt.ts')
+  const p = spawn(process.execPath, ['--import', 'tsx', file, s.repo, s.runs], { cwd: join(import.meta.dirname, '..'), detached: true })
+  let out = ''; p.stdout.on('data', (d) => { out += d; if (String(d).includes('SETUP')) setTimeout(() => process.kill(-p.pid!, 'SIGINT'), 700) }); p.stderr.on('data', (d) => (out += d))
+  await new Promise((r) => p.on('close', r))
+  const st = fold(readJournal(join(s.runs, readdirSync(s.runs)[0], 'journal.jsonl')).events)
+  assert.equal(st.features.get('a')!.status, 'approved', st.features.get('a')!.detail + '\n' + out.slice(-300))
+}))
+test('a temporary setup failure is not a failed feature', () => product(async (s) => {
+  const flag = join(s.repo, '..', 'down')
+  s.config.setup = [['sh', '-c', 'test ! -e "' + flag + '"']]
+  const r = await (await start(s, [one('a'), one('b')], { watch: (e) => { if (e.type === 'base.checked') writeFileSync(flag, '') } })).run()
+  assert.equal(r.failed, 0, JSON.stringify([r.outcome, r.failed]))
+}))
+
+test('only one of several processes opens a journal', { timeout: 60_000 }, async () => {
+  const root = temp()
+  try {
+    let bad = 0
+    for (let round = 0; round < 3; round++) {
+      const file = join(root, 'r' + round, 'journal.jsonl'); mkdirSync(join(root, 'r' + round))
+      const code = "import('" + join(import.meta.dirname, '../src/roadmap/journal.ts') + "').then(({Journal})=>{while(Date.now()<" + (Date.now() + 2000) + ");try{Journal.open('" + file + "');console.log('OPEN')}catch(e){console.log('no')};setTimeout(()=>{},1000)})"
+      const outs = await Promise.all([1, 2, 3].map(() => new Promise<string>((r) => { const p = spawn(process.execPath, ['--import', 'tsx', '-e', code], { cwd: join(import.meta.dirname, '..') }); let o = ''; p.stdout.on('data', (d) => (o += d)); p.stderr.on('data', (d) => (o += d)); p.on('close', () => r(o)) })))
+      if (outs.filter((o) => o.includes('OPEN')).length !== 1) { bad++; console.log('# G1', JSON.stringify(outs)) }
+    }
+    assert.equal(bad, 0, bad + ' of 3 rounds had several writers')
+  } finally { discard(root) }
+})
+test('a failed write does not damage the journal for good', () => {
+  const root = temp()
+  try {
+    // A file size limit cuts the second event off in the middle, as a full disk does.
+    const code = `const { Journal } = await import(${JSON.stringify(join(import.meta.dirname, '../src/roadmap/journal.ts'))})
+      const { journal } = Journal.open(process.argv[1])
+      journal.append({ type: 'run.started', run: 'r', name: 'n', base: 'b', branch: 'x', merge: false, features: [] })
+      for (const text of ['x'.repeat(100_000), 'y'])
+        try { journal.append({ type: 'spec.proposed', feature: 'a', text, sha: '' }); console.log('written') } catch { console.log('refused') }`
+    const out = execFileSync(
+      'bash',
+      ['-c', 'trap "" XFSZ; ulimit -f 40; exec "$0" "$@"', process.execPath, '--import', 'tsx', '--input-type=module', '-e', code, join(root, 'journal.jsonl')],
+      { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' },
+    )
+    assert.equal(out, 'refused\nrefused\n')
+    assert.equal(readJournal(join(root, 'journal.jsonl')).events.length, 1)
+  } finally { discard(root) }
+})
+
+test('two runs on one repository, 5 MB answers', { timeout: 120_000 }, () => product(async (s) => {
+  const big = 'x\x1b\0'.repeat(1_700_000)
+  const w = () => { let n = 0; return but('reviewer', async (role, route, cwd, prompt, f, normal) => n++ ? normal(role, route, cwd, prompt, f) : { output: big }) }
+  const [a, b] = await Promise.all([start(s, demoFeatures(6), { worker: w() }), start(s, demoFeatures(6), { worker: w() })])
+  const r = await Promise.all([a.run(), b.run()])
+  assert.deepEqual(r.map((x) => x.landed), [6, 6], JSON.stringify(r.map((x) => x.detail)))
+}))
+test('a mix of failing, conflicting and dependent features ends', { timeout: 300_000 }, () => product(async (s) => {
+  s.settings.agents = 8; s.settings.checks = 3; s.settings.attempts = 12
+  const normal = simulatedWorker(); let n = 0
+  const r = await (await start(s, demoFeatures(40), { worker: async (role, ...rest) => {
+    if (++n % 11 === 0) throw Error('529'); if (role === 'reviewer' && n % 7 === 0) return { output: 'no' }
+    return normal(role, ...rest) } })).run()
+  assert.equal(r.landed, 40, JSON.stringify([r.outcome, r.failed, r.blocked, r.detail]))
+}))

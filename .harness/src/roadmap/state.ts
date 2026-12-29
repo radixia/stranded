@@ -6,7 +6,7 @@ export type StepRole = 'architect' | 'developer' | 'reviewer'
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 export type Event =
   | { type: 'run.started'; run: string; name: string; base: string; branch: string; merge: boolean; features: Feature[] }
-  | { type: 'run.resumed' }
+  | { type: 'run.resumed'; cut: number }
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[] }
   | { type: 'step.finished'; step: number; ms: number; cost?: number; usage?: Usage; error?: string }
@@ -30,6 +30,10 @@ export type FeatureState = Feature & {
   status: Status
   text?: string
   sha?: string
+  approved?: boolean
+  // The last recorded commit still needs its checks.
+  unchecked?: boolean
+  route?: string
   revision?: string
   base?: string
   onto?: string
@@ -106,6 +110,8 @@ export function apply(state: State, event: Recorded) {
       break
     case 'run.resumed':
       state.downMs += event.at - previous
+      // Calls that a crash cut off may have been billed.
+      state.spent += event.cut
       state.active.clear()
       delete state.asked
       delete state.outcome
@@ -141,16 +147,18 @@ export function apply(state: State, event: Recorded) {
       const f = feature(event.feature)
       if (f.sha !== event.sha) throw Error('Approval of ' + f.id + ' is for a different text')
       f.status = event.approved ? 'approved' : 'rejected'
+      f.approved = event.approved
       if (state.asked) state.humanMs += event.at - state.asked
       delete state.asked
       break
     }
     case 'work.recorded':
-      Object.assign(feature(event.feature), { revision: event.revision, base: event.base })
+      Object.assign(feature(event.feature), { revision: event.revision, base: event.base, unchecked: true })
       break
     case 'work.failed': {
       const f = feature(event.feature)
       f.feedback = event.detail
+      f.unchecked = false
       f.attempts++
       f.failures[event.route] = (f.failures[event.route] ?? 0) + 1
       score(state, 'developer:' + event.route).tries++
@@ -159,7 +167,7 @@ export function apply(state: State, event: Recorded) {
     case 'feature.queued': {
       const f = feature(event.feature)
       if (f.status !== 'approved') throw Error(f.id + ' was queued while ' + f.status)
-      Object.assign(f, { status: 'queued', revision: event.revision, base: event.base })
+      Object.assign(f, { status: 'queued', revision: event.revision, base: event.base, route: event.route, unchecked: false })
       delete f.feedback
       delete f.onto
       // Whoever resolved a conflict lands next, before the files change again.
@@ -177,6 +185,11 @@ export function apply(state: State, event: Recorded) {
       const f = feature(event.feature)
       Object.assign(f, { status: 'approved', onto: event.onto, resolving: event.files, feedback: event.detail })
       f.returns++
+      // A conflict is nobody's fault. Anything else means the route's result was not good enough.
+      if (event.kind !== 'conflict' && f.route) {
+        f.failures[f.route] = (f.failures[f.route] ?? 0) + 1
+        score(state, 'developer:' + f.route).passes--
+      }
       state.queue = state.queue.filter((name) => name !== f.id)
       state.returns++
       break
@@ -200,9 +213,12 @@ export function apply(state: State, event: Recorded) {
       Object.assign(feature(event.feature), { status: 'failed', detail: event.detail })
       state.queue = state.queue.filter((name) => name !== event.feature)
       break
-    case 'feature.retried':
-      Object.assign(feature(event.feature), { status: 'approved', failures: {}, attempts: 0, returns: 0, detail: undefined })
+    case 'feature.retried': {
+      const f = feature(event.feature)
+      const status = f.approved ? 'approved' : f.text ? 'proposed' : 'waiting'
+      Object.assign(f, { status, failures: {}, attempts: 0, returns: 0, detail: undefined })
       break
+    }
     case 'run.finished':
       Object.assign(state, { outcome: event.outcome, detail: event.detail, merged: event.merged })
       break
@@ -210,18 +226,22 @@ export function apply(state: State, event: Recorded) {
 }
 
 // Features that cannot land without a person: failed, rejected, or waiting for one that is.
-const cache = new WeakMap<State, { seq: number; ids: Set<string> }>()
+type Reach = { seq: number; ids: Set<string>; needed: Map<string, FeatureState[]> }
+const cache = new WeakMap<State, Reach>()
 export function lost(state: State, f: FeatureState) {
   let known = cache.get(state)
   if (known?.seq !== state.seq) {
+    const features = [...state.features.values()]
+    const needed = known?.needed ?? new Map<string, FeatureState[]>()
+    if (!known) for (const x of features) for (const d of x.dependsOn) needed.set(d, [...(needed.get(d) ?? []), x])
     const ids = new Set<string>()
-    const open = [...state.features.values()].filter((x) => x.status !== 'landed')
-    for (const x of open) if (x.status === 'failed' || x.status === 'rejected') ids.add(x.id)
-    for (let size = -1; size !== ids.size; ) {
-      size = ids.size
-      for (const x of open) if (x.dependsOn.some((d) => ids.has(d))) ids.add(x.id)
-    }
-    cache.set(state, (known = { seq: state.seq, ids }))
+    const open = features.filter((x) => x.status === 'failed' || x.status === 'rejected')
+    for (let x; (x = open.pop()); )
+      if (!ids.has(x.id)) {
+        ids.add(x.id)
+        open.push(...(needed.get(x.id) ?? []))
+      }
+    cache.set(state, (known = { seq: state.seq, ids, needed }))
   }
   return known!.ids.has(f.id)
 }

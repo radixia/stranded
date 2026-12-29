@@ -15,8 +15,8 @@ export class Limit {
   private used = 0
   private readonly waiting: (() => void)[] = []
   constructor(private readonly size: number) {}
-  async run<T>(action: () => Promise<T>) {
-    if (this.used >= this.size) await new Promise<void>((r) => this.waiting.push(r))
+  async run<T>(action: () => Promise<T>, first = false) {
+    if (this.used >= this.size) await new Promise<void>((r) => this.waiting[first ? 'unshift' : 'push'](r))
     else this.used++
     try {
       return await action()
@@ -117,13 +117,25 @@ export const isAncestor = async (cwd: string, older: string, newer: string) =>
 export async function record(cwd: string, message: string) {
   await flat(cwd)
   await g(cwd, 'add', '--all')
-  const staged = lines(await g(cwd, 'diff', '--cached', '--name-only', '-z'))
-  const secret = staged.find((f) => /(^|\/)\.env(?:$|\.(?!example$))/.test(f))
-  if (secret && (await g(cwd, 'diff', '--cached', '--name-only', '--diff-filter=d', '--', secret)))
-    throw Error('Refusing to commit the environment file ' + secret)
+  const staged = lines(await g(cwd, 'diff', '--cached', '--name-only', '--no-renames', '-z'))
+  const written = lines(await g(cwd, 'diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z'))
+  const secret = written.find((f) => /(^|\/)\.env(?:$|\.(?!example$))/.test(f))
+  if (secret) throw Error('Refusing to commit the environment file ' + secret)
   const merging = await g(cwd, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD').then(() => true, () => false)
   if (staged.length || merging) await g(cwd, 'commit', '--no-verify', '-m', message)
   return g(cwd, 'rev-parse', '--verify', 'HEAD')
+}
+// Binary files, and files that one side deleted, conflict without any marks inside. Start those from
+// what already landed, so that a developer who overlooks one loses their own change and not another's.
+export async function keepLanded(cwd: string, landed: string, files: string[]) {
+  const marked = new Set(unresolved(cwd, files))
+  const silent = files.filter((file) => !marked.has(file))
+  for (const file of silent) {
+    const exists = await g(cwd, 'ls-tree', '--name-only', landed, '--', ':(literal)' + file)
+    if (exists) await g(cwd, 'checkout', landed, '--', ':(literal)' + file)
+    else await g(cwd, 'rm', '--quiet', '--force', '--ignore-unmatch', '--', ':(literal)' + file)
+  }
+  return silent
 }
 export function unresolved(cwd: string, files: string[]) {
   return files.filter((file) => {
