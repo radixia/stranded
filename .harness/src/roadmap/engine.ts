@@ -13,7 +13,7 @@ import { Journal } from './journal.js'
 import { hidden, plain, sha256, specFile, type Feature } from './model.js'
 import {
   apply, choose, fold, format, lost, settled, summary,
-  type Event, type FeatureState, type Kind, type Recorded, type State, type StepRole, type Usage,
+  type Event, type FeatureState, type Kind, type Recorded, type Source, type State, type StepRole, type Usage,
 } from './state.js'
 
 export type Worker = (
@@ -289,22 +289,22 @@ export class Engine {
         const step = this.state.steps + 1
         this.emit({ type: 'step.started', step, role, route: route.name, features, cost: this.price(role, route.name) })
         const begin = Date.now()
-        const cost = (usage?: Usage) =>
-          usage?.costUsd ??
+        const cost = (usage?: Usage): { cost?: number; source?: Source } => {
+          if (usage?.costUsd !== undefined) return { cost: usage.costUsd, source: 'reported' }
           // Nothing was used, for example because the call was refused outright.
-          (usage && !usage.inputTokens && !usage.outputTokens
-            ? 0
-            : usage && route.price
-              ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6
-              : route.cost)
+          if (usage && !usage.inputTokens && !usage.outputTokens) return { cost: 0, source: 'reported' }
+          if (usage && route.price)
+            return { cost: (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6, source: 'computed' }
+          return route.cost === undefined ? {} : { cost: route.cost, source: 'estimated' }
+        }
         try {
           const { output, usage } = await this.deps.worker(role, route, cwd, prompt, features)
-          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: cost(usage), usage })
+          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, ...cost(usage), usage })
           this.succeeded++
           return { output }
         } catch (error) {
           const usage = error instanceof StepError ? error.usage : undefined
-          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, cost: cost(usage), usage, error: excerpt(error) })
+          this.emit({ type: 'step.finished', step, ms: Date.now() - begin, ...cost(usage), usage, error: excerpt(error) })
           return { error }
         }
       }).finally(() => {
@@ -353,9 +353,11 @@ export class Engine {
     }
     const active = [...state.active.values()]
     // The estimate may be far too low. Start with two calls per route and allow four more for every one
-    // that has shown its price. That holds 200 agents back for three rounds of calls, and never stops them.
+    // that has finished. A route that never reports its cost grows too, though nothing was learned: there the
+    // limit only counts calls times the estimate. That holds 200 agents back for three rounds of calls, and never stops them.
     const same = active.filter((s) => s.role === role && s.route === route.name).length
-    if (same >= 2 + 4 * (state.scores[role + ':' + route.name]?.priced ?? 0)) return false
+    const known = state.scores[role + ':' + route.name]
+    if (same >= 2 + 4 * ((known?.priced ?? 0) + (known?.estimated ?? 0))) return false
     return active.reduce((sum, s) => sum + (this.reserved(s) ?? 0), 0) <= left
   }
   // The settings may no longer know the route of a call that was cut off, so the journal keeps the amount.
