@@ -2,9 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { discard, temp } from '../src/process.js'
+import { git } from '../src/git.js'
+import { render } from '../src/roadmap/cli.js'
 import { Engine, Halt, type Deps } from '../src/roadmap/engine.js'
 import { Journal, readJournal } from '../src/roadmap/journal.js'
 import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
@@ -97,4 +99,22 @@ test('a mix of failing, conflicting and dependent features ends', { timeout: 300
     if (++n % 11 === 0) throw Error('529'); if (role === 'reviewer' && n % 7 === 0) return { output: 'no' }
     return normal(role, ...rest) } })).run()
   assert.equal(r.landed, 40, JSON.stringify([r.outcome, r.failed, r.blocked, r.detail]))
+}))
+test('a refused change to a protected file is kept as a patch for the owner', () => product(async (s) => {
+  const worker = but('developer', async (role, route, cwd, prompt, features, normal) => {
+    const answer = await normal(role, route, cwd, prompt, features)
+    writeFileSync(join(cwd, '.npmrc'), prompt.includes('not accepted') ? '' : 'fund=false\n\n')
+    if (prompt.includes('not accepted')) rmSync(join(cwd, '.npmrc'))
+    return answer
+  })
+  const r = await (await start(s, [one('a')], { worker })).run()
+  assert.equal(r.landed, 1, r.detail)
+  assert.ok(render(r).includes(r.features[0].patch!))
+  await git(s.repo, 'apply', r.features[0].patch!)
+  assert.equal(readFileSync(join(s.repo, '.npmrc'), 'utf8'), 'fund=false\n\n')
+}))
+test('a person can change a no into a yes', () => product(async (s) => {
+  const first = await (await start(s, [one('a')], { approve: async () => false })).run()
+  assert.equal(first.rejected, 1)
+  assert.equal((await resume(s, first.run, ['a']).run()).landed, 1)
 }))

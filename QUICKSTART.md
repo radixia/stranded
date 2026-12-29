@@ -80,7 +80,171 @@ npm run harness -- --profile pure_strands "Summarize how long each gate takes"
 npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 "Add metrics"
 ```
 
-By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. The controller only fast-forwards to the exact commit QA verified. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
+By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. If the base has moved since the run started, the controller merges the verified commit onto the new base and repeats setup, checks and review on the result, up to five times. It only ever fast-forwards to a commit that passed. If it cannot land, the base stays as it is and the error names the branch with your verified work. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
+
+## Build a roadmap
+
+A roadmap is a list of features that Stranded builds in one run. Try it first with the demo. It creates a temporary sample project and uses simulated agents and invented prices, so it calls no model. The checks, sandbox and Git are real.
+
+```sh
+stranded roadmap demo          # 8 features, all at once
+stranded roadmap demo 20 --agents 5
+```
+
+In the Stranded checkout, use `npm run harness -- --roadmap` in place of `stranded roadmap`, or `node dist/stranded.mjs roadmap` after a build.
+
+### Write the file
+
+```yaml
+name: Orders, first release
+features:
+  - id: order-list
+    title: List the orders of one customer
+    requirement: Add a page that lists the orders of the signed-in customer, newest first.
+  - id: order-export
+    title: Export orders as CSV
+    spec: docs/specs/order-export.md
+    dependsOn: [order-list]
+```
+
+The [example file](docs/examples/roadmap.yaml) has comments.
+
+| Field | Rule |
+| --- | --- |
+| `name` | Required, up to 200 characters. |
+| `features` | 1 to 2,000 features. |
+| `id` | Lowercase letters, digits and hyphens, up to 63 characters. Each one is used once. |
+| `title` | One line, up to 200 characters. |
+| `requirement` | What you want, up to 20,000 characters. An agent turns it into a specification. |
+| `spec` | A specification that is already committed, as a path from the repository root. Give either `spec` or `requirement`. |
+| `dependsOn` | IDs of features that must land first. Optional. |
+
+Unknown fields, unknown or circular dependencies, and hidden characters stop the run before any agent starts.
+
+### Run it
+
+You need Git 2.38 or later. Start from a clean `mainBranch`. Commit the roadmap file or keep it outside the repository, because an untracked file also counts as a change.
+
+```sh
+stranded roadmap run roadmap.yaml
+stranded roadmap run roadmap.yaml --merge
+```
+
+1. The controller runs setup and the landing checks on the starting commit. If they fail, it starts nothing.
+2. It shows each specification and asks for approval, one at a time. Only `y` approves. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. Approved features start while you read the next one.
+3. Each feature is built in its own worktree. A developer step writes it, then the controller runs the checks and asks for a review. After a failure, the developer gets the error and tries again.
+4. Finished features land in batches on `stranded/roadmap-<id>`. Every landing, even of one feature, is merged, checked and reviewed in a fresh checkout. If a batch fails, the controller tries each feature alone, returns the ones that fail and lands the rest.
+5. A feature that conflicts with one that landed goes back to its developer. When several features conflict in the same file, one resolves it at a time and the others wait.
+6. With `--merge`, `mainBranch` moves forward once, at the end, and only if every feature landed. If it moved during the run, the combination is checked and reviewed first. If that fails, `mainBranch` stays as it is. Nothing is ever pushed.
+
+A specification is fixed when the run starts from it. Editing the file later does not change the run. The approved text is committed as `docs/architecture/specs/<id>.md`.
+
+### Check, stop and continue
+
+```sh
+stranded roadmap status                # the latest run
+stranded roadmap status RUN --json
+stranded roadmap resume                # the latest unfinished run
+stranded roadmap resume RUN --retry order-export
+```
+
+The outcome is `complete`, `incomplete` when some features need a person or `mainBranch` could not move, or `paused` when the run stopped early. The report shows landed, failed, rejected and blocked features, time, time spent waiting for people, agent steps and cost.
+
+- **Stop.** Press Ctrl+C once. The controller starts nothing new and keeps every commit it recorded. Your terminal also sends Ctrl+C to agent and check processes, so a step in progress can end early and runs again after `resume`.
+- **Continue.** `resume` also works after a crash or a restart of the machine. It never lands a feature twice. A step that was cut off runs again, and its estimated cost is added to the total. Pass the same `--repo`, `--config` and `--profile` as before. Settings are read again, so you can raise a limit first.
+- **Retry.** A feature that used up its attempts is `failed`. Its last commit stays at `refs/stranded/<run>/<id>`. `--retry ID` gives it new attempts and can be repeated. For a rejected feature, it asks you about the specification again.
+- **Merge later.** `--merge` is fixed when the run starts and has no effect on `resume`. After a complete run without it, review the branch and use `git merge --ff-only stranded/roadmap-<id>`. If the base has moved, a normal merge creates a commit that nothing has checked, so run your checks on it.
+
+The history of a run is in `.harness/.runs/<run>/journal.jsonl`. It contains the approved specifications and error messages. Delete the folder only when you no longer need to resume the run.
+
+### Settings
+
+Everything has a default, so the `roadmap` section of `harness.yaml` is optional. Without it, the architect, `backend` and `verifier` roles of the active profile do the work, and the `backend` and `verifier` gates supply the checks. The `ui` role and gate are not used, so add the UI checks to `developer` and `landing` if your features need them. The `maxRetries` of the gates does not apply.
+
+```yaml
+roadmap:
+  agents: 8
+  checks: 4
+  budgetUsd: 20
+  routes:
+    architect:
+      - { runner: strands, cli: strands, provider: anthropic, model: claude-opus-4-6, cost: 0.5 }
+    developer:
+      - name: small
+        runner: strands
+        cli: strands
+        provider: anthropic
+        model: claude-haiku-4-5
+        cost: 0.1
+      - name: large
+        runner: strands
+        cli: strands
+        provider: anthropic
+        model: claude-opus-4-6
+        cost: 1
+    reviewer:
+      - { runner: strands, cli: strands, provider: anthropic, model: claude-sonnet-4-6, cost: 0.2 }
+  landing:
+    - [npm, test]
+    - [npm, run, 'test:e2e']
+  additive: [CHANGELOG.md]
+```
+
+The costs above are placeholders, not measurements. Replace them with your own estimates.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `agents` | 4 | Agent steps at once, and features being built at once. Up to 1,000. |
+| `checks` | 2 | Feature check runs at once. The checks on a landing do not wait for these. |
+| `batch` | 8 | Most features in one landing, up to 64. |
+| `attempts` | 6 | Failed attempts before a feature stops. It also stops after more than twice as many returns from landing. |
+| `climbAfter` | 2 | Failures on one developer route before the feature moves to the next one. |
+| `faults` | 5 | Retries after a temporary fault, such as a rate limit, with growing delays. They do not count as failed attempts. If a service keeps failing and nothing else succeeds, the run pauses. |
+| `budgetUsd` | none | Spending limit in USD. The run pauses before a step that would cross it. |
+| `routes` | active profile | Lists of routes for `architect`, `developer` and `reviewer`. |
+| `developer` | `gates.backend.commands` | Checks on each feature before it can land. |
+| `landing` | `gates.verifier.commands` | Checks on every combined commit. |
+| `additive` | none | Files that features only add lines to, as `.gitattributes` patterns. Git keeps the lines of both sides instead of reporting a conflict. The combined commit is still checked. |
+| `protect` | see below | Files that no feature may change, as globs from the repository root. |
+
+**Routes.** A route has the same fields as a role in a profile. It can also have a `name`, a `cost` and a `price`. Put the cheapest first and the strongest last. For developer steps, the controller starts with the route that has the lowest expected cost for the pass rate so far and moves up after failures, including failed landings. The architect and the reviewer take exactly one route.
+
+**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. A spending limit needs a `cost` on every route of all three roles. It is based on these figures, so also set a limit with your provider.
+
+**Protected files.** By default these are the approved specifications, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, agent instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.codex/`, `.gemini/`) and the existing scripts in every `package.json`. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
+
+Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. For a roadmap, choose `--profile pure_strands` or set `routes`.
+
+### Run steps in AWS
+
+A route or a profile role with `runner: agentcore` sends its step to Bedrock AgentCore in your AWS account. The controller, Git and all checks stay on your machine. The step receives the committed files, so source code leaves your machine.
+
+```yaml
+agentcore:
+  runtimeArn: arn:aws:bedrock-agentcore:REGION:ACCOUNT_ID:runtime/RUNTIME_ID
+  region: REGION
+roadmap:
+  routes:
+    developer:
+      - { runner: agentcore, cli: strands, provider: bedrock, model: MODEL_OR_PROFILE_ID }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `runtimeArn`, `region` | Your runtime and its region, which must match. |
+| `qualifier` | Optional endpoint name in AgentCore. |
+| `endpoint` | Optional. A worker on this machine, such as `http://127.0.0.1:8080`, instead of AWS. |
+
+The runner needs `cli: strands`, `provider: bedrock` and a Bedrock model or inference profile ID. To use Bedrock from your own machine, choose `runner: strands` with `provider: bedrock`. The [AgentCore guide](.harness/agentcore/README.md) covers deployment, permissions and limits.
+
+### What is not proven yet
+
+- Nothing has run on real AWS. The AgentCore runner has been tested against workers on the same machine and a simulated service.
+- No paid model has been called in a roadmap run. All agents were simulated, which says nothing about the quality of real results.
+- There are no speed or cost figures from real use.
+- Roadmap runs have not been tested on macOS.
+
+Start with a few small features, a spending limit and no `--merge`.
 
 ## Using an external repository
 

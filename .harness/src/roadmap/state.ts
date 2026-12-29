@@ -6,7 +6,7 @@ export type StepRole = 'architect' | 'developer' | 'reviewer'
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 export type Event =
   | { type: 'run.started'; run: string; name: string; base: string; branch: string; merge: boolean; features: Feature[] }
-  | { type: 'run.resumed'; cut: number }
+  | { type: 'run.resumed'; cut: number; unpriced?: number }
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[] }
   | { type: 'step.finished'; step: number; ms: number; cost?: number; usage?: Usage; error?: string }
@@ -14,7 +14,7 @@ export type Event =
   | { type: 'spec.asked'; feature: string }
   | { type: 'spec.decided'; feature: string; sha: string; approved: boolean }
   | { type: 'work.recorded'; feature: string; revision: string; base: string }
-  | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string }
+  | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string; patch?: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
   | { type: 'landing.split'; onto: string; features: string[]; kind: Kind; detail: string }
   | { type: 'landing.returned'; feature: string; onto: string; kind: Kind; detail: string; files?: string[] }
@@ -41,6 +41,8 @@ export type FeatureState = Feature & {
   // Files this feature is resolving a conflict in. Others that conflict there wait for it.
   resolving?: string[]
   returns: number
+  // Changes to protected files that a worker wanted, for a person to decide on.
+  patch?: string
   failures: Record<string, number>
   attempts: number
   detail?: string
@@ -112,6 +114,7 @@ export function apply(state: State, event: Recorded) {
       state.downMs += event.at - previous
       // Calls that a crash cut off may have been billed.
       state.spent += event.cut
+      state.unpriced += event.unpriced ?? 0
       state.active.clear()
       delete state.asked
       delete state.outcome
@@ -158,6 +161,7 @@ export function apply(state: State, event: Recorded) {
     case 'work.failed': {
       const f = feature(event.feature)
       f.feedback = event.detail
+      f.patch = event.patch ?? f.patch
       f.unchecked = false
       f.attempts++
       f.failures[event.route] = (f.failures[event.route] ?? 0) + 1
@@ -301,7 +305,7 @@ export function summary(state: State) {
     unpricedSteps: state.unpriced,
     routes: state.scores,
     features: features.map((f) => ({
-      id: f.id,
+      id: f.id, patch: f.patch,
       title: f.title,
       status: lost(state, f) && !['failed', 'rejected'].includes(f.status) ? 'blocked' : f.status,
       attempts: f.attempts,

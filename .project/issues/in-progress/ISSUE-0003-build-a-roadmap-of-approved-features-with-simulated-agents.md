@@ -12,7 +12,7 @@ related: [PRD-0004, PRD-0003, ADR-0006, ADR-0007]
 
 ## Problem
 
-Stranded builds one feature per run. When eight runs with `--merge` finish together, one lands and seven are refused because the base has moved. Setup also fails behind a company proxy, because the controller passes only `PATH`, `LANG`, `TERM`, `USER` and `HOME` to the commands it starts.
+Stranded built one feature per run. When eight runs with `--merge` finished together, one landed and seven were refused because the base had moved. Setup also failed behind a company proxy, because the controller passed only `PATH`, `LANG`, `TERM`, `USER` and `HOME` to the commands it started.
 
 ## Scope
 
@@ -34,17 +34,25 @@ The PRD is a draft and both ADRs are proposed. The work stays on its own branch,
 - [ ] Eight concurrent `stranded run --merge` commands with compatible changes all land, each checked again on the new base.
 - [ ] Two features that merge cleanly but break together do not both land. The other features still land.
 - [ ] After a stop at any tested point, restarting the run lands every feature once. The test covers a stop between the branch update and its event.
-- [ ] An edited spec blocks its build until a person approves it again.
+- [ ] Editing an approved spec file has no effect on the run, and a feature that changes its spec does not land. A new run asks for approval again.
 - [ ] A failing cheap route moves to the next one, and the report counts the cost of both attempts.
 - [ ] The same roadmap finishes with a local runner and with the AgentCore stand-in, changing only the settings file.
-- [ ] A patch that touches `.git`, a protected file, a symlink or a path outside the project is refused.
+- [ ] A patch that touches `.git`, a symlink or a path outside the project is refused. A feature that changes a protected file does not land, with any runner.
 - [ ] Setup receives the user's proxy settings, and a proxy password appears in no output, journal or report.
 - [ ] No test pushes to a remote. `main` is unchanged unless `--merge` was passed.
 
 ## Verification
 
-Run `npm run typecheck`, `npm test` and `npm run test:smoke`. In the restart test, stop the controller at random points and compare the landed features with an uninterrupted run. Label every result from simulated agents as simulated. It shows that the mechanism works and says nothing about quality, cost or speed.
+Run `npm run typecheck`, `npm test` and `npm run test:smoke`. For restarts, run `npm --prefix .harness run stress`. It stops the controller at random points and checks that every feature landed once. Label every result from simulated agents as simulated. It shows that the mechanism works and says nothing about quality, cost or speed.
 
 ## Resolution
 
-Pending.
+Pending. The code for every point in the scope exists on this branch. These points are open:
+
+- the owner's decision on PRD-0004 and both ADRs;
+- one roadmap finished both with a local runner and with AgentCore workers, changing only the settings file;
+- a run of the tests on macOS;
+- keeping a refused change to a protected file as a diff for the owner (R11);
+- a choice of route for architect and reviewer steps (R7).
+
+No paid model has been called and nothing has run on real AWS.

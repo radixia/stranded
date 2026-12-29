@@ -31,7 +31,7 @@ export type Deps = {
 // Stops new work and keeps everything recorded so far. The run can be resumed.
 export class Halt extends Error {}
 class Rejection extends Error {
-  constructor(readonly kind: Kind, message: string) {
+  constructor(readonly kind: Kind, message: string, readonly patch?: string) {
     super(message)
   }
 }
@@ -59,7 +59,7 @@ export class Engine {
     if (settings.budgetUsd !== undefined)
       for (const [role, routes] of Object.entries(settings.routes))
         for (const r of routes)
-          if (!r.cost) throw Error('A spending limit needs an estimated cost per call for ' + role + ' route ' + r.name)
+          if (r.cost === undefined) throw Error('A spending limit needs an estimated cost per call for ' + role + ' route ' + r.name)
     this.checkouts = new Checkouts(config.repo, state.run)
     this.builds = new Limit(settings.agents)
     this.agents = new Limit(settings.agents)
@@ -88,10 +88,12 @@ export class Engine {
     const { journal, events } = Journal.open(join(runs, run, 'journal.jsonl'))
     try {
       const engine = new Engine(config, settings, deps, journal, fold(events))
-      const cut = [...engine.state.active.values()].reduce((sum, s) => sum + engine.price(s.role, s.route), 0)
-      engine.emit({ type: 'run.resumed', cut })
+      const open = [...engine.state.active.values()].map((s) => engine.price(s.role, s.route))
+      const unpriced = open.filter((price) => price === undefined).length
+      engine.emit({ type: 'run.resumed', cut: open.reduce<number>((sum, price) => sum + (price ?? 0), 0), unpriced })
       for (const feature of retry) {
-        if (engine.state.features.get(feature)?.status !== 'failed') throw Error('Only a failed feature can be retried: ' + feature)
+        if (!['failed', 'rejected'].includes(engine.state.features.get(feature)?.status ?? ''))
+          throw Error('Only a failed or rejected feature can be retried: ' + feature)
         engine.emit({ type: 'feature.retried', feature })
       }
       return engine
@@ -237,8 +239,8 @@ export class Engine {
       const failure = await this.agents.run(async () => {
         if (this.halted) throw this.halted
         const { budgetUsd } = this.settings
-        const due = [...this.state.active.values()].reduce((sum, s) => sum + this.price(s.role, s.route), 0)
-        if (budgetUsd !== undefined && this.state.spent + due + this.price(role, route.name) > budgetUsd) {
+        const due = [...this.state.active.values()].reduce((sum, s) => sum + (this.price(s.role, s.route) ?? 0), 0)
+        if (budgetUsd !== undefined && this.state.spent + due + (this.price(role, route.name) ?? 0) > budgetUsd) {
           this.halt(new Halt('The spending limit of $' + budgetUsd + ' is reached'))
           throw this.halted
         }
@@ -278,14 +280,15 @@ export class Engine {
   }
   private price(role: StepRole, name: string) {
     const s = this.state.scores[role + ':' + name]
-    return s?.calls ? s.spent / s.calls : (this.settings.routes[role].find((r) => r.name === name)?.cost ?? 0)
+    return s?.calls ? s.spent / s.calls : this.settings.routes[role].find((r) => r.name === name)?.cost
   }
 
   // The life of one feature, from its specification until it lands or needs a person.
   private async live(f: FeatureState) {
     const { state } = this
     try {
-      if (f.status === 'waiting') await this.propose(f)
+      // One checkout per agent at most, however long the roadmap is.
+      if (f.status === 'waiting') await this.builds.run(() => this.propose(f))
       if (f.status === 'proposed' && !lost(state, f)) await this.ask(f)
       const landed = () => f.dependsOn.every((d) => state.features.get(d)!.status === 'landed')
       while (!['landed', 'failed', 'rejected'].includes(f.status)) {
@@ -388,7 +391,10 @@ export class Engine {
           const revision = f.revision!
           const bad = await forbidden(cwd, base, revision, settings.protect, spec)
           if (bad.length)
-            throw new Rejection('guard', 'These are protected and must go back to how they were: ' + bad.join(', '))
+            throw new Rejection(
+              'guard', 'These are protected and must go back to how they were: ' + bad.join(', '),
+              await this.keepPatch(f, cwd, base, revision, bad.map((file) => file.split(' script "')[0])),
+            )
           if ((await g(cwd, 'show', revision + ':' + spec)) !== f.text)
             throw new Rejection('guard', 'The approved specification was changed. Restore ' + spec)
           if (!(await g(cwd, 'diff', '--name-only', base, revision, '--', '.', ':(top,exclude)' + spec)))
@@ -397,10 +403,17 @@ export class Engine {
           this.emit({ type: 'feature.queued', feature: f.id, revision, base, route: route.name })
         } catch (error) {
           if (!(error instanceof Rejection)) throw error
-          this.emit({ type: 'work.failed', feature: f.id, kind: error.kind, route: route.name, detail: error.message })
+          this.emit({ type: 'work.failed', feature: f.id, kind: error.kind, route: route.name, detail: error.message, patch: error.patch })
         }
       }
     })
+  }
+
+  private async keepPatch(f: FeatureState, cwd: string, base: string, revision: string, files: string[]) {
+    const file = join(dirname(this.journal.file), 'refused-' + f.id + '.patch')
+    const paths = files.map((path) => ':(top,literal)' + path)
+    await g(cwd, 'diff', '--binary', '--output=' + file, base, revision, '--', ...paths)
+    return file
   }
 
   private brief(f: FeatureState, spec: string, marked: string[], silent: string[]) {

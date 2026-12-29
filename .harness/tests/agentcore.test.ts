@@ -17,7 +17,9 @@ import { checkSpec, configure, dir, type AgentCore, type Spec } from '../src/con
 import { git, head } from '../src/git.js'
 import { pipeline } from '../src/pipeline.js'
 import { discard, temp } from '../src/process.js'
+import { simulatedWorker } from '../src/roadmap/simulate.js'
 import { claudeResult, cliArgs, runStep } from '../src/runner.js'
+import { one, product, start } from './roadmap-setup.js'
 
 const model = 'eu.anthropic.claude-sonnet-4-6'
 const spec: Spec = { runner: 'agentcore', cli: 'strands', provider: 'bedrock', model }
@@ -162,6 +164,34 @@ test('the whole pipeline runs on workers and still commits, checks and publishes
     discard(scratch)
   }
 })
+
+test('one roadmap lands from local workers and cloud workers together', () =>
+  product(async (s) => {
+    s.settings.routes.developer = [{ ...spec, name: 'cloud', cost: 1 }]
+    const local = simulatedWorker({ poor: 0 })
+    const ran: string[] = []
+    const features = [one('adds-1'), one('adds-2'), one('adds-3', ['adds-1'])]
+    const result = await (await start(s, features, {
+      worker: async (role, route, cwd, prompt, [id]) => {
+        if (role !== 'developer' || id === 'adds-2') return ran.push('local'), local(role, route, cwd, prompt, [id])
+        ran.push('cloud')
+        // The step runs in the real worker process. Only the model is scripted.
+        const write = (path: string, content: string) => ({ action: 'write', path, content })
+        const name = id.replace('-', '_')
+        return runStep(
+          { ...base, agentcore: { ...settings, endpoint: worker.endpoint } }, { label: id, spec, writable: true }, cwd,
+          scripted([
+            write('src/' + id + '.mjs', 'export const ' + name + ' = () => 7\n'),
+            write('test/' + id + '.test.mjs', "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { " +
+              name + " } from '../src/" + id + ".mjs'\ntest('" + id + "', () => assert.equal(" + name + '(), 7))\n'),
+          ]),
+        )
+      },
+    })).run()
+    assert.equal(result.landed, 3, JSON.stringify(result.features))
+    assert.equal(ran.filter((where) => where === 'cloud').length, 2)
+    for (const f of features) assert.ok(await git(s.repo, 'show', result.branch + ':src/' + f.id + '.mjs'))
+  }))
 
 test('the package is exactly the committed files, without Git data, untracked or environment files', async () => {
   const binary = randomBytes(5000)

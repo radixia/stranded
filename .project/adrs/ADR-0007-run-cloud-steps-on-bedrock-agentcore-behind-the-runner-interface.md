@@ -13,7 +13,9 @@ related: [PRD-0004, ADR-0006]
 
 ## Context and decision drivers
 
-[PRD-0004](../prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) proposes at least 200 agents at the peak. One machine is unlikely to run that many. The same roadmap must also run on own machines, changing only the settings file. All current runners are local and work directly in a worktree.
+[PRD-0004](../prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) proposes at least 200 agents at the peak. One machine is unlikely to run that many. The same roadmap must also run on own machines, changing only the settings file. The other runners are local and work directly in a worktree.
+
+This decision is proposed. A first version follows it, tested without AWS, so that the owner can judge working code. This record describes that version.
 
 The drivers, most important first:
 
@@ -39,7 +41,7 @@ Quotas are AWS defaults, read on 2026-12-29. Many can be raised on request, and 
 
 ## Decision and rationale
 
-Propose AgentCore Runtime on microVMs, as one more runner called `agentcore`. It runs the same Strands agent as the local `strands` runner, inside a container. Local runners remain the default, and nothing outside the runner knows where a step ran.
+Propose AgentCore Runtime on microVMs, as one more runner called `agentcore`. It runs the same Strands agent as the local `strands` runner, inside a container. Local runners remain the default. The coordinator treats both the same way.
 
 AgentCore fits best because isolation, sessions and scaling come with the service, and an agent spends much of its time waiting for a model. The runner interface limits the commitment: a Fargate or Lambda MicroVM runner could replace it without changing the coordinator.
 
@@ -49,14 +51,18 @@ AgentCore fits best because isolation, sessions and scaling come with the servic
 | --- | --- |
 | Receives the prompt and the project files at one commit | Chooses the commit and which files to send |
 | Has no Git history, Git hosting credentials or way to reach the controller's repository | Owns every worktree, commit and branch |
-| Edits files and may run tests to guide itself | Runs setup and every check again. Ignores the worker's own results |
+| Reads and edits files with one file tool. Cannot run commands or tests | Runs setup and every check itself. Ignores what the worker says about them |
 | Returns a patch or an answer, with token usage | Treats all of it as untrusted input. Applies the patch in a clean worktree and commits it with hooks disabled |
 
-The controller refuses a patch that is too large, does not apply, writes outside the project, touches `.git`, passes through a symlink or changes a protected file. A worker that is lost, late or duplicated can waste money but cannot change a branch.
+The runner refuses a patch that is larger than 10 MB, does not apply, writes outside the project, or touches `.git`, a link, a submodule, an environment file or a file that Git ignores. The coordinator then refuses changes to protected files, as it does for every runner. A worker that is lost, late or duplicated can waste money but cannot change a branch.
 
-**Running a step.** Use a new session for every attempt. Do not depend on one synchronous request, because a step can last longer than 15 minutes. Either [start the work and collect the result later](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-long-run.html), or stream it, which allows 60 minutes. Requests and responses can be up to 100 MB. Refuse a larger project with a clear error instead of adding storage now.
+**Running a step.** Use a new session for every attempt. [Start the work and collect the result later](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-long-run.html): one request submits the step with a job ID, and short ones ask for its state. No request lasts as long as the step, so the 15-minute request limit does not apply. Sending a job again does not start it twice. The agent stops after 15 minutes, like the local one, and the whole step after 20. A worker that hears nothing for 3 minutes cancels its job. These limits are shorter than the hour named in the drivers, and are constants in the code.
 
-**Credentials.** Any code in the microVM [can read the runtime's role credentials](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-security-best-practices.html). Limit that role to the chosen models and its own logs. Give it no access to storage, secrets or other runtimes. Use a separate AWS account with a budget alarm.
+A request can be up to 100 MB, which leaves about 75 MB for the compressed project. Refuse a larger project with a clear error instead of adding storage now.
+
+**Isolation.** In AWS, the session's microVM contains the agent. The Linux write sandbox may not work inside it, so the worker does not use it there. A marker file in the image tells the worker where it is. Without the marker, the worker accepts local connections only and does not start unless the write sandbox works.
+
+**Credentials.** Any code in the microVM [can read the runtime's role credentials](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-security-best-practices.html). Limit that role to the chosen models, its own image and its own logs. Give it no access to storage, secrets or other runtimes. Use a separate AWS account with a budget alarm.
 
 **Region and data.** AgentCore is off until the project owner allows it for a project and names a region. Runtime is [available in Frankfurt, Ireland, Paris and four other EU or UK regions](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html) among others. Two Bedrock settings matter as much as the region:
 
@@ -70,18 +76,22 @@ The controller refuses a patch that is too large, does not apply, writes outside
 - The controller's machine becomes the limit. It applies every patch and runs every check, so it sets how many steps can finish at once. If that becomes the bottleneck, checks need their own clean cloud sessions, separate from any agent. That is a later decision.
 - Compute is a small part of the cost at full scale. A session using all of its 2 vCPU and 8 GB costs about $0.39 per hour at the listed ARM rates, so 200 sessions for 24 hours cost at most about $1,900. Model tokens are extra and probably larger.
 - A step sends the project files again on every attempt, so large repositories will be slower.
-- The container must be built, stored and updated with the controller. The controller should refuse a worker built for a different version.
-- A cloud step is harder to watch and debug than a local one. Logs in AWS may contain source code and need a retention limit.
+- The container must be built, stored and updated with the controller. Both sides refuse another protocol version. The image version is not compared, so an old image with the same protocol goes unnoticed.
+- A cloud step is harder to watch and debug than a local one. The worker logs only job IDs, timings and results, which protects source code but gives little help with a failure.
 - Claude Code, Codex and Herdr steps remain local. Only the Strands agent runs in AgentCore.
 
 ## Verification and review
 
-Without an AWS account:
+The [AgentCore tests](../../.harness/tests/agentcore.test.ts) need no AWS account. They use workers on the same machine, simulated models and a simulated service:
 
-- Test the runner against a local stand-in for the service: success, timeout, lost connection, duplicate answer and throttling.
+- success, timeout, cancellation, lost connection, duplicate requests and throttling;
+- hostile patches and answers;
+- one complete `stranded run` on workers.
+
+Still to do without an AWS account:
+
 - Run the container locally and complete one step with a simulated model.
-- Send hostile patches: parent paths, `.git`, symlinks, protected files and oversized content.
-- Run one roadmap with the local runner and with the stand-in, changing only the settings file.
+- Run one roadmap with the local runner and with local workers, changing only the settings file.
 
 With an AWS account, after the owner sets a spending limit:
 
@@ -93,14 +103,14 @@ With an AWS account, after the owner sets a spending limit:
 **Not checked:**
 
 - anything in a real AWS account, including start time, throughput and actual quotas;
-- whether the Linux write sandbox (`bwrap`) works inside an AgentCore microVM;
+- whether the Linux write sandbox (`bwrap`) works inside an AgentCore microVM. The first version does not need it;
 - which models are available in each EU region, and their token limits at 200 concurrent agents;
 - whether prices differ by region;
 - whether Strands Box supports a TypeScript agent. The AWS guide uses a Python project.
 
 Revisit this decision if:
 
-- the sandbox or restricted network cannot be made to work in AgentCore;
+- the restricted network cannot be made to work in AgentCore;
 - a step regularly needs more than 8 hours, or more than 8 vCPU and 32 GB;
 - the cost per accepted change is higher than on own machines for the same roadmap;
 - the owner needs a provider other than AWS.

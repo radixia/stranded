@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { chmodSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -54,11 +54,14 @@ function run(args) {
     throw Error('Run stranded init first or switch to the project root.')
   const tsx = join(cwd, 'node_modules/tsx/package.json')
   if (!stat(tsx)?.isFile()) throw Error('Install dependencies with npm --prefix .harness ci --ignore-scripts')
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'pipeline.ts', ...args], {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'pipeline.ts', ...args], {
     cwd, stdio: 'inherit', env: { ...process.env, INIT_CWD: process.cwd() },
   })
-  if (result.error) throw result.error
-  process.exitCode = result.status ?? 1
+  // Ctrl+C reaches the controller by itself. Wait for it, so that it can stop in an orderly way.
+  process.on('SIGINT', () => {})
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+  child.on('error', (error) => { console.error(error.message); process.exitCode = 1 })
+  child.on('close', (code) => { process.exitCode = code ?? 1 })
 }
 
 function main({ version, files }) {

@@ -45,6 +45,8 @@ export function render(s: Summary) {
   for (const f of s.features)
     if (['failed', 'rejected', 'blocked'].includes(f.status))
       lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + plain(f.detail).split('\n')[0].slice(0, 160) : ''))
+  const patches = s.features.filter((f) => f.patch)
+  if (patches.length) lines.push('Refused changes to protected files, for you to decide on:', ...patches.map((f) => '  ' + f.patch))
   return lines.join('\n')
 }
 
@@ -92,11 +94,11 @@ function progress(log: (text: string) => void) {
   }
 }
 
-async function drive(engine: Engine, screen: Console) {
+async function drive(engine: Engine, screen: Console, lasting = true) {
   const stop = () => {
     // A second interrupt ends the process at once. The journal makes that safe too.
     process.once('SIGINT', () => process.exit(130))
-    screen.log('Stopping. Work in progress is finished and kept. Press Ctrl+C again to stop now.')
+    screen.log('Stopping. Recorded work is kept, and resume continues from there. Press Ctrl+C again to stop now.')
     engine.halt(new Halt('Stopped by the user'))
     screen.close()
   }
@@ -105,7 +107,7 @@ async function drive(engine: Engine, screen: Console) {
     const result = await engine.run()
     console.log('\n' + render(result))
     if (result.outcome !== 'complete') {
-      console.log('Continue with: stranded roadmap resume ' + result.run)
+      if (lasting) console.log('Continue with: stranded roadmap resume ' + result.run)
       process.exitCode = 1
     }
     return result
@@ -155,7 +157,7 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
       const engine = await Engine.start(config, settings, 'Demo', demoFeatures(count), runs, {
         worker: simulatedWorker({ ms: 1500 }), approve: async () => true, watch: progress(console.log),
       })
-      await drive(engine, screen)
+      await drive(engine, screen, false)
       console.log('\n' + (await git(repo, 'log', '--oneline', '--first-parent', '-12', engine.state.branch)))
     } finally {
       discard(repo)

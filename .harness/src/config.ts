@@ -55,9 +55,10 @@ export const roadmap = z.strictObject({
   budgetUsd: z.number().positive().optional(),
   routes: z
     .strictObject({
-      architect: z.array(route).min(1).optional(),
+      // Checks tell when a developer's route is not good enough. Nothing does that for the other two.
+      architect: z.array(route).length(1).optional(),
       developer: z.array(route).min(1).optional(),
-      reviewer: z.array(route).min(1).optional(),
+      reviewer: z.array(route).length(1).optional(),
     })
     .default({}),
   developer: commands.min(1).optional(),
