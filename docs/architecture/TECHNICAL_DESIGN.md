@@ -81,7 +81,7 @@ The `--profile` flag overrides the active profile. A role-specific setting such 
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
 | AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
-Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and a 15-minute cancellation signal. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
+Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
 
 ## 4. Decisions and failure cases
 

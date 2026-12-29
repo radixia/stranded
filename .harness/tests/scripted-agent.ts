@@ -49,12 +49,13 @@ export function decide(prompt: string, results: Result[]): Turn {
 }
 
 // For stand-ins of the command line agents, which have their own file tools.
-export function play(prompt: string, cwd: string) {
+export function play(prompt: string, cwd: string, allow: (action: Action) => void = () => {}) {
   const results: Result[] = []
   for (;;) {
     const turn = decide(prompt, results)
     if ('answer' in turn) return turn.answer
     for (const action of turn.actions) {
+      allow(action)
       const path = join(cwd, action.path)
       const result = { ...action, text: '', failed: false }
       if (action.action === 'write') {
