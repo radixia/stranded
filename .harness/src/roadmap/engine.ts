@@ -289,8 +289,11 @@ export class Engine {
       if ('output' in failure) return failure.output!
       await this.pause()
       const problem = excerpt(failure.error)
-      // The agent ran and gave up. Trying the same thing again is an attempt, not a temporary fault.
-      if (role === 'developer' && problem.startsWith('Agent stopped')) throw new Rejection('checks', problem)
+      // The agent ran and gave up, for example at its turn limit. The same call would end the same way.
+      if (failure.error instanceof StepError && failure.error.kind === 'stopped') {
+        if (role === 'architect') throw Error(problem)
+        throw new Rejection(role === 'reviewer' ? 'review' : 'checks', problem)
+      }
       if (fault === 0) succeeded = this.succeeded
       if (fault >= this.settings.faults) {
         const message = route.name + ' failed ' + (fault + 1) + ' times in a row: ' + problem

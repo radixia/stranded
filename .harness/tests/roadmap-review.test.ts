@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { git } from '../src/git.js'
+import { StepError } from '../src/process.js'
 import { Halt } from '../src/roadmap/engine.js'
+import { simulatedWorker } from '../src/roadmap/simulate.js'
 import { but, events, everyTipPassed, one, product, start } from './roadmap-setup.js'
 
 for (const lanes of [1, 3])
@@ -30,3 +32,39 @@ for (const lanes of [1, 3])
       assert.equal(r.returns, 1, 'the second one resolves the conflict')
       await everyTipPassed(s.repo, r.branch, events(s, r.run))
     }))
+
+const stopped = (text: string) => Object.assign(new StepError(text), { kind: 'stopped' as const, usage: { inputTokens: 1, outputTokens: 1, costUsd: 2 } })
+test('a review that runs out of turns splits the batch instead of being paid for again and again', { timeout: 90_000 }, () =>
+  product(async (s) => {
+    Object.assign(s.settings, { batch: 4 })
+    const ids = ['f0', 'f1', 'f2', 'f3']
+    let ready = 0, open!: () => void
+    const all = new Promise<void>((r) => (open = r))
+    const sizes: number[] = []
+    const r = await (await start(s, ids.map((id) => one(id)), { worker: but('reviewer', async (role, route, cwd, prompt, features, normal) => {
+      if (prompt.startsWith('Review this combined')) {
+        sizes.push(features.length)
+        // The wording differs per runner. Only the type counts.
+        if (features.length > 2) throw stopped('The worker failed: turn limit')
+      } else {
+        if (++ready === 4) open()
+        await all
+      }
+      return normal(role, route, cwd, prompt, features)
+    }) })).run()
+    assert.equal(r.landed, 4, r.detail)
+    assert.equal(r.returns, 0)
+    assert.equal(sizes.filter((n) => n > 2).length, new Set(sizes.filter((n) => n > 2)).size, 'no batch is reviewed twice: ' + sizes)
+  }))
+test('a review of a single feature that runs out of turns goes back to the developer, a developer that does counts as an attempt', () =>
+  product(async (s) => {
+    s.settings.faults = 0
+    let developers = 0, reviews = 0
+    const r = await (await start(s, [one('a')], { worker: async (role, route, cwd, prompt, features) => {
+      if (role === 'developer' && ++developers === 1) throw stopped('Worker: turn limit')
+      if (role === 'reviewer' && ++reviews <= 2) if (reviews === 1 || prompt.startsWith('Review this combined')) throw stopped('Worker: turn limit')
+      return simulatedWorker({ poor: 0 })(role, route, cwd, prompt, features)
+    } })).run()
+    assert.equal(r.landed, 1, r.detail)
+    assert.ok(developers >= 3)
+  }))
