@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer'
 import { execFile } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
@@ -35,10 +36,17 @@ export async function run(
   maxBuffer = 8 * 1024 * 1024,
   { signal, failed }: Extra = {},
 ) {
+  const running = exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
   try {
-    const { stdout } = await exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
-    return stdout.trim()
+    return (await running).stdout.trim()
   } catch (error) {
+    // An interrupted command is still ending, and may be writing where the caller wants to clean up.
+    const { child } = running
+    if (signal?.aborted && child.pid && child.exitCode === null && child.signalCode === null) {
+      const kill = setTimeout(() => child.kill('SIGKILL'), 3000)
+      await once(child, 'exit')
+      clearTimeout(kill)
+    }
     const e = error as Failure
     // Output that stops mid-line can end inside a password, where no pattern would recognise it.
     const cut = e.signal || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
@@ -146,9 +154,9 @@ export class Gate {
   }
 }
 
-// Without this, Ctrl-C would leave paid agents running until their own time limit.
+// Without this, Ctrl-C would leave paid agents running until their own time limit, and copies of logins on disk.
 const live = new Map<AbortController, Promise<unknown>>()
-const signals = ['SIGINT', 'SIGTERM'] as const
+const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const
 const interrupted = async (signal: NodeJS.Signals) => {
   const steps = [...live]
   for (const [controller] of steps) controller.abort(Error('Interrupted by ' + signal))

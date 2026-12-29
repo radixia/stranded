@@ -6,7 +6,8 @@ import { z } from 'zod'
 import { checkSpec, dir, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
-import { discard, environment, fenced, redact, run, StepError, temp, type Job } from './process.js'
+import { environment, fenced, interruptible, redact, run, StepError, type Job } from './process.js'
+import { discardOwn, ownTemp, sweep } from './scratch.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
   mkdirSync(target, { recursive: true })
@@ -65,8 +66,8 @@ const paneResponse = z.object({ result: z.object({ root_pane: z.object({ pane_id
 
 // Wait for this specific interactive process to finish. Pane scrollback can contain
 // previous results and the prompt itself, neither of which is a verdict.
-async function interactive(job: Job, session: string, label: string, answer?: string) {
-  const control = temp('stranded-pane-')
+async function interactive(job: Job, session: string, label: string, interrupt: AbortSignal, answer?: string) {
+  const control = ownTemp()
   const herdr = (...args: string[]) =>
     run({ cwd: dir, env: environment(), argv: ['herdr', '--session', session, ...args] }, 30_000)
   try {
@@ -98,7 +99,7 @@ async function interactive(job: Job, session: string, label: string, answer?: st
     const end = Date.now() + 3_600_000
     while (!existsSync(status)) {
       if (Date.now() > end) throw Error('Herdr session timed out')
-      await sleep(500)
+      await sleep(500, undefined, { signal: interrupt })
     }
     if (readFileSync(status, 'utf8').trim() !== '0') throw Error(label + ' CLI failed in Herdr')
     if (!answer) return ''
@@ -106,7 +107,7 @@ async function interactive(job: Job, session: string, label: string, answer?: st
     if (!stat?.isFile() || stat.size > 262144) throw Error('Missing or invalid response file: ' + answer)
     return readFileSync(answer, 'utf8').trim()
   } finally {
-    discard(control)
+    discardOwn(control)
   }
 }
 
@@ -194,7 +195,22 @@ async function perform(
     checkSpec(label, spec, config.agentcore)
     return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt }, cwd)
   }
-  const scratch = temp()
+  return interruptible((interrupt) => external(config, { label, spec, writable }, cwd, prompt, interrupt))
+}
+
+let swept = false
+async function external(
+  config: StepConfig, { label, spec, writable }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+): Promise<StepResult> {
+  if (!swept) {
+    swept = true
+    try {
+      sweep()
+    } catch (error) {
+      console.error('Could not look for copies of logins left by an earlier run: ' + (error as Error).message)
+    }
+  }
+  const scratch = ownTemp()
   try {
     const responseDir = join(scratch, 'response')
     const answer = join(responseDir, 'answer.txt')
@@ -230,11 +246,11 @@ async function perform(
       copyLogin(process.env.CODEX_HOME || join(homedir(), '.codex'), job.env.CODEX_HOME, ['auth.json'])
       if (process.env.OPENAI_API_KEY) job.env.CODEX_API_KEY = process.env.OPENAI_API_KEY
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
-    if (isPane) return { output: await interactive(job, config.session, label, writable ? undefined : answer) }
-    const output = await run(job, undefined, undefined, { failed: failure(spec.cli) })
+    if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer) }
+    const output = await run(job, undefined, undefined, { signal: interrupt, failed: failure(spec.cli) })
     return spec.cli === 'claude' ? claudeResult(output) : { output }
   } finally {
-    discard(scratch)
+    discardOwn(scratch)
   }
 }
 
