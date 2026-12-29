@@ -1,11 +1,11 @@
 // Defects an independent review found. Each test fails without its fix.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { git } from '../src/git.js'
-import { StepError } from '../src/process.js'
+import { StepError, run } from '../src/process.js'
 import { Halt } from '../src/roadmap/engine.js'
 import { Console } from '../src/roadmap/cli.js'
 import type { FeatureState } from '../src/roadmap/state.js'
@@ -199,3 +199,29 @@ test('only an answer given after a specification is shown approves it', async ()
     screen.close()
   }
 })
+
+for (const where of ['an agent', 'Git'])
+  test('a full disk met by ' + where + ' pauses the run and blames no feature', { timeout: 60_000 }, () => product(async (s) => {
+    const { PATH } = process.env
+    if (where === 'Git') {
+      // Committing the developer's work fails the way it does on a full disk.
+      const bin = join(s.repo, '..', 'bin')
+      const real = (await run({ argv: ['which', 'git'], cwd: s.repo, env: process.env })).trim()
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'git'), '#!/bin/sh\ncase "$*" in *"commit --no-verify -m feat("*) echo "fatal: cannot write: No space left on device" >&2; exit 128;; esac\nexec ' + real + ' "$@"\n', { mode: 0o755 })
+      process.env.PATH = bin + ':' + PATH
+    }
+    try {
+      let calls = 0
+      const r = await (await start(s, [one('a'), one('b')], { worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+        calls++
+        if (where === 'an agent') throw Object.assign(Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+        return normal(role, route, cwd, prompt, features)
+      }) })).run()
+      assert.deepEqual([r.outcome, r.failed, r.features.map((f) => f.attempts)], ['paused', 0, [0, 0]], r.detail)
+      assert.match(r.detail!, /disk is full/)
+      assert.ok(calls <= 2, 'no paid call is repeated: ' + calls)
+    } finally {
+      process.env.PATH = PATH
+    }
+  }))
