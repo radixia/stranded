@@ -1,12 +1,13 @@
 // Defects an independent review found. Each test fails without its fix.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { git } from '../src/git.js'
-import { StepError, run } from '../src/process.js'
-import { Halt } from '../src/roadmap/engine.js'
+import { StepError, discard, run, temp } from '../src/process.js'
+import { Engine, Halt } from '../src/roadmap/engine.js'
+import type { Journal } from '../src/roadmap/journal.js'
 import { Console } from '../src/roadmap/cli.js'
 import type { FeatureState } from '../src/roadmap/state.js'
 import { simulatedWorker } from '../src/roadmap/simulate.js'
@@ -258,3 +259,12 @@ test('conflicts in very many files keep every prompt small', { timeout: 120_000 
   const longest = Math.max(...prompts.map((p) => Buffer.byteLength(p)))
   assert.ok(longest < 30_000, 'a prompt of ' + longest + ' bytes')
 }))
+
+for (const when of ['work.recorded', 'feature.queued'])
+  test('a registry outage after ' + when + ' pauses the run and is charged to nobody', { timeout: 60_000 }, () => product(async (s) => {
+    const flag = join(s.repo, '..', 'down')
+    s.config.setup = [['sh', '-c', 'test ! -e "' + flag + '" || { echo registry down; false; }']]
+    const r = await (await start(s, [one('a')], { watch: (e) => { if (e.type === when) writeFileSync(flag, '') } })).run()
+    assert.deepEqual([r.outcome, r.features[0].attempts, r.returns], ['paused', 0, 0], r.detail)
+    assert.match(r.detail!, /unchanged code[^]*registry down/)
+  }))

@@ -527,6 +527,12 @@ export class Engine {
       await this.pause()
       // The words alone could come from a test, so look at the disk too.
       if (full(error) && [cwd, tmpdir()].some((path) => { const disk = statfsSync(path); return disk.bavail * disk.bsize < 50e6 })) throw error
+      // If setup fails on the tip too, something outside is down, such as a registry.
+      if (command === 'setup')
+        await this.checkouts.use('setup', this.state.tip, (tip) => this.install(tip)).catch(async (cause) => {
+          await this.pause()
+          throw new Halt('Setup keeps failing on unchanged code. ' + excerpt(cause))
+        })
       await g(cwd, 'reset', '--hard', commit)
       await g(cwd, 'clean', '-ffd')
       return new Failure(command, excerpt(error))
