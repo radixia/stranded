@@ -136,3 +136,77 @@ test('standing in line does not use up the time of an agent, within a limit', as
   await sleep(250)
   assert.deepEqual([plain, delayed, endless].map((c) => c.signal.aborted), [true, true, true])
 })
+
+// The shipped worker, which reaches the stand-in for Bedrock through the AWS SDK's own setting.
+async function realWorker(env: Record<string, string>) {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/agentcore/worker.ts'], {
+    cwd: dir, env: { ...complete(env), STRANDED_WORKER_PORT: '0' }, stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  const line = await new Promise<string>((resolve, reject) => {
+    child.stdout.once('data', (chunk) => resolve(String(chunk)))
+    child.once('exit', () => reject(Error('worker stopped early')))
+  })
+  child.stdout.resume()
+  return { endpoint: 'http://127.0.0.1:' + JSON.parse(line.split('\n')[0]).port, stop: () => child.kill() }
+}
+
+test('many cloud steps keep to the request rate of the account, share connections and close them', () => {
+  const names = Array.from({ length: 20 }, (_, i) => 'adds-' + (i + 1))
+  return checkouts(names, (at) => served({}, async (server) => {
+    const worker = await realWorker(server.env)
+    // Far below the usual quota, so the client has to find out.
+    const service = await agentCoreService([worker.endpoint], { requests: 10 })
+    try {
+      await withEnv(service.env, () => Promise.all(names.map((name) =>
+        runStep(config, { label: name, spec: cloud, writable: true }, at(name), build(name)))))
+      for (const name of names) assert.ok(existsSync(join(at(name), 'test', name + '.test.mjs')), name)
+      assert.ok(service.counts.throttled > 0)
+      assert.equal(service.counts.starts, names.length)
+      assert.equal(service.counts.stops, names.length)
+      assert.ok(service.counts.peakConnections <= names.length)
+      await sleep(100)
+      assert.equal(service.counts.connections, 0)
+    } finally {
+      service.close()
+      worker.stop()
+    }
+  }))
+})
+
+test('a cloud step does not keep the checkout in memory while the agent works', () =>
+  checkouts(['a', 'b', 'c', 'd', 'e', 'f'], async (at) => {
+    const { createServer } = await import('node:http')
+    let started = 0
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(chunk)
+      const { jobId, action } = JSON.parse(Buffer.concat(chunks).toString())
+      if (action === 'start') started++
+      res.end(JSON.stringify({ version: VERSION, jobId, status: action === 'stop' ? 'stopped' : 'running' }))
+    })
+    await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready))
+    const endpoint = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+    setFlagsFromString('--expose-gc')
+    const collect = runInNewContext('gc') as () => void
+    const used = () => {
+      collect()
+      const { heapUsed, arrayBuffers } = process.memoryUsage()
+      return heapUsed + arrayBuffers
+    }
+    const cancel = new AbortController()
+    const before = used()
+    const steps = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) =>
+      runAgentCore({ ...config.agentcore, endpoint }, { model: 'm', prompt: 'x', writable: true }, at(name), { signal: cancel.signal }))
+    const ended = Promise.allSettled(steps)
+    try {
+      while (started < steps.length) await sleep(20)
+      await sleep(1500)
+      const each = (used() - before) / steps.length
+      assert.ok(each < 1e6, 'keeps ' + Math.round(each / 1e6) + ' MB for each step')
+    } finally {
+      cancel.abort(Error('Enough'))
+      await ended
+      server.closeAllConnections()
+      server.close()
+    }
+  }, 5e6))
