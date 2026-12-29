@@ -101,3 +101,28 @@ test('a model that only throttles pauses the run', { timeout: 60_000 }, () =>
     }) })).run()
     assert.deepEqual([r.outcome, r.failed], ['paused', 0])
   }))
+
+test('a proxy password in an answer or an error reaches no journal, prompt or report', { timeout: 60_000 }, () =>
+  product(async (s) => {
+    const before = process.env.HTTPS_PROXY
+    process.env.HTTPS_PROXY = 'http://someone:hunter2secret@proxy.example:3128'
+    try {
+      const prompts: string[] = []
+      let reviews = 0, developers = 0
+      // The second one is split by an escape sequence, which is removed later.
+      const leaks = ['password hunter2secret', 'password hunter2\x1b[0msecret']
+      const r = await (await start(s, [one('a')], { worker: async (role, route, cwd, prompt, features) => {
+        prompts.push(prompt)
+        if (role === 'architect') return { output: '# A\n\nUse the proxy with hunter2secret.' }
+        if (role === 'reviewer' && reviews < 2) return { output: 'Not good: ' + leaks[reviews++] }
+        if (role === 'developer' && developers++ < 2) throw Error('Cannot connect, ' + leaks[developers - 1])
+        return simulatedWorker({ poor: 0 })(role, route, cwd, prompt, features)
+      } })).run()
+      assert.equal(r.landed, 1, r.detail)
+      assert.ok(prompts.some((p) => p.includes('Not good')))
+      for (const text of [JSON.stringify(events(s, r.run)), prompts.join(), JSON.stringify(r)]) assert.ok(!text.includes('hunter2secret'))
+    } finally {
+      if (before === undefined) delete process.env.HTTPS_PROXY
+      else process.env.HTTPS_PROXY = before
+    }
+  }))
