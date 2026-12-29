@@ -1,0 +1,8 @@
+# Only what the worker runs. Settings, .env files and credentials never enter the build.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!tools
+**/.env*

@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { git } from '../git.js'
+import { flat, git, locked } from '../git.js'
 import { environment } from '../process.js'
 
 // Hundreds of commits at once would trigger housekeeping in the shared object store.
@@ -41,25 +42,27 @@ export class Checkouts {
   async use<T>(label: string, sha: string, action: (cwd: string) => Promise<T>) {
     const parent = join(this.root, ++this.count + '-' + label)
     const path = join(parent, basename(this.repo))
-    await this.registry.run(async () => {
-      mkdirSync(parent, { recursive: true })
-      await g(this.repo, 'worktree', 'add', '--detach', path, sha)
-    })
+    mkdirSync(parent, { recursive: true })
+    // Git can fail when two processes register worktrees at once. Only that part takes turns.
+    await this.register('add', '--detach', '--no-checkout', path, sha)
     try {
+      await g(path, 'reset', '--hard', '--quiet')
       return await action(realpathSync(path))
     } finally {
       await this.remove(path)
     }
   }
   private async remove(path: string) {
-    await this.registry.run(async () => {
-      try {
-        await g(this.repo, 'worktree', 'remove', '--force', path)
-        rmdirSync(join(path, '..'))
-      } catch {
-        console.warn('Check temporary worktree:', path)
-      }
-    })
+    try {
+      await rm(path, { recursive: true, force: true })
+      await this.register('remove', '--force', path)
+      rmdirSync(join(path, '..'))
+    } catch {
+      console.warn('Check temporary worktree:', path)
+    }
+  }
+  private register(...args: string[]) {
+    return this.registry.run(() => locked(this.repo, 'worktrees', () => g(this.repo, 'worktree', ...args)))
   }
   // Only call while holding the run's lock: everything below the root then belongs to a dead process.
   async clear() {
@@ -67,9 +70,9 @@ export class Checkouts {
       const root = realpathSync(this.root)
       for (const line of lines(await g(this.repo, 'worktree', 'list', '--porcelain', '-z')))
         if (line.startsWith('worktree ' + root + '/'))
-          await g(this.repo, 'worktree', 'remove', '--force', '--force', line.slice(9)).catch(() => {})
+          await this.register('remove', '--force', '--force', line.slice(9)).catch(() => {})
       rmSync(root, { recursive: true, force: true })
-      await g(this.repo, 'worktree', 'prune')
+      await this.register('prune')
     }
   }
   close() {
@@ -112,6 +115,7 @@ export const isAncestor = async (cwd: string, older: string, newer: string) =>
 
 // Commit whatever a worker left behind, including a merge it finished.
 export async function record(cwd: string, message: string) {
+  await flat(cwd)
   await g(cwd, 'add', '--all')
   const staged = lines(await g(cwd, 'diff', '--cached', '--name-only', '-z'))
   const secret = staged.find((f) => /(^|\/)\.env(?:$|\.(?!example$))/.test(f))

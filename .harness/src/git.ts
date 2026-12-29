@@ -26,7 +26,7 @@ async function unchanged(cwd: string, expected: string) {
 
 // A repository inside the checkout has its own Git config. git add and git status would run the
 // commands named there, outside the sandbox. Look for one without entering it.
-async function flat(cwd: string) {
+export async function flat(cwd: string) {
   const list = async (...args: string[]) =>
     (await run(command(cwd, ['ls-files', '-z', ...args]), undefined, 512 * 1024 * 1024)).split('\0')
   const nested = (await list('--others', '--exclude-standard')).filter((path) => path.endsWith('/'))
@@ -202,9 +202,4 @@ export async function promote(repo: string, branch: string, base: string, candid
     await git(repo, 'merge', '--ff-only', '--no-overwrite-ignore', candidate)
     if ((await head(repo)) !== candidate) throw Error('Unexpected HEAD after fast-forward')
   })
-}
-
-// Placeholder until wip/fix is merged.
-export async function locked<T>(_repo: string, _name: string, action: () => Promise<T>) {
-  return action()
 }

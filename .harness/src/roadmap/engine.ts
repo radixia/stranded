@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Config, Route, Settings } from '../config.js'
-import { baseline, clean, head, locked } from '../git.js'
+import { baseline, clean, head, locked, promote } from '../git.js'
 import { isolated } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
@@ -139,7 +139,7 @@ export class Engine {
       let detail = complete ? 'Every feature landed' : 'Some features need a person'
       if (complete && state.merge)
         try {
-          merged = await this.promote()
+          merged = await this.moveMain()
         } catch (error) {
           detail = 'Every feature landed on ' + state.branch + ', but ' + this.config.mainBranch + ' was left alone. ' + excerpt(error)
         }
@@ -518,9 +518,9 @@ export class Engine {
   }
 
   // Fast-forward main. If it moved, the combination is a new commit and is verified again first.
-  private async promote() {
+  private async moveMain() {
     const { repo, mainBranch } = this.config
-    return locked(repo, 'promote', async () => {
+    return locked(repo, 'land', async () => {
       const main = await baseline(repo, mainBranch)
       if (!(await isAncestor(repo, main, this.state.tip))) {
         const onto = this.state.tip
@@ -532,8 +532,7 @@ export class Engine {
           await this.advance(candidate, onto, [])
         })
       }
-      if ((await baseline(repo, mainBranch)) !== main) throw Error(mainBranch + ' moved while it was being checked. Resume to try again.')
-      await g(repo, 'merge', '--ff-only', '--no-overwrite-ignore', this.state.tip)
+      await promote(repo, mainBranch, main, this.state.tip)
       return this.state.tip
     })
   }
