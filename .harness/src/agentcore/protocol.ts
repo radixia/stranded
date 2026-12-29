@@ -1,0 +1,52 @@
+import { z } from 'zod'
+
+// What the controller and a worker say to each other in POST /invocations.
+// Both sides validate everything: neither trusts the other's bytes.
+export const VERSION = 1
+export const SESSION_HEADER = 'x-amzn-bedrock-agentcore-runtime-session-id'
+
+// InvokeAgentRuntime takes at most 100,000,000 bytes, so the base64 checkout, prompt and
+// envelope must fit in that together.
+// https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_InvokeAgentRuntime.html
+export const MAX_REQUEST = 100_000_000
+export const MAX_PATCH = 10 * 1024 * 1024
+export const MAX_OUTPUT = 1024 * 1024
+// A full patch in base64, the longest answer with every character escaped, and an envelope.
+export const MAX_RESPONSE = Math.ceil((MAX_PATCH * 4) / 3) + MAX_OUTPUT * 6 + 4096
+
+// The agent itself stops after 15 minutes. The rest is for upload, cold start and packaging.
+export const JOB_TIMEOUT = 1_200_000
+// A worker that hears nothing for this long assumes its controller died and stops spending.
+export const LEASE = 180_000
+
+const jobId = z.uuid()
+export const request = z.discriminatedUnion('action', [
+  z.strictObject({
+    version: z.literal(VERSION),
+    action: z.literal('start'),
+    jobId,
+    prompt: z.string().min(1),
+    model: z.string().min(1),
+    region: z.string().min(1),
+    writable: z.boolean(),
+    checkout: z.base64(),
+  }),
+  z.strictObject({ version: z.literal(VERSION), action: z.enum(['status', 'stop']), jobId }),
+])
+export type Request = z.infer<typeof request>
+export type Start = Extract<Request, { action: 'start' }>
+
+const count = z.number().int().min(0)
+const reply = { version: z.literal(VERSION), jobId }
+export const response = z.discriminatedUnion('status', [
+  z.strictObject({ ...reply, status: z.enum(['running', 'unknown', 'stopped']) }),
+  z.strictObject({ ...reply, status: z.literal('failed'), error: z.string().max(2000) }),
+  z.strictObject({
+    ...reply,
+    status: z.literal('done'),
+    output: z.string().max(MAX_OUTPUT),
+    usage: z.strictObject({ inputTokens: count, outputTokens: count }).optional(),
+    patch: z.base64().optional(),
+  }),
+])
+export type Response = z.infer<typeof response>

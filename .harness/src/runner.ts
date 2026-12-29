@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
-import { dir, type Config, type Role, type Spec } from './config.js'
+import { checkSpec, dir, type Config, type Role, type Spec } from './config.js'
+import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
 import { discard, environment, fenced, run, temp, type Job } from './process.js'
 
@@ -158,6 +159,10 @@ export async function runStep(
 ): Promise<StepResult> {
   if (spec.runner === 'strands')
     return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region })
+  if (spec.runner === 'agentcore') {
+    checkSpec(label, spec, config.agentcore)
+    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt }, cwd)
+  }
   const scratch = temp()
   try {
     const responseDir = join(scratch, 'response')
