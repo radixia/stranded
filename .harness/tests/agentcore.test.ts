@@ -203,7 +203,7 @@ test('the package is exactly the committed files, without Git data, untracked or
     await git(cwd, 'checkout', '--', '.')
     mkdirSync(join(cwd, 'node_modules'))
     writeFileSync(join(cwd, 'node_modules/x'), 'untracked')
-    const { archive, commit } = await pack(cwd, 1e6)
+    const { archive, base: commit } = await pack(cwd, 1e6)
     assert.equal(commit, await head(cwd))
     const root = temp()
     try {

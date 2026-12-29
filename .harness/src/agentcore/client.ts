@@ -231,13 +231,13 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
     let sent = () => {}
     try {
       overall.throwIfAborted()
-      const { commit, archive } = await pack(cwd, Math.floor(room / 4) * 3)
+      const { base, archive } = await pack(cwd, Math.floor(room / 4) * 3)
       start.checkout = archive.toString('base64')
       // The next checkout is packed only when there is room for this one.
       sent = await uploading.enter(start.checkout.length)
       packed()
       started = true
-      return { commit, state: await call(encode(start), 300_000) }
+      return { base, state: await call(encode(start), 300_000) }
     } finally {
       packed()
       sent()
@@ -246,7 +246,7 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
 
   let started = false
   try {
-    let { commit, state } = await upload()
+    let { base, state } = await upload()
     for (let wait = poll; state.status === 'running'; wait = Math.min(wait * 1.5, 5000)) {
       await sleep(wait, undefined, { signal: overall }).catch(() => overall.throwIfAborted())
       state = await call(encode({ version: VERSION, action: 'status', jobId }), 60_000)
@@ -255,7 +255,7 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
       throw new StepError('Worker failed: ' + state.error.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ' '), state)
     if (state.status !== 'done') throw Error('Worker lost the job. Its session may have ended early.')
     if (!job.writable && state.patch !== undefined) throw Error('Worker returned changes for a read-only step')
-    if (state.patch) await applyPatch(cwd, commit, Buffer.from(state.patch, 'base64'))
+    if (state.patch) await applyPatch(cwd, base, Buffer.from(state.patch, 'base64'))
     return { output: state.output.trim(), usage: state.usage }
   } catch (error) {
     if (deadline.aborted) throw Error('AgentCore step timed out after ' + Math.round(timeout / 1000) + ' s')
