@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,31 +7,119 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 export type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
-export async function run({ argv: [file, ...args], cwd, env }: Job, timeout = 900_000) {
+type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string }
+export async function run(
+  { argv: [file, ...args], cwd, env }: Job,
+  timeout = 900_000,
+  maxBuffer = 8 * 1024 * 1024,
+) {
   try {
-    const { stdout } = await exec(file, args, {
-      cwd,
-      env,
-      timeout,
-      maxBuffer: 8 * 1024 * 1024,
-      encoding: 'utf8',
-    })
+    const { stdout } = await exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8' })
     return stdout.trim()
   } catch (error) {
-    const e = error as { stderr?: string; stdout?: string; code?: string; signal?: string }
-    throw Error(
-      [file, e.signal || e.code, e.stdout?.slice(-2000), e.stderr?.slice(-2000)].filter(Boolean).join('\n'),
-    )
+    const e = error as Failure
+    // Output that stops mid-line can end inside a password, where no pattern would recognise it.
+    const cut = e.signal || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    const tail = (output = '') =>
+      redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env).slice(-2000)
+    throw Error([file, e.signal || e.code, tail(e.stdout), tail(e.stderr)].filter(Boolean).join('\n'))
   }
+}
+
+const quoted = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')
+// Match one character as URLs, JSON, shells and logs may write it, including percent-encoding twice.
+function spelled(char: string) {
+  const hex = (n: number, width: number) =>
+    n
+      .toString(16)
+      .padStart(width, '0')
+      .replace(/[a-f]/g, (h) => '[' + h + h.toUpperCase() + ']')
+  const percent = (encoding: 'utf8' | 'latin1') =>
+    Array.from(Buffer.from(char, encoding), (byte) => '%(?:25){0,3}' + hex(byte, 2)).join('')
+  const units = Array.from({ length: char.length }, (_, i) => '\\\\u' + hex(char.charCodeAt(i), 4)).join('')
+  const plain = /[a-z0-9]/i.test(char)
+    ? char
+    : char === '\\'
+      ? '\\\\{1,4}'
+      : '\\\\{0,4}' + (char === ' ' ? '[ +]' : quoted(char))
+  return '(?:' + [plain, percent('utf8'), percent('latin1'), units].join('|') + ')'
+}
+const decoded = (text: string) =>
+  text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    const bytes = Buffer.from(run.replaceAll('%', ''), 'hex')
+    return bytes.toString(isUtf8(bytes) ? 'utf8' : 'latin1')
+  })
+
+// Proxy passwords can come back in a child's output on their own, decoded, or as a Basic header.
+function secrets(env: NodeJS.ProcessEnv) {
+  const plain = new Set<string>()
+  const base64 = new Set<string>()
+  for (const [key, value] of Object.entries(env)) {
+    // Up to the last @: people also paste passwords that contain an unencoded / or @.
+    const login = /proxy/i.test(key) && value?.match(/^(?:[a-z][a-z0-9+.-]*:\/\/)?(.+)@/is)?.[1]
+    if (!login) continue
+    const [user, ...rest] = login.split(':')
+    for (const form of [String, decoded]) {
+      // Without a colon the whole login is a token.
+      const password = form(rest.length ? rest.join(':') : user)
+      const text = rest.length ? form(user) + ':' + password : password
+      plain.add(text)
+      // Shorter ones would blank out ordinary text. They are still caught inside a URL or a header.
+      if (password.length >= 4) plain.add(password)
+      for (const pair of [rest.length ? text : text + ':', password])
+        for (const encoding of ['utf8', 'latin1'] as const)
+          if (pair.length >= 4) base64.add(Buffer.from(pair, encoding).toString('base64').replace(/=+$/, ''))
+    }
+  }
+  const longest = (set: Set<string>) => [...set].sort((a, b) => b.length - a.length)
+  return [
+    ...longest(plain).map((text) => Array.from(text, spelled).join('')),
+    ...longest(base64).map(
+      (text) =>
+        text.replaceAll('+', '(?:\\+|-|%2[Bb])').replaceAll('/', '(?:\\\\?/|_|%2[Ff])') + '(?:=|%3[Dd]){0,2}',
+    ),
+  ].map((source) => new RegExp(source, 'g'))
+}
+
+const encodedLogin = RegExp(
+  /(P3aP2fP2f)(?:(?!P2f)[^\s"'<>/&])*P40/.source.replaceAll('P', '%(?:25){0,3}'),
+  'gi',
+)
+const authorization =
+  /(authorization["']?\s*[:=,]\s*["']?(?:basic|bearer|digest|ntlm|negotiate) +)[^\s"',]+/gi
+
+// Remove logins from text that people, logs or a model will see. Apply it before shortening the text.
+export function redact(text: string, env: NodeJS.ProcessEnv = {}) {
+  for (const secret of [...secrets(process.env), ...secrets(env)]) text = text.replace(secret, '***')
+  return text
+    .replace(/(:(?:\\{0,4}\/){2})[^\s/?#"<>\\]*@/g, '$1***@')
+    .replace(encodedLogin, '$1***@')
+    .replace(authorization, '$1***')
 }
 
 export function temp(prefix = 'stranded-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 }
 export const discard = (path: string) => rmSync(path, { recursive: true, force: true })
+
+// Networks behind a proxy need these to install anything. Proxy addresses can hold a password: see redact.
+const proxy = [
+  ...['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'],
+  ...['NPM_CONFIG_PROXY', 'NPM_CONFIG_HTTPS_PROXY', 'NPM_CONFIG_NOPROXY', 'NPM_CONFIG_CAFILE'],
+].flatMap((name) => [name, name.toLowerCase()])
+const certificates = [
+  ...['NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR'],
+  ...['REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH'],
+]
 export function environment(): NodeJS.ProcessEnv {
-  const { PATH, LANG, TERM, USER, HOME } = process.env
-  return { PATH, LANG, TERM, USER, HOME }
+  const env: NodeJS.ProcessEnv = {}
+  for (const name of ['PATH', 'LANG', 'TERM', 'USER', 'HOME', ...proxy, ...certificates]) {
+    const value = process.env[name]
+    // npm run exports an empty npm_config_noproxy, which would switch NO_PROXY off in a nested npm.
+    if (value === undefined || (!value && /^npm_config_/i.test(name))) continue
+    env[name] = value
+  }
+  return env
 }
 
 // Run untrusted tools, external CLIs and build scripts under a write fence.

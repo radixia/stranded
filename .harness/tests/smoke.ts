@@ -1,5 +1,5 @@
 // Run manually with npm run smoke. Uses the real default gates in a throwaway repo.
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { configure, dir } from '../src/config.js'
@@ -25,7 +25,6 @@ try {
   }
   async function initRepository(path: string) {
     await git(path, 'init', '-b', 'main')
-    await git(path, 'config', 'core.hooksPath', '/dev/null')
     await git(path, 'config', 'commit.gpgSign', 'false')
     await git(path, 'config', 'user.name', 'Local test')
     await git(path, 'config', 'user.email', 'fixture@example.invalid')
@@ -135,6 +134,41 @@ esac
   assert.equal(await git(consumer, 'show', reviewed[2] + ':backend.txt'), 'server')
   assert.equal(await git(consumer, 'show', reviewed[2] + ':ui.txt'), 'client')
   assert.equal(await git(consumer, 'status', '--porcelain'), '')
+  // Eight separate processes on one repository. Every feature must land on a reviewed commit.
+  for (const cliName of ['claude', 'codex', 'agy']) {
+    writeFileSync(join(bin, cliName), `#!/bin/sh
+set -eu
+spec=docs/architecture/current-spec.md
+case "$*" in
+  *"Return just a Markdown"*) echo "# Feature $(printf '%s' "$*" | sed -n 's/.*Add feature //p')" ;;
+  *"implement the backend"*) echo server > backend.txt; cp "$spec" "backend-$(sed 's/# Feature //' "$spec").txt" ;;
+  *"implement the ui"*) echo client > ui.txt; cp "$spec" "ui-$(sed 's/# Feature //' "$spec").txt" ;;
+  *"Review the combined"*) printf '{"verdict":"pass","commit":"%s"}' "$(git rev-parse HEAD)" ;;
+  *) exit 2 ;;
+esac
+`)
+  }
+  const started = Date.now()
+  const runs = await Promise.all(Array.from({ length: 8 }, (_, i) => new Promise<string>((done, fail) => {
+    const child = execFile(executable, [
+      'run', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
+      '--merge', 'Add feature ' + i,
+    ], { cwd: consumer, encoding: 'utf8', timeout: 600_000 }, (error, stdout) => error ? fail(error) : done(stdout))
+    child.stdin!.end('y\n')
+  })))
+  // Main moved eight times, starting from the commit all of them began with.
+  const history = (await git(consumer, 'reflog', 'show', '--format=%H', 'main')).split('\n')
+  const states = history.slice(0, 8)
+  assert.equal(history[8], initial)
+  for (const [i, run] of runs.entries()) {
+    const verified = [...run.matchAll(/Verified (?:local branch|again) (stranded\/\S+) ([a-f0-9]+)/g)].at(-1)
+    assert.ok(verified && states.includes(verified[2]))
+    assert.equal(await git(consumer, 'rev-parse', verified[1]), verified[2])
+    for (const role of ['backend', 'ui'])
+      assert.equal(readFileSync(join(consumer, role + '-' + i + '.txt'), 'utf8'), '# Feature ' + i + '\n')
+  }
+  assert.equal(await git(consumer, 'status', '--porcelain'), '')
+  console.log('Eight concurrent runs landed in', Math.round((Date.now() - started) / 1000), 'seconds')
   console.log('Self-hosting and generated project smoke test passed')
 } finally {
   discard(root)
