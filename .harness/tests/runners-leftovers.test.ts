@@ -69,7 +69,8 @@ test('the next start removes what a killed controller left, and nothing else', (
       writeFileSync(join(tmp, name, 'auth.json'), 'x')
     }
     const next = await begin(0)
-    await once(next, 'exit')
+    // It may have ended already.
+    await until(() => next.exitCode !== null, 'the next run ends')
     assert.deepEqual(copies(tmp).sort(), [kept, ...foreign.map((name) => name + '/auth.json')].sort())
     assert.equal(living.exitCode, null)
   }))
