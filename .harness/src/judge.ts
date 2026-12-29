@@ -1,0 +1,142 @@
+import { git, type Worktrees } from './git.js'
+import { isolated } from './process.js'
+import {
+  changedLines,
+  classify,
+  decide,
+  inspect,
+  parseDiff,
+  surface,
+  type Decision,
+  type FileChange,
+  type Finding,
+} from './rules.js'
+
+export type Check = { name: 'gates' | 'approved-tests' | 'revert'; path: string; ok: boolean; log: string }
+export type Report = {
+  version: 1
+  base: string
+  candidate: string
+  decision: Decision
+  findings: Finding[]
+  checks: Check[]
+}
+type Request = {
+  repo: string
+  base: string
+  candidate: string
+  setup: string[][]
+  commands: string[][]
+}
+// Each probe runs every gate once. Beyond this, a person reads the rest.
+export const maxProbes = 20
+
+const literal = (cwd: string, ...args: string[]) => git(cwd, '--literal-pathspecs', ...args)
+const list = (output: string) => output.split('\0').filter(Boolean)
+
+export async function inspectChange({ repo, base, candidate, setup, commands }: Request) {
+  await git(repo, 'merge-base', '--is-ancestor', base, candidate).catch(() => {
+    throw Error('The base must be an ancestor of the candidate')
+  })
+  const tree = list(await git(repo, 'ls-tree', '-r', '-z', '--name-only', base))
+  const manifests = []
+  for (const path of tree.filter((file) => /(^|\/)package\.json$/.test(file) && !file.includes('node_modules/'))) {
+    // Read the approved manifest. The candidate cannot say which scripts matter.
+    try {
+      const { scripts = {} } = JSON.parse(await git(repo, 'show', base + ':' + path))
+      manifests.push({ dir: path.slice(0, -'package.json'.length), scripts })
+    } catch {
+      throw Error('Unreadable approved manifest: ' + path)
+    }
+  }
+  const gates = surface([...setup, ...commands], manifests, tree)
+  // --text and --no-textconv stop attributes from hiding content.
+  const options = ['--no-renames', '--no-ext-diff', '--no-textconv']
+  const files = parseDiff(
+    await git(repo, '-c', 'core.quotePath=false', 'diff', ...options, '--text', '--src-prefix=a/', '--dst-prefix=b/', '-U1000000', base, candidate),
+  )
+  const expected = list(await git(repo, 'diff', ...options, '--name-only', '-z', base, candidate))
+  if (JSON.stringify(files.map((file) => file.path).sort()) !== JSON.stringify(expected.sort()))
+    throw Error('The judge could not read every changed file')
+  return { files, gates, tree: new Set(tree), findings: inspect(files, gates) }
+}
+
+export async function judge(request: Request, trees: Worktrees): Promise<Report> {
+  const { repo, base, candidate, setup, commands } = request
+  const { files, gates, tree, findings } = await inspectChange(request)
+  const checks: Check[] = []
+  const kinds = new Map(files.map((file) => [file, classify(file.path, gates)]))
+  const of = (kind: string) => files.filter((file) => kinds.get(file) === kind)
+  const add = (rule: string, decision: 'person' | 'block', file: FileChange | undefined) =>
+    findings.push({ rule, decision, path: file?.path ?? '', detail: '', lines: file ? changedLines(file) : [] })
+
+  // Gates always run from approved files, whatever the candidate says.
+  const blocked = new Set(findings.filter((finding) => finding.decision === 'block').map((finding) => finding.path))
+  const gateFiles = files.filter((file) => blocked.has(file.path))
+  async function restore(cwd: string, changed: FileChange[]) {
+    // Remove additions first in case one replaced an approved directory.
+    for (const { path } of changed.filter((file) => !tree.has(file.path)))
+      await literal(cwd, 'rm', '-r', '-f', '-q', '--ignore-unmatch', '--', path)
+    for (const { path } of changed.filter((file) => tree.has(file.path)))
+      await literal(cwd, 'checkout', '-f', base, '--', path)
+  }
+  async function attempt(cwd: string, steps: string[][], name: Check['name'], path = '') {
+    let log = ''
+    try {
+      for (const argv of steps) await isolated(cwd, argv)
+    } catch (error) {
+      log = String(error).slice(-2000)
+    }
+    checks.push({ name, path, ok: !log, log })
+    return !log
+  }
+  const everything = [...setup, ...commands]
+  const cwd = await trees.add('judge', candidate)
+  await restore(cwd, gateFiles)
+  let sound = await attempt(cwd, everything, 'gates')
+  if (!sound) add('gates-failed', 'block', undefined)
+
+  // A changed test may follow the spec or hide a fault. Ask the approved version.
+  const edited = of('test').filter((file) => tree.has(file.path))
+  if (sound && edited.length) {
+    const fresh = await trees.add('judge-tests', candidate)
+    await restore(fresh, [...gateFiles, ...edited])
+    if (!(await attempt(fresh, everything, 'approved-tests'))) {
+      sound = false
+      for (const file of edited) add('approved-tests-failed', 'person', file)
+    }
+  }
+
+  // Undo one source file at a time. If every gate still passes, nothing in the
+  // evidence depends on that file.
+  if (sound && !blocked.size) {
+    const sources = of('source')
+    for (const [index, file] of sources.entries()) {
+      if (index >= maxProbes) {
+        add('not-probed', 'person', file)
+        continue
+      }
+      await git(cwd, 'reset', '--hard', '-q', candidate)
+      await git(cwd, 'clean', '-fdq')
+      await restore(cwd, [file])
+      if (await attempt(cwd, commands, 'revert', file.path)) add('unnoticed-change', 'person', file)
+    }
+  }
+  return { version: 1, base, candidate, decision: decide(findings), findings, checks }
+}
+
+export function describe({ decision, findings }: Pick<Report, 'decision' | 'findings'>) {
+  const place = (finding: Finding) =>
+    finding.lines
+      .map(({ path, side, start, end }) => `${path}:${start}${end > start ? '-' + end : ''}${side === 'old' ? ' (removed)' : ''}`)
+      .join(', ') || finding.path
+  return [
+    'Judge: ' + decision,
+    ...findings.map((finding) => {
+      const detail = finding.detail && ' (' + finding.detail + ')'
+      return `  ${finding.decision} ${finding.rule}${detail} ${place(finding)}`.trimEnd()
+    }),
+  ]
+    .join('\n')
+    .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
+}

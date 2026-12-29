@@ -50,7 +50,7 @@ The checked-in harness can start before a CLI build exists. From a clean, commit
 npm run harness -- --profile pure_strands "Add a read-only command that lists the files init would install. Cover help and error handling."
 ```
 
-Review the proposal before approving. Assign runtime or template changes to the backend role and command-line behavior to the UI role. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
+Review the proposal before approving. Assign Markdown template changes to the backend role and command-line behavior to the UI role. The merge judge refuses agent changes to the rest of `.harness/`, so make runtime changes by hand. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
 
 For a credential-free rehearsal, run `npm run test:smoke`. It uses disposable repositories, simulated role executables and test approval. It needs npm registry access. The smoke test runs separately from the worktree checks to avoid recursive runs.
 
@@ -80,7 +80,18 @@ npm run harness -- --profile pure_strands "Summarize how long each gate takes"
 npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 "Add metrics"
 ```
 
-By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. The controller only fast-forwards to the exact commit QA verified. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
+By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. The controller only fast-forwards to the exact commit QA verified, and only when the merge judge passes it. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
+
+## Judge a change
+
+The merge judge runs in every feature run, after the integration checks. To run it alone on two commits, use the gates of the installed harness.
+
+```sh
+stranded judge --base main --candidate my-branch
+stranded judge --base main --candidate my-branch --json
+```
+
+It answers `pass`, `person` with the lines to read, or `block`. The base must be an ancestor of the candidate. See the [design](docs/architecture/TECHNICAL_DESIGN.md#merge-judge) for the checks and their limits.
 
 ## Using an external repository
 

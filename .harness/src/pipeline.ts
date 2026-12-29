@@ -2,6 +2,7 @@ import { Graph, Node, Status } from '@strands-agents/sdk/multiagent'
 import { createInterface } from 'node:readline/promises'
 import { usage, type Config } from './config.js'
 import { executeStep } from './runner.js'
+import { describe, inspectChange, judge, type Report } from './judge.js'
 import { clean, git, head, baseline, promote, snapshot, Worktrees } from './git.js'
 import { isolated } from './process.js'
 import { fsTool } from './strands-coder.js'
@@ -49,7 +50,9 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
     approved = '',
     candidate = '',
     verified = '',
-    published = false
+    published = false,
+    merged = false
+  let report: Report | undefined
   const revisions = { backend: '', ui: '' }
 
   async function develop(role: 'backend' | 'ui') {
@@ -75,6 +78,17 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
       if (await git(cwd, 'diff', '--name-only', approved, revision, '--', specPath))
         throw Error('Developer changed the approved specification')
       try {
+        // Refuse edits to gate files here, so the developer can still correct them.
+        const { findings } = await inspectChange({
+          repo,
+          base: approved,
+          candidate: revision,
+          setup: config.setup,
+          commands: [...gate.commands, ...gates.verifier.commands],
+        })
+        const blocked = findings.filter((finding) => finding.decision === 'block')
+        if (blocked.length)
+          throw Error('Restore these gate files. Only a person can change them.\n' + describe({ decision: 'block', findings: blocked }))
         await commands(cwd, gate.commands)
       } catch (error) {
         if (attempt === gate.maxRetries) throw error
@@ -129,6 +143,12 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
         await commands(cwd, config.setup)
         await commands(cwd, gates.verifier.commands)
         await clean(cwd, candidate)
+        report = await judge(
+          { repo, base: approved, candidate, setup: config.setup, commands: gates.verifier.commands },
+          trees,
+        )
+        console.log(describe(report))
+        if (report.decision === 'block') throw Error(describe(report))
         for (let i = 0; i <= gates.verifier.maxRetries; i++) {
           const output = await runRole(
             config,
@@ -153,7 +173,12 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
         if (!candidate || candidate !== verified) throw Error('Unverified integration')
         await git(repo, 'branch', branch, verified)
         console.log('Verified local branch', branch, verified)
-        if (config.merge) await promote(repo, mainBranch, base, verified)
+        if (config.merge) {
+          if (report?.decision === 'pass') {
+            await promote(repo, mainBranch, base, verified)
+            merged = true
+          } else console.log('Base unchanged. Read the lines above, then merge the branch yourself.')
+        }
         published = true
       }),
     ],
@@ -172,7 +197,7 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
       const errors = result.results.filter((r) => r.error).map((r) => r.nodeId + ': ' + r.error?.message)
       throw Error(errors.join('\n') || 'Pipeline failed or stopped before publication')
     }
-    return { branch, commit: verified, merged: config.merge }
+    return { branch, commit: verified, merged, report }
   } finally {
     await trees.close()
   }

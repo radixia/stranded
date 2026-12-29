@@ -32,6 +32,8 @@ const schema = z.strictObject({
   gates: z.strictObject({ backend: gate, ui: gate, verifier: gate }),
 })
 export const usage = 'stranded run [--repo PATH] [--profile NAME] [--merge] "feature"'
+export const judgeUsage =
+  'stranded judge --base COMMIT --candidate COMMIT [--repo PATH] [--config FILE] [--json]'
 export function configure(args: string[]) {
   const options = Object.fromEntries(
     ['arch', 'backend', 'ui', 'qa'].flatMap((prefix) =>
@@ -50,6 +52,10 @@ export function configure(args: string[]) {
       merge: { type: 'boolean' },
       config: { type: 'string' },
       check: { type: 'boolean' },
+      judge: { type: 'boolean' },
+      json: { type: 'boolean' },
+      base: { type: 'string' },
+      candidate: { type: 'string' },
     },
   })
   const base = process.env.INIT_CWD || process.cwd()
@@ -122,6 +128,7 @@ export function configure(args: string[]) {
     repo: values.repo ? resolve(base, values.repo) : resolve(dir, '..'),
     merge: !!values.merge,
     check: !!values.check,
+    judge: values.judge ? { base: values.base, candidate: values.candidate, json: !!values.json } : undefined,
     requirement: positionals.join(' ').trim(),
   }
 }

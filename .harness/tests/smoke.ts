@@ -42,7 +42,10 @@ set -eu
 case "$*" in
   *"Return just a Markdown"*) echo '# Smoke test' ;;
   *"implement the backend"*) echo 'Fixture setup guidance' >> .harness/templates/README.md ;;
-  *"implement the ui"*) echo '// Fixture CLI change' >> src/cli.mjs ;;
+  *"implement the ui"*)
+    # The judge asks a person about source that no gate notices, so add a test.
+    echo '// Fixture CLI change' >> src/cli.mjs
+    echo "test('fixture change is bundled', () => assert.match(read(join(root, 'dist/stranded.mjs')), /Fixture CLI change/))" >> scripts/cli.test.mjs ;;
   *"Review the combined"*)
     test -s dist/stranded-*.tgz
     grep -q 'Fixture setup guidance' dist/stranded.mjs

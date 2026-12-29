@@ -11,6 +11,7 @@ const files = {}
 for (const file of [
   'pipeline.ts', 'tsconfig.json', 'package-lock.json', '.env.example', 'start-herdr.sh',
   'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts',
+  'src/rules.ts', 'src/judge.ts',
   'src/strands-coder.ts', 'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs',
 ]) files[file] = read(file)
 

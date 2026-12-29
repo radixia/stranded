@@ -8,6 +8,7 @@ const help = `Stranded — create and run a local development harness
   stranded init [directory] [--dry-run]   Create .harness/ in an existing project
   stranded check                          Check the current project's harness
   stranded run [options] "feature"         Run the current project's harness
+  stranded judge [options]                Judge a committed change against its base
   stranded --version                      Print the CLI version
 
 After init, review .harness/harness.yaml and install the locked dependencies.
@@ -66,6 +67,7 @@ function main({ version, files }) {
     else if (command === 'init' && args.includes('--help')) console.log(help)
     else if (command === 'init') init(files, args)
     else if (command === 'check') run(['--check', ...args])
+    else if (command === 'judge') run(['--judge', ...args])
     else if (command === 'run') run(args)
     else throw Error('Unknown command. Run stranded --help.')
   } catch (error) {

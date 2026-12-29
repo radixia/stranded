@@ -7,7 +7,8 @@ export const git = (cwd: string, ...args: string[]) =>
   run({
     cwd,
     env: { ...environment(), GIT_TERMINAL_PROMPT: '0' },
-    argv: ['git', ...args],
+    // Hooks can live in the checkout an agent writes to, and Git runs outside the sandbox.
+    argv: ['git', '-c', 'core.hooksPath=/dev/null', ...args],
   })
 export const head = (cwd: string) => git(cwd, 'rev-parse', '--verify', 'HEAD')
 export async function clean(cwd: string, expected: string) {
