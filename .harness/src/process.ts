@@ -1,28 +1,60 @@
 import { isUtf8 } from 'node:buffer'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { once } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 export type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
-type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string }
+type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string; killed?: boolean }
+
+// A failed agent step: what it used anyway, and why it ended. 'stopped' means that the agent ran and reached
+// a limit, so the same thing again would do the same. 'throttled' means that the service was too busy.
+type Details = { usage?: { inputTokens: number; outputTokens: number; costUsd?: number }; kind?: 'stopped' | 'throttled'; retryAfterMs?: number }
+export class StepError extends Error {
+  usage?: Details['usage']
+  kind?: Details['kind']
+  retryAfterMs?: number
+  constructor(message: string, { usage, kind, retryAfterMs }: Details = {}) {
+    super(message)
+    this.usage = usage
+    this.kind = kind
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+type Extra = {
+  signal?: AbortSignal
+  // Makes a better error from everything the command wrote. The message is shortened and has no logins in it.
+  failed?: (message: string, end: { stdout: string; stderr: string; timedOut: boolean }) => Error
+}
 export async function run(
   { argv: [file, ...args], cwd, env }: Job,
   timeout = 900_000,
   maxBuffer = 8 * 1024 * 1024,
+  { signal, failed }: Extra = {},
 ) {
+  const running = exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
   try {
-    const { stdout } = await exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8' })
-    return stdout.trim()
+    return (await running).stdout.trim()
   } catch (error) {
+    // An interrupted command is still ending, and may be writing where the caller wants to clean up.
+    const { child } = running
+    if (signal?.aborted && child.pid && child.exitCode === null && child.signalCode === null) {
+      const kill = setTimeout(() => child.kill('SIGKILL'), 3000)
+      await once(child, 'exit')
+      clearTimeout(kill)
+    }
     const e = error as Failure
     // Output that stops mid-line can end inside a password, where no pattern would recognise it.
     const cut = e.signal || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-    const tail = (output = '') =>
-      redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env).slice(-2000)
-    throw Error([file, e.signal || e.code, tail(e.stdout), tail(e.stderr)].filter(Boolean).join('\n'))
+    const shown = (output = '') =>
+      clip(redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env), 2000)
+    const message = [file, e.signal || e.code, shown(e.stdout), shown(e.stderr)].filter(Boolean).join('\n')
+    const timedOut = !!e.killed && !signal?.aborted && e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    throw failed?.(message, { stdout: e.stdout ?? '', stderr: e.stderr ?? '', timedOut }) ?? Error(message)
   }
 }
 
@@ -97,6 +129,62 @@ export function redact(text: string, env: NodeJS.ProcessEnv = {}) {
     .replace(authorization, '$1***')
 }
 
+// Shortens text to `max` characters from its start and its end. Some tools print the problem first, others last.
+// Use redact first: a cut can go through a password, and no pattern would recognise the rest.
+export function clip(text: string, max: number) {
+  if (text.length <= max) return text
+  const note = (left: number) => '\n[' + left + ' characters left out]\n'
+  const keep = Math.max(0, max - note(text.length).length)
+  const head = Math.ceil(keep / 2)
+  return text.slice(0, head) + note(text.length - keep) + text.slice(text.length - (keep - head))
+}
+
+// Lets actions through in order while their weights fit in `size`. One that never fits runs alone.
+export class Gate {
+  private used = 0
+  private readonly waiting: { weight: number; go: () => void }[] = []
+  constructor(private readonly size: number) {}
+  private fits(weight: number) {
+    return !this.used || this.used + weight <= this.size
+  }
+  // Returns the function that lets the next one in.
+  async enter(weight = 1) {
+    if (this.waiting.length || !this.fits(weight)) await new Promise<void>((go) => this.waiting.push({ weight, go }))
+    else this.used += weight
+    let inside = true
+    return () => {
+      if (!inside) return
+      inside = false
+      this.used -= weight
+      for (let next; (next = this.waiting[0]) && this.fits(next.weight); this.waiting.shift()) {
+        this.used += next.weight
+        next.go()
+      }
+    }
+  }
+}
+
+// Without this, Ctrl-C would leave paid agents running until their own time limit, and copies of logins on disk.
+const live = new Map<AbortController, Promise<unknown>>()
+const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const
+const interrupted = async (signal: NodeJS.Signals) => {
+  const steps = [...live]
+  for (const [controller] of steps) controller.abort(Error('Interrupted by ' + signal))
+  await Promise.allSettled(steps.map(([, step]) => step))
+  for (const name of signals) process.removeListener(name, interrupted)
+  if (!process.listenerCount(signal)) process.kill(process.pid, signal)
+}
+export function interruptible<T>(action: (interrupt: AbortSignal) => Promise<T>) {
+  const controller = new AbortController()
+  const step = action(controller.signal).finally(() => {
+    live.delete(controller)
+    if (!live.size) for (const name of signals) process.removeListener(name, interrupted)
+  })
+  if (!live.size) for (const name of signals) process.on(name, interrupted)
+  live.set(controller, step)
+  return step
+}
+
 export function temp(prefix = 'stranded-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 }
@@ -120,6 +208,54 @@ export function environment(): NodeJS.ProcessEnv {
     env[name] = value
   }
   return env
+}
+
+const content = (file: string) => (statSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, 'utf8') : '')
+
+// The entries of `shared`, a folder about to be covered, that a step needs: those with the repository behind a
+// worktree, the harness, the command, a folder on PATH or a certificate. Whole entries, because a tool finds
+// its other files next to it.
+function needed(shared: string, cwd: string, argv: string[], env: NodeJS.ProcessEnv) {
+  const link = content(join(cwd, '.git')).match(/^gitdir: (.+)$/m)?.[1]
+  const git = resolve(cwd, link ?? '.git')
+  const common = resolve(git, content(join(git, 'commondir')).trim())
+  const objects = join(common, 'objects')
+  const borrowed = content(join(objects, 'info/alternates')).split('\n').filter(Boolean)
+  const files = certificates.concat('NPM_CONFIG_CAFILE').flatMap((name) => [env[name], env[name.toLowerCase()]])
+  const paths = [
+    cwd, git, common, ...borrowed.map((path) => resolve(objects, path)),
+    resolve(import.meta.dirname, '..'), process.execPath, ...argv, ...(env.PATH ?? '').split(delimiter), ...files,
+  ].filter((path): path is string => !!path && isAbsolute(path) && existsSync(path))
+  // A path can lead here through a link.
+  return new Set(
+    paths.flatMap((path) => [resolve(path), realpathSync(path)])
+      .filter((path) => path.startsWith(shared + '/'))
+      .map((path) => join(shared, path.slice(shared.length + 1).split('/')[0])),
+  )
+}
+
+// Sockets of services that act for whoever connects, outside the fence: container engines and the message bus
+// can start any command, and key agents sign with the user's keys. A read-only mount does not stop a connection.
+// This covers the usual places. Other sockets, and Linux sockets that have no file, stay reachable.
+function doors() {
+  const home = homedir()
+  const uid = process.getuid?.()
+  const given = ['DOCKER_HOST', 'CONTAINER_HOST', 'SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS']
+    .map((name) => process.env[name]?.replace(/^unix:(?:path=|\/\/)?/, '').split(/[,;]/)[0] ?? '')
+  const files = [
+    '/run/docker.sock', '/run/podman/podman.sock', '/run/containerd/containerd.sock', '/run/crio/crio.sock',
+    '/run/buildkit/buildkitd.sock', '/run/dbus/system_bus_socket', '/run/systemd/private', ...given,
+    ...['.docker/run/docker.sock', '.docker/desktop/docker.sock', '.colima/default/docker.sock', '.1password/agent.sock',
+      '.gnupg/S.gpg-agent', '.gnupg/S.gpg-agent.extra', '.gnupg/S.gpg-agent.ssh'].map((path) => join(home, path)),
+  ]
+  // The first is where the desktop, rootless containers and most agents keep theirs.
+  const folders = ['/run/user/' + uid, join(home, '.ssh/agent')]
+  const real = (paths: string[], fits: (path: string) => boolean | undefined) =>
+    [...new Set(paths.filter((path) => isAbsolute(path) && existsSync(path)).map((path) => realpathSync(path)))].filter(fits)
+  return {
+    files: real(files, (path) => statSync(path, { throwIfNoEntry: false })?.isSocket()),
+    folders: real(folders, (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory()),
+  }
 }
 
 // Run untrusted tools, external CLIs and build scripts under a write fence.
@@ -164,10 +300,36 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
       '/dev',
       '--proc',
       '/proc',
-      '--bind',
-      scratch,
-      scratch,
     ]
+    const { files, folders } = doors()
+    // Version managers keep links to Node in the same folder as the sockets.
+    const shown: string[] = []
+    const show = (folder: string) => {
+      for (const path of needed(folder, cwd, argv, env)) {
+        if (statSync(path).isSocket()) continue
+        args.push('--ro-bind', path, path)
+        shown.push(path)
+      }
+    }
+    const covered = folders.filter((path) => path !== cwd)
+    for (const path of covered) {
+      args.push('--tmpfs', path)
+      show(path)
+    }
+    // Some tools write to a fixed place in /tmp whatever TMPDIR says, as pnpm does with its lock. Give each
+    // step its own /tmp on the scratch disk, where nothing of the machine's /tmp shows except what it needs.
+    const shared = existsSync('/tmp') ? realpathSync('/tmp') : ''
+    if (shared && cwd !== shared && !shared.startsWith(cwd + '/') && scratch !== shared) {
+      const own = join(scratch, '.tmp')
+      mkdirSync(own, { recursive: true })
+      args.push('--bind', own, shared)
+      covered.push(shared)
+      show(shared)
+    }
+    const inside = (list: string[], path: string) => list.some((entry) => path === entry || path.startsWith(entry + '/'))
+    for (const path of files)
+      if (!inside(covered, path) || inside(shown, path)) args.push('--ro-bind', '/dev/null', path)
+    args.push('--bind', scratch, scratch)
     if (writable) {
       args.push('--bind', cwd, cwd)
       if (existsSync(git)) args.push('--ro-bind', git, git)

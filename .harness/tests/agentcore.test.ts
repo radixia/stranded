@@ -203,7 +203,7 @@ test('the package is exactly the committed files, without Git data, untracked or
     await git(cwd, 'checkout', '--', '.')
     mkdirSync(join(cwd, 'node_modules'))
     writeFileSync(join(cwd, 'node_modules/x'), 'untracked')
-    const { archive, commit } = await pack(cwd, 1e6)
+    const { archive, base: commit } = await pack(cwd, 1e6)
     assert.equal(commit, await head(cwd))
     const root = temp()
     try {
@@ -301,6 +301,14 @@ const bad: [string, boolean, Handler, RegExp, string[]?][] = [
     fill()
   }, /too large/],
   ['wrong job ID', true, (_body, res) => reply(res, done(randomUUID())), /another job/],
+  ['impossible usage', true,
+    (body, res) => reply(res, done(body.jobId, { usage: { inputTokens: 1e12, outputTokens: 1 } })), /protocol/],
+  ['impossible usage of a failed step', true, (body, res) => reply(res, {
+    version: VERSION, jobId: body.jobId, status: 'failed', error: 'x', usage: { inputTokens: 1, outputTokens: -1 },
+  }), /protocol/],
+  ['endless wait', true, (body, res) => reply(res, {
+    version: VERSION, jobId: body.jobId, status: 'failed', error: 'x', kind: 'throttled', retryAfterMs: 1e12,
+  }), /protocol/],
   ['extra fields', true, (body, res) => reply(res, done(body.jobId, { run: 'rm' })), /protocol/],
   ['not JSON', true, (_body, res) => void res.end('<html>'), /JSON/],
   ['lost job', true, (body, res) => reply(res, { version: VERSION, jobId: body.jobId, status: 'unknown' }), /lost the job/],
