@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { inspect } from 'node:util'
+import { git } from '../src/git.js'
 import { environment, isolated, redact, run, temp, discard } from '../src/process.js'
 
 // Run an action with exactly these network variables, whatever this machine uses.
@@ -144,4 +147,47 @@ test('shortening the output never leaves the end or the start of a password', as
     assert.match(killed, /SIGTERM\nkept/)
     assert.doesNotMatch(killed, /S3cret/)
   })
+})
+
+// macOS cannot give a process its own /tmp, so there such a tool still fails.
+if (process.platform === 'linux') test('each sandbox has its own /tmp, for tools that ignore TMPDIR', async () => {
+  const name = '/tmp/stranded-fixed-place-' + process.pid
+  const lock = 'mkdir ' + name + ' && sleep 0.5 && echo mine > ' + name + '/lock && cat ' + name + '/lock'
+  const [one, two] = [temp(), temp()]
+  try {
+    const runs = [isolated(one, ['sh', '-c', lock]), isolated(two, ['sh', '-c', lock]), isolated(one, ['sh', '-c', lock], false)]
+    assert.deepEqual(await Promise.all(runs), ['mine', 'mine', 'mine'])
+    assert.ok(!existsSync(name), 'nothing reaches the /tmp of this machine')
+    await assert.rejects(isolated(one, ['sh', '-c', 'echo x > ' + join(one, 'x')], false), /Read-only file system/)
+    assert.deepEqual(readdirSync(one), [])
+  } finally {
+    discard(one)
+    discard(two)
+    discard(name)
+  }
+})
+
+const refused = /Read-only file system|Operation not permitted/
+test('a worktree under /tmp works in the sandbox, and nothing beside it can be written', async () => {
+  const [root, elsewhere] = [mkdtempSync('/tmp/stranded repo '), mkdtempSync('/tmp/stranded-tree-')]
+  try {
+    const repo = join(root, 'product')
+    const cwd = join(elsewhere, 'product')
+    mkdirSync(repo)
+    await git(repo, 'init', '-b', 'main')
+    await git(repo, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '--allow-empty', '-m', 'first')
+    await git(repo, 'worktree', 'add', '--detach', cwd)
+    writeFileSync(join(cwd, 'new'), '')
+    for (const writable of [true, false]) {
+      assert.equal(await isolated(cwd, ['git', 'status', '--porcelain'], writable), '?? new')
+      for (const path of [join(repo, 'x'), join(repo, '.git/x'), join(root, 'x'), join(elsewhere, 'x'), join(cwd, '.git')])
+        await assert.rejects(isolated(cwd, ['sh', '-c', 'echo x >> "$0"', path], writable), refused, path)
+      await assert.rejects(isolated(cwd, ['git', 'add', 'new'], writable), refused)
+    }
+    assert.match(readFileSync(join(cwd, '.git'), 'utf8'), /^gitdir: .+\n$/)
+    assert.deepEqual([readdirSync(root), readdirSync(elsewhere), readdirSync(repo)], [['product'], ['product'], ['.git']])
+  } finally {
+    discard(root)
+    discard(elsewhere)
+  }
 })

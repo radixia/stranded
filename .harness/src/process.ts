@@ -1,8 +1,8 @@
 import { isUtf8 } from 'node:buffer'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
@@ -122,6 +122,30 @@ export function environment(): NodeJS.ProcessEnv {
   return env
 }
 
+const content = (file: string) => (statSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, 'utf8') : '')
+
+// The entries of `shared`, a folder about to be covered, that a step needs: those with the repository behind a
+// worktree, the harness, the command, a folder on PATH or a certificate. Whole entries, because a tool finds
+// its other files next to it.
+function needed(shared: string, cwd: string, argv: string[], env: NodeJS.ProcessEnv) {
+  const link = content(join(cwd, '.git')).match(/^gitdir: (.+)$/m)?.[1]
+  const git = resolve(cwd, link ?? '.git')
+  const common = resolve(git, content(join(git, 'commondir')).trim())
+  const objects = join(common, 'objects')
+  const borrowed = content(join(objects, 'info/alternates')).split('\n').filter(Boolean)
+  const files = certificates.concat('NPM_CONFIG_CAFILE').flatMap((name) => [env[name], env[name.toLowerCase()]])
+  const paths = [
+    cwd, git, common, ...borrowed.map((path) => resolve(objects, path)),
+    resolve(import.meta.dirname, '..'), process.execPath, ...argv, ...(env.PATH ?? '').split(delimiter), ...files,
+  ].filter((path): path is string => !!path && isAbsolute(path) && existsSync(path))
+  // A path can lead here through a link.
+  return new Set(
+    paths.flatMap((path) => [resolve(path), realpathSync(path)])
+      .filter((path) => path.startsWith(shared + '/'))
+      .map((path) => join(shared, path.slice(shared.length + 1).split('/')[0])),
+  )
+}
+
 // Run untrusted tools, external CLIs and build scripts under a write fence.
 // Only the controller can write Git metadata. Never silently run unsandboxed.
 export function fenced(cwd: string, scratch: string, argv: string[], writable = true): Job {
@@ -164,10 +188,17 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
       '/dev',
       '--proc',
       '/proc',
-      '--bind',
-      scratch,
-      scratch,
     ]
+    // Some tools write to a fixed place in /tmp whatever TMPDIR says, as pnpm does with its lock. Give each
+    // step its own /tmp on the scratch disk, where nothing of the machine's /tmp shows except what it needs.
+    const shared = existsSync('/tmp') ? realpathSync('/tmp') : ''
+    if (shared && cwd !== shared && !shared.startsWith(cwd + '/') && scratch !== shared) {
+      const own = join(scratch, '.tmp')
+      mkdirSync(own, { recursive: true })
+      args.push('--bind', own, shared)
+      for (const path of needed(shared, cwd, argv, env)) args.push('--ro-bind', path, path)
+    }
+    args.push('--bind', scratch, scratch)
     if (writable) {
       args.push('--bind', cwd, cwd)
       if (existsSync(git)) args.push('--ro-bind', git, git)
