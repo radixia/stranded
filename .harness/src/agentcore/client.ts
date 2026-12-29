@@ -18,7 +18,7 @@ type Transport = {
   pace?: Pace
   close?(): void
 }
-export type Job = { model: string; writable: boolean; prompt: string }
+export type Job = { model: string; writable: boolean; prompt: string; maxTokens?: number }
 export type Options = { signal?: AbortSignal; timeout?: number; poll?: number; backoff?: number }
 
 async function collect(body: AsyncIterable<Uint8Array>) {
@@ -224,7 +224,7 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
   const upload = async () => {
     const start: Start = {
       version: VERSION, action: 'start', jobId, prompt: job.prompt, model: job.model,
-      region: settings.region, writable: job.writable, checkout: '',
+      region: settings.region, writable: job.writable, maxTokens: job.maxTokens, checkout: '',
     }
     const room = MAX_REQUEST - encode(start).length
     const packed = await packing.enter()

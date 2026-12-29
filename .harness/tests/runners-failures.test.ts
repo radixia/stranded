@@ -10,8 +10,8 @@ import { withEnv, type Fault } from './model-server.js'
 import { build, checkouts, claude, cloud, config, realWorker, served } from './runners-setup.js'
 
 // Runs a step that must fail, and returns its error.
-const failed = async (spec: Spec, cwd: string, prompt: string, settings: object = config) => {
-  const error = await runStep(settings as typeof config, { label: 'a', spec, writable: true }, cwd, prompt).then(
+const failed = async (spec: Spec, cwd: string, prompt: string, settings: object = config, maxTokens?: number) => {
+  const error = await runStep(settings as typeof config, { label: 'a', spec, writable: true, maxTokens }, cwd, prompt).then(
     () => assert.fail('the step should fail'), (reason: unknown) => reason)
   assert.ok(error instanceof StepError)
   return error
@@ -23,18 +23,20 @@ for (const where of ['strands', 'agentcore'] as const) {
   const spec = where === 'strands' ? claude : cloud
   test('a failed ' + where + ' step reports its usage and why it ended', () =>
     checkouts(['adds-1'], async (at) => {
-      for (const [fault, prompt, message, kind, retryAfterMs] of [
+      for (const [fault, prompt, message, kind, retryAfterMs, maxTokens] of [
+        [undefined, many, /Agent stopped: limitTotalTokens/, 'stopped', undefined, 1],
         [undefined, many, /Agent stopped: limitTurns/, 'stopped', undefined],
         [{ kind: 'status', status: 401 }, build('adds-1'), /_error/, undefined, undefined],
         [{ kind: 'status', status: 429, retryAfter: 1800 }, build('adds-1'), /_error/, 'throttled', 1_800_000],
-      ] as [Fault | undefined, string, RegExp, string | undefined, number | undefined][])
+      ] as [Fault | undefined, string, RegExp, string | undefined, number | undefined, number?][])
         await served({ fault: fault && after(2, fault) }, async (server) => {
           const worker = where === 'agentcore' ? await realWorker(server.env) : undefined
           try {
-            const error = await failed(spec, at('adds-1'), prompt, { ...config, agentcore: { ...config.agentcore, endpoint: worker?.endpoint } })
+            const error = await failed(spec, at('adds-1'), prompt, { ...config, agentcore: { ...config.agentcore, endpoint: worker?.endpoint } }, maxTokens)
             assert.match(error.message, message)
             assert.equal(error.kind, kind)
             assert.equal(error.retryAfterMs, retryAfterMs)
+            if (maxTokens) assert.equal(server.seen.length, 1, 'the first call passes the limit, and there is no second')
             assert.ok(error.usage!.inputTokens > 0 && error.usage!.outputTokens > 0)
           } finally {
             worker?.stop()

@@ -148,12 +148,13 @@ export function clock(work = WORK) {
   }
 }
 
-type Options = { model?: Model; region?: string; execute?: Execute; signal?: AbortSignal }
+type Options = { model?: Model; region?: string; execute?: Execute; signal?: AbortSignal; maxTokens?: number }
 export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: boolean, options: Options = {}) =>
   interruptible((interrupt) => work(spec, cwd, prompt, writable, options, interrupt))
 
 async function work(
-  spec: Spec, cwd: string, prompt: string, writable: boolean, { model, region, execute, signal }: Options, interrupt: AbortSignal,
+  spec: Spec, cwd: string, prompt: string, writable: boolean,
+  { model, region, execute, signal, maxTokens }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
   const agent = new Agent({
@@ -173,7 +174,7 @@ async function work(
     // The process is about to end: do not wait for a tool or a provider that ignores the signal.
     const interrupted = new Promise<never>((_, reject) => interrupt.addEventListener('abort', () => reject(interrupt.reason)))
     const response = await Promise.race([interrupted, agent.invoke(prompt, {
-      limits: { turns: 60 },
+      limits: { turns: 60, ...(maxTokens ? { totalTokens: maxTokens } : {}) },
       cancelSignal: AbortSignal.any([time.signal, interrupt, ...(signal ? [signal] : [])]),
     })])
     if (response.stopReason !== 'endTurn')

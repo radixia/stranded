@@ -188,7 +188,9 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
   return new StepError(message, timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000)))
 }
 
-export type Step = { label: string; spec: Spec; writable: boolean }
+// `maxTokens` ends a strands or agentcore step before its next turn once it has used that many, in and out.
+// The command line agents ignore it.
+export type Step = { label: string; spec: Spec; writable: boolean; maxTokens?: number }
 type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'>
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
 export async function runStep(config: StepConfig, step: Step, cwd: string, prompt: string): Promise<StepResult> {
@@ -202,13 +204,13 @@ export async function runStep(config: StepConfig, step: Step, cwd: string, promp
 }
 
 async function perform(
-  config: StepConfig, { label, spec, writable }: Step, cwd: string, prompt: string,
+  config: StepConfig, { label, spec, writable, maxTokens }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
   if (spec.runner === 'strands')
-    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region })
+    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, maxTokens })
   if (spec.runner === 'agentcore') {
     checkSpec(label, spec, config.agentcore)
-    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt }, cwd)
+    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, maxTokens }, cwd)
   }
   return interruptible((interrupt) => external(config, { label, spec, writable }, cwd, prompt, interrupt))
 }
