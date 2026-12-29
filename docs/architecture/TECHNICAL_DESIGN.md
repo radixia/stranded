@@ -22,7 +22,7 @@ The **controller repository** contains the private `.harness/` package, its depe
 | [Processes](../../.harness/src/process.ts) | Run asynchronous commands, bound output and apply the sandbox to designated operations. |
 | [Hook](../../.harness/hooks/fence-worktree.mjs) and [file tool](../../.harness/tools/fs.mjs) | Check paths before file operations. The [fs.sh wrapper](../../.harness/tools/fs.sh) starts the file tool. |
 
-The controller's [manifest](../../.harness/package.json) declares its dependencies and its [lockfile](../../.harness/package-lock.json) pins them. The `setup` commands install product dependencies in the backend, UI and QA worktrees. Setup must be repeatable in fresh checkouts.
+The controller's [manifest](../../.harness/package.json) declares its dependencies and its [lockfile](../../.harness/package-lock.json) pins them. The `setup` commands install product dependencies in the backend, UI and QA worktrees, and in each worktree that rechecks a run after the base moved. Setup must be repeatable in fresh checkouts.
 
 ## 2. Workflow and Git revisions
 
@@ -38,7 +38,10 @@ flowchart TD
     U -->|Revision U| Q
     Q -->|Valid verdict for C| P["publish · Local branch at C"]
     Q -->|Verification failed| X
-    P -->|--merge and unchanged base| M["Fast-forward B to C"]
+    P -->|--merge and unchanged base| M["Fast-forward the base branch to the verified commit"]
+    P -->|--merge and moved base| R["Merge C onto the new base and verify that commit"]
+    R -->|Valid verdict| M
+    R -->|Conflict or verification failed| K["Stop. Keep the verified branch"]
 ```
 
 The letters represent commit IDs. The graph permits two concurrent nodes and at most six node executions. Developer retries happen within each development node.
@@ -47,7 +50,7 @@ The letters represent commit IDs. The graph permits two concurrent nodes and at 
 2. **Proposal and decision.** The architect works on a copy of B. The controller rejects an empty response, a NUL character or a proposal larger than 100,000 bytes. Only `y`, case-insensitive, authorizes development. The controller records the text in the target project's `docs/architecture/current-spec.md` and reads the Git version back. S can equal B if the file was already identical.
 3. **Revisions D and U.** Both roles start from S in separate worktrees. After each attempt, the controller records changes, checks that the specification is unchanged and runs the role's tests. A failed test returns a diagnostic excerpt to the role if retries remain. After success, the checkout must be clean and point to the tested revision.
 4. **Candidate C.** QA waits for both revisions. If both equal S, the graph stops. A fresh checkout of S merges D and then U locally. The controller records C, runs setup and integration checks, then verifies that HEAD and the working tree remain unchanged. The reviewer receives C's full commit ID.
-5. **Local publication.** The controller creates `stranded/<id>` at C. With `--merge`, it rechecks the branch and clean base, verifies that B is an ancestor of C and fast-forwards to the same commit. If promotion fails, the verified branch can remain available. The controller never pushes.
+5. **Local publication.** The controller creates `stranded/<id>` at C. With `--merge`, runs on the same repository take turns to land. The controller rechecks the branch and clean base, verifies that the base is an ancestor of C and fast-forwards to the same commit. If the base has moved since B, the controller first merges C onto the new base in a fresh worktree and repeats setup, integration checks and review on that exact commit. It then moves `stranded/<id>` to the new commit and fast-forwards. It repeats this at most five times if the base keeps moving. Every run writes `current-spec.md`, so the merge keeps the landing run's approved text for that file. Any other conflict or a failed check stops the landing and leaves the base untouched. The error names the conflicting files and the verified branch, which remains available. The controller never pushes.
 
 Worktrees use detached HEADs under `~/.codex/worktrees/stranded-<id>/<role>/<repository>`. The controller attempts to remove only worktrees it created during the run. An abrupt interruption can leave resources to inspect with `git worktree list`.
 
@@ -91,7 +94,7 @@ The controller trims surrounding whitespace and compares the text to the expecte
 | A development check fails | The role can try again within its retry budget. | Record the command, duration and outcome. |
 | A merge conflicts or an integration check fails | Publication stops. | Retain a diagnostic summary after cleanup. |
 | QA explicitly rejects the change or returns a malformed response | The bundled and generated configurations disable QA retries. A custom positive retry count can retry either response. | Make explicit rejection final. Retry only recoverable errors against the same C. |
-| The base changes before fast-forward | The final check blocks promotion if it detects the change. | Coordinate concurrent runs and report the existing verified branch. |
+| The base changes before fast-forward | The controller merges the verified commit onto the new base, then verifies and lands that new commit. A conflict or failed check stops the landing and reports the verified branch. | None. |
 | The process stops abruptly | Normal cleanup may not finish. | Propagate cancellation and report remaining resources. |
 
 ## 5. Isolation and sensitive data
