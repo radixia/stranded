@@ -16,6 +16,8 @@ export type Event =
   | { type: 'spec.asked'; feature: string }
   | { type: 'spec.decided'; feature: string; sha: string; approved: boolean }
   | { type: 'work.recorded'; feature: string; revision: string; base: string }
+  // It conflicts with what landed, and its developer resolves that next. Others that conflict there wait.
+  | { type: 'work.resolving'; feature: string; files: string[] }
   | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string; patch?: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
   // One run of setup and the landing checks on one commit. Without a command, everything passed.
@@ -44,7 +46,6 @@ export type FeatureState = Feature & {
   route?: string
   revision?: string
   base?: string
-  onto?: string
   feedback?: string
   // Files this feature is resolving a conflict in. Others that conflict there wait for it.
   resolving?: string[]
@@ -208,6 +209,9 @@ export function apply(state: State, event: Recorded) {
     case 'work.recorded':
       Object.assign(feature(event.feature), { revision: event.revision, base: event.base, unchecked: true })
       break
+    case 'work.resolving':
+      feature(event.feature).resolving = event.files
+      break
     case 'work.failed': {
       const f = feature(event.feature)
       f.feedback = event.detail
@@ -223,7 +227,6 @@ export function apply(state: State, event: Recorded) {
       if (f.status !== 'approved') throw Error(f.id + ' was queued while ' + f.status)
       Object.assign(f, { status: 'queued', revision: event.revision, base: event.base, route: event.route, unchecked: false, queuedAt: event.at })
       delete f.feedback
-      delete f.onto
       // Whoever resolved a conflict lands next, before the files change again.
       if (f.resolving) state.queue.unshift(f.id)
       else state.queue.push(f.id)
@@ -248,7 +251,7 @@ export function apply(state: State, event: Recorded) {
       break
     case 'landing.returned': {
       const f = feature(event.feature)
-      Object.assign(f, { status: 'approved', onto: event.onto, resolving: event.files, feedback: event.detail })
+      Object.assign(f, { status: 'approved', resolving: event.files, feedback: event.detail })
       f.returns++
       leave(f, event.at)
       // A conflict is nobody's fault. Anything else means the route's result was not good enough.

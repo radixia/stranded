@@ -375,7 +375,7 @@ export class Engine {
       if (f.status === 'proposed' && !lost(state, f)) await this.ask(f)
       const landed = () => f.dependsOn.every((d) => state.features.get(d)!.status === 'landed')
       while (!['landed', 'failed', 'rejected'].includes(f.status)) {
-        await this.until(() => lost(state, f) || landed())
+        await this.until(() => lost(state, f) || (landed() && !this.taken(f)))
         if (lost(state, f)) return
         // Whoever holds up others goes first.
         if (f.status === 'approved') await this.builds.run(() => this.build(f), f.returns > 0)
@@ -423,42 +423,61 @@ export class Engine {
     if (this.halted) throw this.halted
     const { state, settings, config } = this
     const spec = specFile(f.id)
-    // Take the newest base for new or returned work. Otherwise continue from the last recorded commit.
-    const base = f.onto || !f.revision ? state.tip : f.base!
+    let base = f.revision ? f.base! : state.tip
     await this.checkouts.use(f.id, f.revision ?? base, async (cwd) => {
       let marked: string[] = []
       let silent: string[] = []
+      let installed = false
+      // The developer left something that could not be committed. Nothing can be merged into that.
+      let open = false
+      // Trying a result again on a newer tip is free of charge once per result.
+      let again = true
+      const save = async (revision: string) => {
+        await g(config.repo, 'update-ref', this.ref(f.id), revision)
+        this.emit({ type: 'work.recorded', feature: f.id, revision, base })
+      }
       if (!f.revision) {
         await isolated(cwd, [fsTool, 'write', spec, f.text + '\n'])
         await record(cwd, 'docs: record approved specification ' + f.id)
-      } else if (f.onto && !(await isAncestor(cwd, base, f.revision))) {
-        try {
-          await merge(cwd, base, 'Merge the current roadmap into ' + f.id, this.options)
-        } catch (error) {
-          if (!(error instanceof Conflict)) throw error
-          silent = await keepLanded(cwd, base, error.files)
-          marked = error.files.filter((file) => !silent.includes(file))
-        }
       }
-      // Give the developer a working checkout, unless a manifest may still have conflict marks in it.
-      if (!marked.length && !f.unchecked)
-        await this.checks.run(async () => {
-          await this.install(cwd).catch((error) => {
-            throw error instanceof Halt ? error : new Halt('Setup keeps failing on unchanged code. ' + excerpt(error))
-          })
-        })
       while (f.status === 'approved') {
         if (f.attempts >= settings.attempts || f.returns > 2 * settings.attempts)
           throw Error(
             'No passing result after ' + f.attempts + ' failed attempts and ' + f.returns + ' returns. Last problem:\n' + f.feedback,
           )
+        // Every attempt starts from what has landed by now, or it could fail for want of it again and again.
+        if (!f.unchecked && !open && base !== state.tip) {
+          const tip = state.tip
+          const files = await this.join(cwd, f, tip)
+          if (files.length) {
+            if (this.taken(f, files)) {
+              // Someone else resolves a conflict there first. Leave the checkout and the agent's place to others.
+              this.parked.set(f, files)
+              return
+            }
+            silent = await keepLanded(cwd, tip, files)
+            marked = files.filter((file) => !silent.includes(file))
+            this.emit({ type: 'work.resolving', feature: f.id, files })
+          }
+          base = tip
+          installed = false
+        }
+        // Give the developer a working checkout, unless a manifest may still have conflict marks in it.
+        if (!installed && !marked.length && !f.unchecked)
+          await this.checks.run(async () => {
+            await this.install(cwd).catch((error) => {
+              throw error instanceof Halt ? error : new Halt('Setup keeps failing on unchanged code. ' + excerpt(error))
+            })
+          })
+        installed = true
         const route = settings.routes.developer[
           choose(state, 'developer', settings.routes.developer, f.failures, settings.climbAfter)
         ]
         try {
           // After a crash, the recorded commit may only need its checks.
-          if (!f.unchecked || f.onto) {
+          if (!f.unchecked) {
             const before = await head(cwd)
+            open = again = true
             await this.step('developer', route, cwd, this.brief(f, spec, marked, silent), [f.id])
             // Workers cannot write Git metadata inside the sandbox. This proves it for every runner.
             if ((await head(cwd)) !== before) throw fatal('A worker changed Git metadata for ' + f.id)
@@ -467,9 +486,9 @@ export class Engine {
             const revision = await record(cwd, 'feat(' + f.id + '): ' + f.title).catch((error) => {
               throw full(error) ? error : new Rejection('guard', excerpt(error))
             })
+            open = false
             marked = silent = []
-            await g(config.repo, 'update-ref', this.ref(f.id), revision)
-            this.emit({ type: 'work.recorded', feature: f.id, revision, base })
+            await save(revision)
           }
           const revision = f.revision!
           const bad = await forbidden(cwd, base, revision, settings.protect, spec)
@@ -488,10 +507,41 @@ export class Engine {
           this.emit({ type: 'feature.queued', feature: f.id, revision, base, route: route.name })
         } catch (error) {
           if (!(error instanceof Rejection)) throw error
+          // Perhaps it only lacks something that landed during the attempt. Find out before blaming anyone.
+          const tip = state.tip
+          if (error.kind === 'checks' && !open && again && base !== tip && !(await this.join(cwd, f, tip, true)).length) {
+            again = false
+            base = tip
+            await save(await head(cwd))
+            continue
+          }
           this.emit({ type: 'work.failed', feature: f.id, kind: error.kind, route: route.name, detail: error.message, patch: error.patch })
         }
       }
     })
+  }
+
+  // Merge the tip into a feature's work. On a conflict the merge stays open, unless it is only a try or
+  // another feature is to resolve these files first.
+  private async join(cwd: string, f: FeatureState, tip: string, trying = false) {
+    if (await isAncestor(cwd, tip, await head(cwd))) return []
+    try {
+      await merge(cwd, tip, 'Merge the current roadmap into ' + f.id, this.options)
+      return []
+    } catch (error) {
+      if (!(error instanceof Conflict)) throw error
+      if (trying || this.taken(f, error.files)) await g(cwd, 'merge', '--abort')
+      return error.files
+    }
+  }
+  // Features that wait for someone else to resolve a conflict in these files.
+  private readonly parked = new Map<FeatureState, string[]>()
+  // One that is resolving a conflict itself never waits, so two cannot wait for each other.
+  private taken(f: FeatureState, files = this.parked.get(f)) {
+    if (!files || f.resolving) return false
+    return [...this.state.features.values()].some(
+      (other) => other !== f && ['approved', 'queued'].includes(other.status) && other.resolving?.some((file) => files.includes(file)),
+    )
   }
 
   private async keepPatch(f: FeatureState, cwd: string, base: string, revision: string, files: string[]) {

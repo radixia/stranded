@@ -327,3 +327,48 @@ test('a run that died before its first event does not hide the others', async ()
     discard(root)
   }
 })
+
+// Both features work only together with one they do not name, as changes from a real history often do.
+for (const overlap of [false, true])
+  test('an attempt on an old tip gets what landed meanwhile' + (overlap ? ', also where it overlaps' : ''), { timeout: 90_000 }, () => product(async (s) => {
+    const [early, late] = overlap ? ['shares-1', 'shares-2'] : ['early', 'late']
+    s.settings.developer = s.settings.landing = [['sh', '-c', 'node --test && { test ! -e src/' + early + '.mjs || test -e src/' + late + '.mjs; }']]
+    let calls = 0, open!: () => void, landed!: () => void
+    const twice = new Promise<void>((r) => (open = r)), other = new Promise<void>((r) => (landed = r))
+    const r = await (await start(s, [one(early), one(late)], {
+      watch: (e) => { if (e.type === 'landing.landed' && e.features.includes(late)) landed() },
+      worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+        // The late one lands during the third attempt of the early one, which always writes the same.
+        if (features[0] === late) await twice
+        else if (++calls === 3) { open(); await other }
+        return normal(role, route, cwd, prompt, features)
+      }),
+    })).run()
+    assert.equal(r.landed, 2, r.features.map((f) => f.detail).join())
+    const f = r.features.find((f) => f.id === early)!
+    // Two attempts were too early. The third failed only for want of what had landed by then.
+    assert.equal(f.attempts, overlap ? 3 : 2)
+    assert.equal(calls, overlap ? 4 : 3)
+    await everyTipPassed(s.repo, r.branch, events(s, r.run))
+  }))
+test('of several stale attempts that overlap in one file, one resolves it at a time', { timeout: 120_000 }, () => product(async (s) => {
+  Object.assign(s.settings, { agents: 12, batch: 4 })
+  const ids = Array.from({ length: 8 }, (_, i) => 'shares-' + i)
+  // Every first attempt fails, so that all of them have to go on while others land.
+  const seen = new Map<string, number>()
+  let together = 0, most = 0
+  const r = await (await start(s, ids.map((id) => one(id)), { worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+    const n = (seen.get(features[0]) ?? 0) + 1
+    seen.set(features[0], n)
+    const resolves = prompt.includes('conflict markers')
+    if (resolves) most = Math.max(most, ++together)
+    await new Promise((r) => setTimeout(r, 50 + 150 * Number(features[0].at(-1))))
+    const answer = await normal(role, route, cwd, prompt, features)
+    if (resolves) together--
+    if (n === 1) writeFileSync(join(cwd, 'src', features[0] + '.mjs'), 'broken(')
+    return answer
+  }) })).run()
+  assert.equal(r.landed, 8, r.features.map((f) => f.detail).join())
+  assert.equal(most, 1, 'one feature at a time resolves the shared file')
+  assert.ok(r.features.every((f) => f.attempts === 1), JSON.stringify(r.features))
+}))
