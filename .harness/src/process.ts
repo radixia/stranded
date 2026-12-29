@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 export type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
-export async function run({ argv: [file, ...args], cwd, env }: Job, timeout = 900_000) {
+export async function run({ argv: [file, ...args], cwd, env }: Job, timeout = 900_000, trim = true) {
   try {
     const { stdout } = await exec(file, args, {
       cwd,
@@ -15,7 +15,7 @@ export async function run({ argv: [file, ...args], cwd, env }: Job, timeout = 90
       maxBuffer: 8 * 1024 * 1024,
       encoding: 'utf8',
     })
-    return stdout.trim()
+    return trim ? stdout.trim() : stdout
   } catch (error) {
     const e = error as { stderr?: string; stdout?: string; code?: string; signal?: string }
     throw Error(

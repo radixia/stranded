@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configure, dir } from '../src/config.js'
 import { git, head, Worktrees } from '../src/git.js'
@@ -93,6 +93,32 @@ test('attributes, renames and odd names cannot hide a changed file', async () =>
     ])
     assert.ok(findings.some((finding) => finding.rule === 'gate-script'))
     assert.ok(findings.some((finding) => finding.rule === 'protected-file' && finding.path === '.gitattributes'))
+  }))
+
+test('a large file goes to a person and trailing whitespace survives', async () =>
+  fixture(async (repo, base) => {
+    const lock = Array.from({ length: 300_000 }, (_, i) => `    "entry-${i}": "0123456789"`).join('\n')
+    writeFileSync(join(repo, 'package-lock.json'), lock)
+    writeFileSync(join(repo, 'src/z.ts'), 'export const z = 1  \n\n\n')
+    await git(repo, 'add', '--all')
+    await git(repo, 'commit', '-m', 'large')
+    const first = await head(repo)
+    const { files, findings } = await inspectChange({ repo, base, candidate: first, ...gates })
+    assert.deepEqual(files.map((file) => file.path), ['package-lock.json', 'src/z.ts'])
+    assert.equal(files[1].after, 'export const z = 1  \n\n')
+    assert.equal(decide(findings), 'person')
+    assert.ok(findings.some((finding) => finding.path === 'package-lock.json' && finding.rule === 'special-file'))
+    // A last file whose diff ends in several blank context lines.
+    writeFileSync(join(repo, 'src/z.ts'), 'export const z = 2  \n\n\n')
+    await git(repo, 'commit', '-a', '-m', 'edit')
+    const next = await inspectChange({ repo, base: first, candidate: await head(repo), ...gates })
+    assert.equal(next.files[0].after, 'export const z = 2  \n\n')
+    // A source file replaced by a link.
+    rmSync(join(repo, 'src/z.ts'))
+    symlinkSync('format.ts', join(repo, 'src/z.ts'))
+    await git(repo, 'commit', '-a', '-m', 'link')
+    const link = await inspectChange({ repo, base: first, candidate: await head(repo), ...gates })
+    assert.deepEqual(link.findings.map((finding) => finding.rule), ['special-file'])
   }))
 
 test('hooks from an agent checkout never run in controller Git commands', async () =>

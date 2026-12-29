@@ -70,7 +70,7 @@ export function parseDiff(diff: string): FileChange[] {
       // Count lines instead of guessing: content can look like a diff header.
       while (oldLeft > 0 || newLeft > 0) {
         if (i > input.length) throw Error('Truncated diff: ' + file.path)
-        // Command output is trimmed, which can remove one final blank context line.
+        // Pasted text can lose one final blank context line.
         const row = input[i++] ?? ' '
         if (row.startsWith('\\')) continue
         const kind = (row[0] ?? ' ') as Row['kind']

@@ -3,13 +3,15 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { run, environment } from './process.js'
 
-export const git = (cwd: string, ...args: string[]) =>
-  run({
-    cwd,
-    env: { ...environment(), GIT_TERMINAL_PROMPT: '0' },
-    // Hooks can live in the checkout an agent writes to, and Git runs outside the sandbox.
-    argv: ['git', '-c', 'core.hooksPath=/dev/null', ...args],
-  })
+const job = (cwd: string, args: string[]) => ({
+  cwd,
+  env: { ...environment(), GIT_TERMINAL_PROMPT: '0' },
+  // Hooks can live in the checkout an agent writes to, and Git runs outside the sandbox.
+  argv: ['git', '-c', 'core.hooksPath=/dev/null', ...args],
+})
+export const git = (cwd: string, ...args: string[]) => run(job(cwd, args))
+// Exact output, for paths and file contents where whitespace matters.
+export const gitRaw = (cwd: string, ...args: string[]) => run(job(cwd, args), undefined, false)
 export const head = (cwd: string) => git(cwd, 'rev-parse', '--verify', 'HEAD')
 export async function clean(cwd: string, expected: string) {
   if ((await head(cwd)) !== expected || (await git(cwd, 'status', '--porcelain', '--untracked-files=all')))

@@ -1,4 +1,4 @@
-import { git, type Worktrees } from './git.js'
+import { git, gitRaw, type Worktrees } from './git.js'
 import { isolated } from './process.js'
 import { fsTool } from './strands-coder.js'
 import {
@@ -41,7 +41,7 @@ export async function inspectChange({ repo, base, candidate, setup, commands }: 
   await git(repo, 'merge-base', '--is-ancestor', base, candidate).catch(() => {
     throw Error('The base must be an ancestor of the candidate')
   })
-  const tree = list(await git(repo, 'ls-tree', '-r', '-z', '--name-only', base))
+  const tree = list(await gitRaw(repo, 'ls-tree', '-r', '-z', '--name-only', base))
   const manifests = []
   for (const path of tree.filter((file) => /(^|\/)package\.json$/.test(file) && !file.includes('node_modules/'))) {
     // Read the approved manifest. The candidate cannot say which scripts matter.
@@ -55,12 +55,29 @@ export async function inspectChange({ repo, base, candidate, setup, commands }: 
   const gates = surface([...setup, ...commands], manifests, tree)
   // --text and --no-textconv stop attributes from hiding content.
   const options = ['--no-renames', '--no-ext-diff', '--no-textconv']
-  const files = parseDiff(
-    await git(repo, '-c', 'core.quotePath=false', 'diff', ...options, '--text', '--src-prefix=a/', '--dst-prefix=b/', '-U1000000', base, candidate),
-  )
-  const expected = list(await git(repo, 'diff', ...options, '--name-only', '-z', base, candidate))
-  if (JSON.stringify(files.map((file) => file.path).sort()) !== JSON.stringify(expected.sort()))
-    throw Error('The judge could not read every changed file')
+  const files: FileChange[] = []
+  const changed = list(await gitRaw(repo, 'diff', ...options, '--name-status', '-z', base, candidate))
+  for (let i = 0; i < changed.length; i += 2) {
+    const [letter, path] = [changed[i], changed[i + 1]]
+    const status = letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified'
+    try {
+      const diff = await gitRaw(
+        repo, '--literal-pathspecs', '-c', 'core.quotePath=false', 'diff', ...options, '--text',
+        '--src-prefix=a/', '--dst-prefix=b/', '-U1000000', base, candidate, '--', path,
+      )
+      // A path can also match a directory that replaced the file.
+      const found = parseDiff(diff).filter((file) => file.path === path)
+      if (letter === 'T' && found.length)
+        // A file that became a link, or the reverse, appears as a removal and an addition.
+        files.push({ path, status, special: true, rows: found.flatMap((file) => file.rows) })
+      else if (found.length === 1) files.push(found[0])
+      else throw Error('The judge could not read ' + path)
+    } catch (error) {
+      if (!String(error).includes('MAXBUFFER')) throw error
+      // Too large to read here, so a person reads it.
+      files.push({ path, status, special: true, rows: [] })
+    }
+  }
   return { files, gates, tree: new Set(tree), findings: inspect(files, gates) }
 }
 
