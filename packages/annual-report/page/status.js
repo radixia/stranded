@@ -1,5 +1,5 @@
 window.STATUS = {
-  updated: 'First version, 29 December 2026. Work continues.',
+  updated: '29 December 2026, second version. Work continues.',
   needs: [
     { title: 'Your current disclosure product', ask: 'What does it do today, and who may answer questions about it?', why: 'The brief says to build only what is missing. I searched your Notion, Google Drive and SharePoint for it and found nothing.' },
     { title: 'An accountant for the blind test', ask: 'Name someone who knows IFRS and ESEF and can give a few hours a week.', why: 'The final check needs a person to judge each difference without knowing which side is ours. I cannot stand in for that.' },
@@ -10,12 +10,12 @@ window.STATUS = {
     { title: 'The pass marks', ask: 'Do you confirm 95% of tags, 99.5% of signs, scales and totals, and 95% of findings accepted?', why: 'The brief marks these as assumptions.' }
   ],
   scores: [
-    { name: 'ESMA’s official test suite', value: '89 of 215', pct: 41, goal: 100, note: 'A starting point only: nearly all are valid samples, which pass easily. The rules that catch the invalid ones are being written.' },
+    { name: 'ESMA’s official test suite', value: '214 of 215', pct: 99.5, goal: 100, note: 'Counted strictly: the expected error and no other. In the last case the engine finds ESMA’s error plus a second one, which another ESMA case requires for the same fault. No general rule satisfies both, and I have not added an exception for it.' },
     { name: 'Agreement with Arelle, the second checker', value: 'Not measured yet', note: 'The comparison is being built.' },
     { name: 'Tags rebuilt from a stripped report', value: 'Not measured yet', note: 'Goal: 95% of tags and 99.5% of signs, scales and totals, on 300 sealed reports.' },
     { name: 'Findings an accountant accepts', value: 'Waiting for an accountant', note: 'Goal: 95% of 200 drawn at random.' },
     { name: 'IFRS 18 forecasts sealed', value: '0', note: 'To be compared with what companies publish during 2027.' }
   ],
-  works: ['Opens a filed report package and reads every tag, in about a second', 'Rebuilds the statements in the company’s own order; each number opens its place on the page', 'Finds figures that contradict each other, and names the tag whose sign is wrong', 'Companies for the sealed test are separated by a fixed rule before anything is downloaded'],
-  gaps: ['Most ESEF rules', 'Checking text against numbers', 'Tagging, the IFRS 18 view and drafting: in progress, not on this page yet']
+  works: ['Opens a filed report package and reads every tag, in about a second', 'Rebuilds the statements in the company’s own order; each number opens its place on the page', 'Applies ESMA’s filing rules to the report, the package and the company’s own tags', 'Finds figures that contradict each other, and names the tag whose sign is wrong', 'Companies for the sealed test are separated by a fixed rule before anything is downloaded'],
+  gaps: ['ESMA’s formula and calculation checks run, but their wording is raw and they are not yet compared with Arelle', 'Files that storage sites rename on download may be flagged for their name', 'Checking text against numbers', 'Tagging, the IFRS 18 view and drafting: in progress, not on this page yet']
 };

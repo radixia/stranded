@@ -1,4 +1,10 @@
 import type { RuleSet } from '../engine.ts';
 import { xbrlCore } from './xbrl-core.ts';
 import { accounting } from './accounting.ts';
-export const RULE_SETS: RuleSet[] = [xbrlCore, accounting];
+import { esefTaxonomy } from './esef-taxonomy.ts';
+import { esefPackage } from './esef-package.ts';
+import { esefReport } from './esef-report.ts';
+import { xbrlCalc } from './xbrl-calc.ts';
+import { xbrlDims } from './xbrl-dims.ts';
+import { formula } from './formula.ts';
+export const RULE_SETS: RuleSet[] = [xbrlCore, accounting, esefTaxonomy, esefPackage, esefReport, xbrlCalc, xbrlDims, formula];

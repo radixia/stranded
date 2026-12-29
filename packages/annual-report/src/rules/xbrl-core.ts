@@ -2,16 +2,18 @@
 import type { Ctx, RuleSet } from '../engine.ts';
 import { NS } from '../ns.ts';
 export const xbrlCore: RuleSet = { name: 'xbrl-core', run(c: Ctx) {
-  for (const p of c.pkg.problems) c.add({ code: p.code, source: 'xbrl', message: p.message, file: p.file ?? c.pkg.name });
+  for (const p of c.pkg.problems) if (p.code !== 'notAZip') /* esef-package.ts says what to submit instead */ c.add({ code: p.code, source: 'xbrl', message: p.message, file: p.file ?? c.pkg.name });
   for (const d of c.docs) for (const e of d.errors.slice(0, 5)) c.add({ code: 'invalidXml', source: 'xbrl', message: `${e.message} (line ${d.lineAt(e.pos)})`, file: d.uri });
   if (!c.tagged) return;
   for (const p of c.inst.problems) c.add({ code: 'invalidInlineXBRL', source: 'xbrl', message: p.message, el: p.el });
-  for (const [u, why] of c.dts.missing) if (!/w3\.org/.test(u)) c.add({ code: 'taxonomyFileMissing', source: 'xbrl', severity: 'warning', message: `${u} is referenced but ${why}` });
+  for (const [u, why] of c.dts.missing) if (!/w3\.org/.test(u)) c.add({ code: 'taxonomyFileMissing', source: 'xbrl', severity: /^https?:\/\/(www\.)?(esma\.europa\.eu|xbrl\.ifrs\.org|xbrl\.org)\//.test(u) ? 'info' : 'warning', message: `${u} is referenced but ${why}` });
   for (const f of c.inst.facts) {
     const at = { source: 'xbrl' as const, el: f.el };
     if (f.kind === 'fraction' || f.kind === 'tuple') continue;
     if (!f.concept && c.base) c.add({ code: 'conceptNotFound', ...at, message: `${f.name} is not defined in the taxonomy` });
     if (!f.ctx) c.add({ code: 'contextMissing', ...at, message: `contextRef "${f.contextRef ?? ''}" does not exist` });
+    // One root cause per tag: a number tag without unitRef breaks Inline XBRL itself, whatever else follows from it.
+    if (f.kind === 'nonFraction' && f.unitRef === undefined && !f.nil) { c.add({ code: 'invalidInlineXBRL', ...at, message: f.concept && !f.concept.numeric ? `${f.name} is text, but it is tagged as a number (ix:nonFraction) without a unit. Use ix:nonNumeric.` : `${f.name} is tagged as a number without a unit (unitRef).` }); continue; }
     if (f.transformError) c.add({ code: 'transformFailed', ...at, message: `${f.name}: ${f.transformError}` });
     if (!f.concept) continue;
     if (f.kind === 'nonFraction' && !f.concept.numeric) c.add({ code: 'notNumeric', ...at, message: `${f.name} is not a numeric concept` });

@@ -1,6 +1,7 @@
 /** Precompiled base taxonomy (one ESEF year), so a report loads in milliseconds and offline. */
 import type { Dts, BaseKind, Concept, Role } from './dts.ts';
-import { K } from './ns.ts';
+import { AR, K } from './ns.ts';
+import type { Assertion } from './formula.ts';
 
 export type Framework = 'ias1' | 'ifrs18';
 export interface BaseTaxonomy {
@@ -11,7 +12,11 @@ export interface BaseTaxonomy {
   /** dimension concept index → default member concept index */
   defaults: [number, number][];
   /** compiled formula assertions, see formula.ts */
-  formulas?: unknown[];
+  formulas?: Assertion[];
+  /** hypercubes that come with esef_cor.xsd, e.g. "line items not dimensionally qualified" */
+  definitions?: { role: string; arcs: [arcrole: string, from: number, to: number, attrs?: Record<string, string>][] }[];
+  /** line items esef_cor.xsd ties to an unusable hypercube: a fact on them is invalid unless the extension links them to one of its own */
+  blocked?: number[];
 }
 /** Trees and labels: loaded for tagging, drafting and display, not needed to validate. */
 export interface BaseRelations { version: string; framework: Framework; pre: { role: string; def: string; arcs: [from: number, to: number, order: number, preferredLabel?: string][] }[]; cal: { role: string; arcs: [from: number, to: number, weight: number][] }[] }
@@ -33,3 +38,7 @@ export function applyBase(dts: Dts, b: BaseTaxonomy): void {
   for (const [uri, id, doc] of b.arcroles) put(dts.arcroles, { uri, id, definition: '', usedOn: [], doc: b.docs[doc]!, pos: 0 });
 }
 export const baseKey = (b: BaseTaxonomy, i: number) => K(b.ns[b.concepts[i]![0]]!, b.concepts[i]![1]);
+/** Axis → default member: the taxonomy's own, then what the extension prohibits or adds. */
+export function defaultMembers(b: BaseTaxonomy | undefined, dts: Dts): Map<string, string> {
+  const m = new Map((b?.defaults ?? []).map(([d, x]) => [baseKey(b!, d), baseKey(b!, x)])); for (const a of dts.arcs) if (a.arcrole === AR.dimensionDefault && a.use === 'prohibited' && m.get(a.from) === a.to) m.delete(a.from); for (const a of dts.rels(AR.dimensionDefault)) m.set(a.from, a.to); return m;
+}

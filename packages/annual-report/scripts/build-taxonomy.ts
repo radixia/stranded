@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Dts, type Store } from '../src/dts.ts';
 import { AR, LR, kNs } from '../src/ns.ts';
+import { parseXml } from '../src/xml.ts'; import { compileFormulas } from '../src/formula.ts';
 import type { BaseLabels, BaseRelations, BaseTaxonomy, Framework } from '../src/base.ts';
 
 const DATA = process.env.AR_DATA ?? '/home/user/ar-data'; mkdirSync(`${DATA}/base`, { recursive: true }); mkdirSync(`${DATA}/cache/http`, { recursive: true });
 export const webStore: Store = { get(uri) {
   if (!/^https?:/.test(uri)) return undefined;
   const f = `${DATA}/cache/http/${createHash('sha1').update(uri).digest('hex')}`;
-  if (!existsSync(f)) { try { execFileSync('curl', ['-sSL', '--fail', '-m', '60', '--retry', '3', '--retry-all-errors', '-o', f, uri.replace(/^http:/, 'https:')], { stdio: 'ignore' }); } catch { console.error('missing', uri); return undefined; } }
+  if (!existsSync(f)) { try { execFileSync('curl', ['-sSL', '--fail', '-m', '60', '--retry', '3', '--retry-all-errors', '-o', f, uri.replace(/^http:/, 'https:').replace('://xbrl.org/', '://www.xbrl.org/')], { stdio: 'ignore' }); } catch { console.error('missing', uri); return undefined; } }
   return readFileSync(f);
 } };
 const E = 'https://www.esma.europa.eu/taxonomy', LANGS = ['en', 'it'];
@@ -33,6 +34,10 @@ if (process.argv[1]?.endsWith('build-taxonomy.ts')) for (const y of process.argv
   const b: BaseTaxonomy = { version: y, docs, ns, types, concepts: cs.map(c => [ns.indexOf(c.ns), c.local, c.id, types.indexOf(c.type), c.kind, c.periodType, c.balance, c.abstract ? 1 : 0, c.nillable ? 1 : 0, c.sg, di.get(c.doc)!]),
     typeBases: [...d0.types].map(([k, v]) => [k, v.base]), roles: uniq(d => d.roles).map(r => [r.uri, r.id, r.definition, r.usedOn, di.get(r.doc)!]), arcroles: uniq(d => d.arcroles).map(r => [r.uri, r.id, di.get(r.doc)!]),
     defaults: [...new Map(all.flatMap(a => a.dts.rels(AR.dimensionDefault)).map(a => [a.from, [ci.get(a.from)!, ci.get(a.to)!] as [number, number]])).values()].filter(x => x[0] !== undefined && x[1] !== undefined) };
+  const doc = (n: string) => { const u = `${E}/${y}/${n}`, x = webStore.get(u); return x && parseXml(x, u); }; // esef_cor-for.xml applies to every report, esef_all-for.xml (2021, 2022) to those that import esef_all.xsd
+  b.formulas = ['cor', 'all'].flatMap(k => { const f = d0.docs.get(`${E}/${y}/esef_${k}-for.xml`), m = doc(`esef_${k}-gen-en.xml`); return f ? compileFormulas(f, m ? [m] : [], b, d0) : []; }); console.log(y, 'formulas', b.formulas.length);
+  const dim = d0.arcs.filter(a => a.doc.endsWith('/esef_cor-dim.xml') && a.arcrole !== AR.dimensionDefault && ci.has(a.from) && ci.has(a.to)), block = /BlockDefaultUse/; // the blocking hypercubes list every IFRS line item twice: keep the list once
+  b.blocked = [...new Set(dim.filter(a => block.test(a.elr) && a.arcrole === AR.domainMember).map(a => ci.get(a.to)!))]; b.definitions = [...new Set(dim.filter(a => !block.test(a.elr)).map(a => a.elr))].map(role => ({ role, arcs: dim.filter(a => a.elr === role).map(a => { const attrs = Object.fromEntries(Object.entries(a.attrs).filter(([k]) => /^(closed|contextElement|usable|targetRole)$/.test(k))); return [a.arcrole, ci.get(a.from)!, ci.get(a.to)!, ...(Object.keys(attrs).length ? [attrs] : [])] as [string, number, number, Record<string, string>?]; }) })); console.log(y, 'blocked', b.blocked.length, 'definitions', JSON.stringify(b.definitions).slice(0, 400));
   writeFileSync(`${DATA}/base/${y}.json`, JSON.stringify(b));
   for (const { fw, dts } of all) {
     const rel: BaseRelations = { version: y, framework: fw, pre: dts.elrs(AR.parentChild).map(role => ({ role, def: dts.roles.get(role)?.[0]?.definition ?? '', arcs: dts.rels(AR.parentChild, role).filter(a => ci.has(a.from) && ci.has(a.to)).map(a => [ci.get(a.from)!, ci.get(a.to)!, a.order, a.preferredLabel?.split('/').pop()] as [number, number, number, string?]) })),

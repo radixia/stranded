@@ -11,7 +11,7 @@ export interface ReportPackage {
   name: string; ext: string; container: 'zip' | 'file' | 'unreadable'; files: Map<string, Uint8Array>; root: string; topLevel: string[];
   packageMeta?: XDoc; catalog?: XDoc; rewrites: { from: string; to: string }[]; entryPoints: { name: string; hrefs: string[] }[]; reportPackageJson?: string;
   /** Each entry is one Inline XBRL Document Set (or one stand-alone XHTML). */
-  reports: ReportSet[]; problems: PackageProblem[];
+  reports: ReportSet[]; /** Name of the outer ZIP, when the filed package was found inside one. */ wrapper?: string; problems: PackageProblem[];
 }
 export const isHtml = (p: string) => /\.(xhtml|html|htm)$/i.test(p);
 export const PKG = 'package:/';
@@ -22,6 +22,10 @@ export function openPackage(name: string, bytes: Uint8Array, siblings?: Map<stri
   if (isHtml(name)) { p.container = 'file'; const n = name.split('/').pop()!; p.files.set(n, bytes); for (const [k, v] of siblings ?? []) p.files.set(k, v); p.reports.push({ dir: '', files: [{ path: n, bytes }] }); return p; }
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) { p.container = 'unreadable'; p.problems.push({ code: 'notAZip', message: `${name} is not a ZIP archive` }); return p; }
   try { for (const [k, v] of Object.entries(unzipSync(bytes))) if (!k.endsWith('/')) p.files.set(k.replace(/\\/g, '/'), v); } catch (e) { p.container = 'unreadable'; p.problems.push({ code: 'corruptZip', message: String(e) }); return p; }
+  // National storage sites sometimes serve the filed package inside a wrapper ZIP, next to viewers or previews. The filed package is what counts.
+  const own = [...p.files.keys()].some(f => /^[^/]+\/META-INF\//.test(f));
+  for (const [f, b] of p.files) if (/\.xbri$/i.test(f) || !own && /\.zip$/i.test(f)) {
+    const inner = openPackage(f.split('/').pop()!, b); if (inner.packageMeta && inner.reports.length) { inner.wrapper = name; return inner; } }
   const paths = [...p.files.keys()].filter(f => !/(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$)/.test(f)); p.topLevel = [...new Set(paths.map(f => f.split('/')[0]!))];
   const meta = paths.find(f => /^[^/]+\/META-INF\/taxonomyPackage\.xml$/.test(f)) ?? paths.find(f => /^[^/]+\/META-INF\//.test(f)) ?? paths.find(f => /^[^/]+\/reports\//.test(f));
   p.root = meta ? meta.split('/')[0]! + '/' : p.topLevel.length === 1 && paths.some(f => f.includes('/')) ? p.topLevel[0]! + '/' : '';

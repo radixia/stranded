@@ -15,7 +15,7 @@ export function resolveUri(base: string, href: string): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return norm(href);
   try { return norm(new URL(href, base).href); } catch { return href; }
 }
-export const norm = (u: string) => { const h = u.indexOf('#'); return (h >= 0 ? u.slice(0, h) : u).replace(/^http:\/\/(www\.xbrl\.org|www\.w3\.org|xbrl\.org)\//, 'http://$1/').replace(/^https:\/\/(www\.xbrl\.org)\//, 'http://$1/') + (h >= 0 ? u.slice(h) : ''); };
+export const norm = (u: string) => { const h = u.indexOf('#'); return (h >= 0 ? u.slice(0, h) : u).replace(/^http:\/\/(www\.xbrl\.org|www\.w3\.org|xbrl\.org)\//, 'http://$1/').replace(/^https:\/\/(www\.xbrl\.org)\//, 'http://$1/').replace(/^http:\/\/(www\.esma\.europa\.eu|xbrl\.ifrs\.org)\//, 'https://$1/') + (h >= 0 ? u.slice(h) : ''); };
 
 export class Dts {
   store: Store; docs = new Map<string, XDoc>(); missing = new Map<string, string>(); concepts = new Map<string, Concept>(); byHref = new Map<string, string>(); types = new Map<string, TypeInfo>();
@@ -77,9 +77,11 @@ export class Dts {
     }
   }
   /** Locator href → concept key, or the raw href when it is not a concept (roles, assertions, broken locators). */
-  key(href: string): string { return this.byHref.get(href) ?? href; }
+  key(href: string): string { const k = this.byHref.get(href); if (k || !href.includes('%')) return k ?? href; const h = href.indexOf('#') + 1; if (!h) return href; // Accented ids arrive percent-encoded.
+    try { return this.byHref.get(href.slice(0, h) + decodeURIComponent(href.slice(h))) ?? href; } catch { return href; } }
   private index() {
-    if (this.indexed === this.arcs.length) return; this.byAr.clear(); this.out.clear(); this.inn.clear();
+    if (this.indexed === this.arcs.length) return; // Schemas that import each other: a locator may have been read before its target was defined.
+    for (const x of this.arcs) { x.from = this.key(x.from); if (x.to) x.to = this.key(x.to); } this.byAr.clear(); this.out.clear(); this.inn.clear();
     const eq = new Map<string, Arc>(), id = (a: Arc) => [a.arcrole, a.elr, a.from, a.to, a.order, a.weight, a.preferredLabel ?? '', a.linkEl].join('|');
     const live: Arc[] = []; for (const a of this.arcs) { if (a.res) { live.push(a); continue; } const k = id(a), p = eq.get(k); if (!p) { eq.set(k, a); } else if (a.priority > p.priority || (a.priority === p.priority && a.use === 'prohibited')) eq.set(k, a); }
     for (const a of eq.values()) if (a.use !== 'prohibited') live.push(a);
