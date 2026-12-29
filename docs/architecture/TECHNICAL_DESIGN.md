@@ -178,6 +178,7 @@ On resume, the controller removes its leftover worktrees and compares the journa
 3. The developer step edits the files. The controller commits the result and keeps it at `refs/stranded/<run>/<feature>`.
 4. The controller refuses the commit if it changes a protected file or the specification, or implements nothing. Otherwise it runs setup, the `developer` checks and a review of that exact commit.
 5. A failure goes back to the developer with the error. A pass puts the feature in the landing queue.
+6. Every new attempt first merges the newest tip. If the tip moved during an attempt that fails its checks, the same result is checked once more on the new tip, and only a failure there counts. If the merge conflicts in a file that another feature is resolving, the feature waits for that one.
 
 ### Landing
 
