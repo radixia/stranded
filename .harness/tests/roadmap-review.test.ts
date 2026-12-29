@@ -8,7 +8,7 @@ import { git } from '../src/git.js'
 import { StepError, discard, run, temp } from '../src/process.js'
 import { Engine, Halt } from '../src/roadmap/engine.js'
 import type { Journal } from '../src/roadmap/journal.js'
-import { Console } from '../src/roadmap/cli.js'
+import { Console, latest } from '../src/roadmap/cli.js'
 import type { FeatureState } from '../src/roadmap/state.js'
 import { simulatedWorker } from '../src/roadmap/simulate.js'
 import { but, events, everyTipPassed, one, product, start } from './roadmap-setup.js'
@@ -312,3 +312,18 @@ test('a waiting retry does not keep the process alive after a stop', { timeout: 
   await new Promise((r) => setTimeout(r, 10))
   assert.equal(timers, 0, timers + ' timers left')
 }))
+
+test('a run that died before its first event does not hide the others', async () => {
+  const root = temp()
+  try {
+    const add = (run: string, text: string) => (mkdirSync(join(root, run)), writeFileSync(join(root, run, 'journal.jsonl'), text))
+    const event = { seq: 1, at: 1, type: 'run.started', run: 'good', name: 'n', base: 'b', branch: 'x', merge: false, features: [one('a')] }
+    add('good', JSON.stringify(event) + '\n')
+    await new Promise((r) => setTimeout(r, 20))
+    add('empty', '')
+    add('cut', '{"seq":1,"ty')
+    assert.deepEqual([latest(false, root), latest(true, root)], ['good', 'good'])
+  } finally {
+    discard(root)
+  }
+})

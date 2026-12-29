@@ -17,16 +17,19 @@ stranded roadmap status [RUN] [--json]
 stranded roadmap demo [FEATURES] [--agents N]     Simulated agents, no model calls`
 
 const runs = join(dir, '.runs')
-const file = (run: string) => join(runs, run, 'journal.jsonl')
+const file = (run: string, folder = runs) => join(folder, run, 'journal.jsonl')
 const time = (ms: number) => {
   const s = Math.round(ms / 1000)
   return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h'
 }
 
-function latest(open: boolean) {
-  const all = existsSync(runs) ? readdirSync(runs).filter((r) => existsSync(file(r))) : []
-  all.sort((a, b) => statSync(file(b)).mtimeMs - statSync(file(a)).mtimeMs)
-  const found = open ? all.find((r) => fold(readJournal(file(r)).events).outcome !== 'complete') : all[0]
+// A crash before the first event leaves a journal without one, and nothing to continue.
+const begun = (path: string) => readFileSync(path).includes('\n')
+export function latest(open: boolean, folder = runs) {
+  const at = (run: string) => file(run, folder)
+  const all = existsSync(folder) ? readdirSync(folder).filter((r) => existsSync(at(r)) && begun(at(r))) : []
+  all.sort((a, b) => statSync(at(b)).mtimeMs - statSync(at(a)).mtimeMs)
+  const found = open ? all.find((r) => fold(readJournal(at(r)).events).outcome !== 'complete') : all[0]
   if (!found) throw Error(open ? 'No unfinished roadmap run' : 'No roadmap run yet')
   return found
 }
