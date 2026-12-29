@@ -79,10 +79,15 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
     const child = spawn(process.execPath, [...args, at(name + '.yaml')], { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'] })
     let output = ''
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => (output += chunk))
-    child.stdin.end('y\n'.repeat(features.length))
+    // Like a person, answer each question once it is there. Answers given in advance approve nothing.
+    let answered = 0
+    child.stdout.on('data', () => {
+      for (const asked = output.split('Approve this specification?').length - 1; answered < asked; answered++) child.stdin.write('y\n')
+    })
     const code = await new Promise((resolve) => child.once('close', resolve))
     const id = output.match(/^Run (\S+) on branch/m)?.[1]
     if (id) after(() => discard(join(dir, '.runs', id)))
+    assert.equal(answered, features.length)
     assert.equal(code, 0, name + '\n' + output)
     const file = join(dir, '.runs', id!, 'journal.jsonl')
     const { events } = readJournal(file)
