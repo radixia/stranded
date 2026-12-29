@@ -43,10 +43,10 @@ It leaves out pushes, pull requests, the merge agent, milestones inside a featur
 2. **Approve.** For a feature with only a requirement, an agent proposes the spec. The user reads and approves each spec.
 3. **Run.** `stranded roadmap run roadmap.yaml` builds features whose dependencies have landed, up to the configured number at once.
 4. **Land.** Finished features join a queue. Stranded merges a batch, checks the combined commit and advances the integration branch, `stranded/roadmap-<id>`.
-5. **Recover.** A failed feature goes back to its developer step with the error. After its retries run out it stops, along with the features that depend on it. The rest continue. If the controller stops, the same command continues the run.
+5. **Recover.** A failed feature goes back to its developer step with the error. After its retries run out it stops, along with the features that depend on it. The rest continue. If the controller stops, `stranded roadmap resume` continues the run.
 6. **Finish.** The user reviews the branch and the report. With `--merge`, local `main` moves forward to it.
 
-Command names other than `roadmap run` are still to be designed. The run needs a way to approve specs and to show status.
+Specs are shown for approval in the terminal while the run is active. `stranded roadmap status` shows progress, for people or as JSON. `stranded roadmap demo` runs a sample project with simulated agents.
 
 ## Requirements
 
@@ -54,8 +54,8 @@ Command names other than `roadmap run` are still to be designed. The run needs a
 - R2 — Have a person approve every spec. Bind each approval to the SHA-256 of the exact text. Closed input, a timeout or an agent never counts as approval.
 - R3 — Build independent features in parallel, each in its own worktree. Start a feature only after its dependencies have landed. A failed feature stops only itself and the features that depend on it.
 - R4 — Land only what was checked. Merge a batch on the current tip of the integration branch, run setup, checks and review on that exact commit, and advance the branch only if its tip has not moved.
-- R5 — Split a failing batch in half until the cause is found. Return a feature that fails or conflicts alone to its developer step, with the error, on the new tip. Stop it after a limited number of attempts and keep its work.
-- R6 — Continue a stopped run with the same command. Lose no committed work and land no feature twice. A step that was in progress may run again, and its cost is counted both times. Refuse a second controller for the same run.
+- R5 — Split a failing batch in half until the cause is found. Return a feature that fails or conflicts alone to its developer step, with the error, on the new tip. Stop it after a limited number of attempts and keep its work. When several features conflict in the same file, only one resolves it at a time.
+- R6 — Continue a stopped run with one command. Lose no committed work and land no feature twice. A step that was in progress may run again, and its cost is counted both times. Refuse a second controller for the same run.
 - R7 — Give each step an ordered list of routes, each naming a runner, CLI and model. Start with the lowest expected cost for the pass rate seen so far, and move to a stronger route when checks fail. Checks are the same for every route. Retry temporary faults with increasing delays and do not count them against the model.
 - R8 — Record tokens, cost, duration and result for every attempt, including failed ones. Show an unknown cost as unknown, never as zero. Stop starting paid steps when the run reaches its spending limit.
 - R9 — Decide where every step runs in one settings file. Moving steps between own machines and AWS changes nothing in the roadmap, specs or checks.
@@ -69,7 +69,7 @@ Command names other than `roadmap run` are still to be designed. The run needs a
 ## Acceptance criteria
 
 - [ ] R1 — A roadmap with a cycle, a duplicate ID or an unknown dependency fails with the feature named and no agent started.
-- [ ] R2 — Changing one character of an approved spec blocks its build until it is approved again. Closing the input approves nothing.
+- [ ] R2 — Changing one character of an approved spec after approval has no effect on the run, and a new run asks again. Closing the input approves nothing.
 - [ ] R3 — Two independent features overlap in time. A dependent feature starts from a commit that contains its dependency. A failure leaves unrelated features to finish.
 - [ ] R4 — Eight features that finish together all land. Every tip of the integration branch has a passing check and review for that exact commit.
 - [ ] R5 — Two features that merge cleanly but break together do not both land. The one sent back receives the error and starts from the new tip.
