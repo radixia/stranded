@@ -608,7 +608,7 @@ export class Engine {
       this.halt(error as Error)
       throw error
     } finally {
-      await Promise.all(this.running)
+      while (this.running.size) await Promise.all(this.running)
       // A stop does not waste reviews that are already paid for.
       if (this.halted instanceof Halt) while (lanes[0]?.outcome === 'passed') await this.advanceFirst()
     }
@@ -727,8 +727,7 @@ export class Engine {
         // A conflict with a candidate that may never land is no reason to send anything back.
         if (onto === state.tip) ready.push(f)
         else if (ready.length < this.settings.batch && !(await this.compare(onto, f)).length) ready.push(f)
-      }
-      else if (files.some((file) => owner.has(file) && owner.get(file) !== f)) parked.push([f, files])
+      } else if (files.some((file) => owner.has(file) && owner.get(file) !== f)) parked.push([f, files])
       else {
         for (const file of files) owner.set(file, f)
         back(f, files)
@@ -817,6 +816,7 @@ export class Engine {
           for (const f of group) await merge(cwd, f.revision!, 'Try ' + f.id, this.options)
         } catch (error) {
           if (!(error instanceof Conflict)) throw error
+          if (group.length === 1) this.compared.set(onto + group[0].revision, error.files)
           return { failure: new Rejection('conflict', error.message) }
         }
         const commit = await head(cwd)
