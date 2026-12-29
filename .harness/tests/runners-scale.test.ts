@@ -149,9 +149,15 @@ test('a cloud step does not keep the checkout in memory while the agent works', 
     const ended = Promise.allSettled(steps)
     try {
       while (started < steps.length) await sleep(20)
-      await sleep(1500)
-      const each = (used() - before) / steps.length
-      assert.ok(each < 1e6, 'keeps ' + Math.round(each / 1e6) + ' MB for each step')
+      // Large buffers are released some time after the collection that finds them. The steps run all the while.
+      let each = Infinity
+      const seen: string[] = []
+      for (let i = 0; i < 20 && each >= 1e6; i++) {
+        await sleep(500)
+        each = (used() - before) / steps.length
+        seen.push((each / 1e6).toFixed(1))
+      }
+      assert.ok(each < 1e6, 'keeps for each step, in MB: ' + seen.join(' '))
     } finally {
       cancel.abort(Error('Enough'))
       await ended
