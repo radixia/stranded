@@ -172,8 +172,13 @@ test('with --merge and lanes, main moves only to a commit that passed, also if i
 test('the limit stops speculative reviews, keeps the one being paid for and continues later', () => product((s) => {
   // Nine calls build three features. The tenth is the review of the first candidate.
   Object.assign(s.settings, { lanes: 3, batch: 1, budgetUsd: 10 })
-  return judged(s, () => true, async (passed) => {
-    const engine = await start(s, ['f0', 'f1', 'f2'].map((id) => one(id)), { worker: inOrder(['f0', 'f1', 'f2']) })
+  let queued = 0
+  return judged(s, async ({ files }) => {
+    // Nothing lands before all three are built and paid for.
+    while (files.length > 2 && queued < 3) await pause(20)
+    return true
+  }, async (passed) => {
+    const engine = await start(s, ['f0', 'f1', 'f2'].map((id) => one(id)), { watch: (e) => { if (e.type === 'feature.queued') queued++ } })
     const first = await engine.run()
     assert.deepEqual([first.outcome, first.landed, first.spentUsd], ['paused', 1, 10], first.detail)
     assert.match(first.detail!, /spending limit/)
