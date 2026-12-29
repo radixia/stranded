@@ -169,7 +169,10 @@ export async function forbidden(cwd: string, before: string, after: string, prot
     }
     for (const file of lines(manifests)) {
       const [old, now] = [await scripts(before, file), await scripts(after, file)]
-      for (const name of Object.keys(old)) if (old[name] !== now[name]) bad.push(file + ' script "' + name + '"')
+      // npm also runs "pretest" and "posttest" with "test", so adding one changes what a check does.
+      const hooks = Object.keys(old).flatMap((name) => ['pre' + name, 'post' + name])
+      for (const name of new Set([...Object.keys(old), ...hooks]))
+        if (old[name] !== now[name]) bad.push(file + ' script "' + name + '"')
     }
   }
   return bad

@@ -73,7 +73,11 @@ export const roadmap = z.strictObject({
     .array(z.string().min(1))
     .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
       // Instructions that the reviewing agent would load from the checkout.
-      '**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '**/.claude/**', '**/.codex/**', '**/.gemini/**', 'package.json#scripts']),
+      '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
+      // The folders, and a link that takes the place of one.
+      ...['.claude', '.codex', '.gemini'].flatMap((folder) => ['**/' + folder, '**/' + folder + '/**']),
+      // Settings that make a package manager run code during setup or tests.
+      '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts']),
 })
 const schema = z.strictObject({
   session: name,
