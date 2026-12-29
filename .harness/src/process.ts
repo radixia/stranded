@@ -97,6 +97,52 @@ export function redact(text: string, env: NodeJS.ProcessEnv = {}) {
     .replace(authorization, '$1***')
 }
 
+// Lets actions through in order while their weights fit in `size`. One that never fits runs alone.
+export class Gate {
+  private used = 0
+  private readonly waiting: { weight: number; go: () => void }[] = []
+  constructor(private readonly size: number) {}
+  private fits(weight: number) {
+    return !this.used || this.used + weight <= this.size
+  }
+  // Returns the function that lets the next one in.
+  async enter(weight = 1) {
+    if (this.waiting.length || !this.fits(weight)) await new Promise<void>((go) => this.waiting.push({ weight, go }))
+    else this.used += weight
+    let inside = true
+    return () => {
+      if (!inside) return
+      inside = false
+      this.used -= weight
+      for (let next; (next = this.waiting[0]) && this.fits(next.weight); this.waiting.shift()) {
+        this.used += next.weight
+        next.go()
+      }
+    }
+  }
+}
+
+// Without this, Ctrl-C would leave paid agents running until their own time limit.
+const live = new Map<AbortController, Promise<unknown>>()
+const signals = ['SIGINT', 'SIGTERM'] as const
+const interrupted = async (signal: NodeJS.Signals) => {
+  const steps = [...live]
+  for (const [controller] of steps) controller.abort(Error('Interrupted by ' + signal))
+  await Promise.allSettled(steps.map(([, step]) => step))
+  for (const name of signals) process.removeListener(name, interrupted)
+  if (!process.listenerCount(signal)) process.kill(process.pid, signal)
+}
+export function interruptible<T>(action: (interrupt: AbortSignal) => Promise<T>) {
+  const controller = new AbortController()
+  const step = action(controller.signal).finally(() => {
+    live.delete(controller)
+    if (!live.size) for (const name of signals) process.removeListener(name, interrupted)
+  })
+  if (!live.size) for (const name of signals) process.on(name, interrupted)
+  live.set(controller, step)
+  return step
+}
+
 export function temp(prefix = 'stranded-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 }
