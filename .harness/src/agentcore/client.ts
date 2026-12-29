@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Agent } from 'node:https'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { AgentCore } from '../config.js'
-import { Gate, interruptible } from '../process.js'
+import { Gate, interruptible, redact, StepError } from '../process.js'
 import { applyPatch, pack } from './checkout.js'
 import {
   JOB_TIMEOUT, MAX_REQUEST, MAX_RESPONSE, response, SESSION_HEADER, VERSION,
@@ -252,19 +252,21 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
       state = await call(encode({ version: VERSION, action: 'status', jobId }), 60_000)
     }
     if (state.status === 'failed')
-      throw Error('Worker failed: ' + state.error.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ' '))
+      throw new StepError('Worker failed: ' + state.error.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ' '), state)
     if (state.status !== 'done') throw Error('Worker lost the job. Its session may have ended early.')
     if (!job.writable && state.patch !== undefined) throw Error('Worker returned changes for a read-only step')
     if (state.patch) await applyPatch(cwd, commit, Buffer.from(state.patch, 'base64'))
     return { output: state.output.trim(), usage: state.usage }
   } catch (error) {
     if (deadline.aborted) throw Error('AgentCore step timed out after ' + Math.round(timeout / 1000) + ' s')
+    // More sessions than the account may have. It passes when others end.
+    if ((error as Error).name === 'ServiceQuotaExceededException') throw new StepError((error as Error).message, { kind: 'throttled' })
     throw error
   } finally {
     // Its own time limit: the step's may already be spent.
     if (started)
       await retry((signal) => transport.stop(signal), 5000, AbortSignal.timeout(15_000), backoff).catch((error) =>
-        console.warn('Could not stop AgentCore session', session + ':', (error as Error).message),
+        console.warn('Could not stop AgentCore session', session + ':', redact((error as Error).message)),
       )
     transport.close?.()
   }

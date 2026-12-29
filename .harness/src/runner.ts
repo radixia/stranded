@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { checkSpec, dir, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
-import { discard, environment, fenced, run, temp, type Job } from './process.js'
+import { discard, environment, fenced, redact, run, StepError, temp, type Job } from './process.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
   mkdirSync(target, { recursive: true })
@@ -115,8 +115,10 @@ async function interactive(job: Job, session: string, label: string, answer?: st
 const count = z.number().int().min(0)
 const envelope = z.object({
   type: z.literal('result'),
-  is_error: z.boolean(),
-  result: z.string(),
+  subtype: z.string().default('success'),
+  is_error: z.boolean().default(false),
+  result: z.string().optional(),
+  errors: z.array(z.string()).optional().catch(undefined),
   total_cost_usd: z.number().min(0).optional().catch(undefined),
   usage: z
     .object({
@@ -137,25 +139,54 @@ export function claudeResult(raw: string): StepResult {
   }
   if ((parsed as { type?: unknown } | null)?.type !== 'result') return { output: raw }
   const { data } = envelope.safeParse(parsed)
-  if (!data) throw Error('claude\n' + raw.slice(-2000))
-  if (data.is_error) throw Error('claude\n' + data.result.slice(-2000))
-  const { usage } = data
-  return {
-    output: data.result.trim(),
-    usage: usage && {
-      inputTokens: usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens,
-      outputTokens: usage.output_tokens,
-      costUsd: data.total_cost_usd,
-    },
+  if (!data) throw Error('claude\n' + redact(raw).slice(-2000))
+  const usage = data.usage && {
+    inputTokens: data.usage.input_tokens + data.usage.cache_creation_input_tokens + data.usage.cache_read_input_tokens,
+    outputTokens: data.usage.output_tokens,
+    costUsd: data.total_cost_usd,
   }
+  // Limits on turns or money that the user set for the CLI.
+  if (data.subtype.startsWith('error_max_')) throw new StepError('Agent stopped: ' + data.subtype, { usage, kind: 'stopped' })
+  if (data.is_error || data.subtype !== 'success' || data.result === undefined) {
+    const text = redact([data.result, ...(data.errors ?? [])].filter(Boolean).join('\n') || data.subtype)
+    throw new StepError('claude\n' + text.slice(-2000), { usage, ...busy(text) })
+  }
+  return { output: data.result.trim(), usage }
+}
+
+// The CLIs report a busy service or a used-up plan in words only, after their own retries.
+export function busy(text: string): Pick<StepError, 'kind' | 'retryAfterMs'> {
+  if (!/\b(?:429|529)\b|\brate.?limit|too many requests|\boverloaded|usage limit reached|hit your (?:usage )?limit/i.test(text)) return {}
+  const seconds = text.match(/(?:try again in|retry.after:?) *(\d+(?:\.\d+)?) *s/i)?.[1]
+  const until = text.match(/limit reached\|(\d{10})\b/)?.[1]
+  const retryAfterMs = seconds ? Number(seconds) * 1000 : until ? Math.max(0, Number(until) * 1000 - Date.now()) : undefined
+  return { kind: 'throttled', retryAfterMs }
+}
+const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] => (message, { stdout, stderr, timedOut }) => {
+  if (cli === 'claude')
+    try {
+      claudeResult(stdout.trim())
+    } catch (error) {
+      if (error instanceof StepError) return error
+    }
+  return new StepError(message, timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000)))
 }
 
 export type Step = { label: string; spec: Spec; writable: boolean }
-export async function runStep(
-  config: Pick<Config, 'accounts' | 'session' | 'agentcore'>,
-  { label, spec, writable }: Step,
-  cwd: string,
-  prompt: string,
+type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'>
+// Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
+export async function runStep(config: StepConfig, step: Step, cwd: string, prompt: string): Promise<StepResult> {
+  try {
+    const result = await perform(config, step, cwd, prompt)
+    return { ...result, output: redact(result.output) }
+  } catch (error) {
+    // Not the original as the cause, which would bring its text along.
+    throw new StepError(redact(error instanceof Error ? error.message : String(error)), error instanceof StepError ? error : {})
+  }
+}
+
+async function perform(
+  config: StepConfig, { label, spec, writable }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
   if (spec.runner === 'strands')
     return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region })
@@ -200,7 +231,7 @@ export async function runStep(
       if (process.env.OPENAI_API_KEY) job.env.CODEX_API_KEY = process.env.OPENAI_API_KEY
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
     if (isPane) return { output: await interactive(job, config.session, label, writable ? undefined : answer) }
-    const output = await run(job)
+    const output = await run(job, undefined, undefined, { failed: failure(spec.cli) })
     return spec.cli === 'claude' ? claudeResult(output) : { output }
   } finally {
     discard(scratch)

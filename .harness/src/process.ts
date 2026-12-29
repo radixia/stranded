@@ -7,14 +7,36 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 export type Job = { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }
-type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string }
+type Failure = { stderr?: string; stdout?: string; code?: string; signal?: string; killed?: boolean }
+
+// A failed agent step: what it used anyway, and why it ended. 'stopped' means that the agent ran and reached
+// a limit, so the same thing again would do the same. 'throttled' means that the service was too busy.
+type Details = { usage?: { inputTokens: number; outputTokens: number; costUsd?: number }; kind?: 'stopped' | 'throttled'; retryAfterMs?: number }
+export class StepError extends Error {
+  usage?: Details['usage']
+  kind?: Details['kind']
+  retryAfterMs?: number
+  constructor(message: string, { usage, kind, retryAfterMs }: Details = {}) {
+    super(message)
+    this.usage = usage
+    this.kind = kind
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+type Extra = {
+  signal?: AbortSignal
+  // Makes a better error from everything the command wrote. The message is shortened and has no logins in it.
+  failed?: (message: string, end: { stdout: string; stderr: string; timedOut: boolean }) => Error
+}
 export async function run(
   { argv: [file, ...args], cwd, env }: Job,
   timeout = 900_000,
   maxBuffer = 8 * 1024 * 1024,
+  { signal, failed }: Extra = {},
 ) {
   try {
-    const { stdout } = await exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8' })
+    const { stdout } = await exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
     return stdout.trim()
   } catch (error) {
     const e = error as Failure
@@ -22,7 +44,9 @@ export async function run(
     const cut = e.signal || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
     const tail = (output = '') =>
       redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env).slice(-2000)
-    throw Error([file, e.signal || e.code, tail(e.stdout), tail(e.stderr)].filter(Boolean).join('\n'))
+    const message = [file, e.signal || e.code, tail(e.stdout), tail(e.stderr)].filter(Boolean).join('\n')
+    const timedOut = !!e.killed && !signal?.aborted && e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    throw failed?.(message, { stdout: e.stdout ?? '', stderr: e.stderr ?? '', timedOut }) ?? Error(message)
   }
 }
 

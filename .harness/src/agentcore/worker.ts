@@ -3,11 +3,11 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import type { Model } from '@strands-agents/sdk'
-import { discard, environment, isolated, run, temp } from '../process.js'
+import { discard, environment, isolated, redact, run, StepError, temp } from '../process.js'
 import { fsTool, runStrands, type Execute } from '../strands-coder.js'
 import { unpack } from './checkout.js'
 import {
-  LEASE, MAX_OUTPUT, MAX_REQUEST, request, SESSION_HEADER, VERSION, type Response, type Start,
+  LEASE, MAX_OUTPUT, MAX_REQUEST, MAX_RETRY_AFTER, request, SESSION_HEADER, VERSION, type Response, type Start,
 } from './protocol.js'
 
 // The Dockerfile creates this file and nothing else does. AgentCore gives every session its own microVM,
@@ -52,7 +52,11 @@ export function createWorker({ microvm, model, lease = LEASE }: Settings) {
       const patch = start.writable ? await checkout.diff() : undefined
       return { ...reply, status: 'done', output, usage, ...(patch?.length ? { patch: patch.toString('base64') } : {}) }
     } catch (error) {
-      return { ...reply, status: 'failed', error: String((error as Error).message).slice(0, 2000) }
+      const { usage, kind, retryAfterMs } = error instanceof StepError ? error : ({} as Partial<StepError>)
+      return {
+        ...reply, status: 'failed', error: redact(String((error as Error).message)).slice(0, 2000), usage, kind,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs: Math.min(retryAfterMs, MAX_RETRY_AFTER) }),
+      }
     } finally {
       discard(root)
     }

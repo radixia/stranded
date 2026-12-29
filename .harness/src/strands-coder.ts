@@ -2,18 +2,18 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { APIConnectionError as AnthropicConnectionError } from '@anthropic-ai/sdk'
 import {
-  Agent, ModelNetworkError, ModelRetryStrategy, ModelThrottledError, tool, type AfterModelCallEvent, type Model,
+  Agent, ContextWindowOverflowError, MaxTokensError, ModelNetworkError, ModelRetryStrategy, ModelThrottledError, tool, type AfterModelCallEvent, type Model,
 } from '@strands-agents/sdk'
 import { AnthropicModel } from '@strands-agents/sdk/models/anthropic'
 import { OpenAIModel } from '@strands-agents/sdk/models/openai'
 import { APIConnectionError as OpenAIConnectionError } from 'openai'
 import { z } from 'zod'
 import { dir, type Spec } from './config.js'
-import { Gate, interruptible, isolated } from './process.js'
+import { Gate, interruptible, isolated, StepError } from './process.js'
 
 export const fsTool = resolve(dir, 'tools/fs.sh')
 export type Execute = (cwd: string, argv: string[], writable: boolean) => Promise<string>
-export type Usage = { inputTokens: number; outputTokens: number; costUsd?: number }
+export type Usage = NonNullable<StepError['usage']>
 export type StepResult = { output: string; usage?: Usage }
 
 // Starting a process stops the whole controller for some milliseconds, and hundreds of sandboxes at once stop
@@ -85,7 +85,8 @@ const temporaryNames =
   /^(?:overloaded_error|api_error|rate_limit_error|server_error|server_is_overloaded|rate_limit_exceeded|(?:throttling|serviceUnavailable|internalServer|modelStreamError|modelTimeout)Exception|UND_ERR_.+|ERR_HTTP2_.+|ECONNRESET|EPIPE|ETIMEDOUT)$/i
 const temporaryText = /^(?:terminated|Stream ended without completing a message)$/
 // 'fault' is worth waiting for. 'garbage' is an answer that cannot be read: a new one is usually fine.
-export function judge(error: unknown): { kind?: 'fault' | 'garbage'; retryAfterMs: number } {
+export function judge(error: unknown): { kind?: 'fault' | 'garbage'; throttled: boolean; retryAfterMs: number } {
+  let throttled = false
   let kind: 'fault' | 'garbage' | undefined
   let retryAfterMs = 0
   let e = error as Reason | undefined
@@ -93,7 +94,8 @@ export function judge(error: unknown): { kind?: 'fault' | 'garbage'; retryAfterM
     const status = e.status ?? e.$metadata?.httpStatusCode
     const asked = e.headers?.get?.('retry-after') ?? e.$response?.headers?.['retry-after']
     if (asked) retryAfterMs = Math.max(0, /^[\d.]+$/.test(asked) ? Number(asked) * 1000 : Date.parse(asked) - Date.now()) || 0
-    if (status !== undefined && status >= 400 && ![408, 409, 429].includes(status) && status < 500) return { retryAfterMs }
+    if (status !== undefined && status >= 400 && ![408, 409, 429].includes(status) && status < 500) return { throttled: false, retryAfterMs }
+    if (e instanceof ModelThrottledError || status === 429 || status === 529) throttled = true
     if (
       e instanceof ModelThrottledError || e instanceof ModelNetworkError ||
       e instanceof AnthropicConnectionError || e instanceof OpenAIConnectionError ||
@@ -103,7 +105,7 @@ export function judge(error: unknown): { kind?: 'fault' | 'garbage'; retryAfterM
     else if (e instanceof SyntaxError || /^(?:unable to parse tool input JSON|Truncated event message)/.test(e.message ?? ''))
       kind ??= 'garbage'
   }
-  return { kind, retryAfterMs }
+  return { kind, throttled, retryAfterMs }
 }
 
 // One failed request must not throw away an agent's work so far. Waits have full jitter on top of what the
@@ -154,15 +156,20 @@ async function work(
   spec: Spec, cwd: string, prompt: string, writable: boolean, { model, region, execute, signal }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
+  const agent = new Agent({
+    model: model ?? (await createModel(spec, region)),
+    tools: [...workspaceTools(cwd, writable, spec.customHarness, execute, time.waited)],
+    systemPrompt:
+      'Work only in this checkout. The controller handles Git and runs the test suite. Follow the requested response format.',
+    printer: false,
+    retryStrategy: new Retries(time.waited),
+  })
+  // Failed steps cost money too.
+  const usage = () => {
+    const { inputTokens, outputTokens } = agent.metrics.accumulatedUsage
+    return inputTokens || outputTokens ? { inputTokens, outputTokens } : undefined
+  }
   try {
-    const agent = new Agent({
-      model: model ?? (await createModel(spec, region)),
-      tools: [...workspaceTools(cwd, writable, spec.customHarness, execute, time.waited)],
-      systemPrompt:
-        'Work only in this checkout. The controller handles Git and runs the test suite. Follow the requested response format.',
-      printer: false,
-      retryStrategy: new Retries(time.waited),
-    })
     // The process is about to end: do not wait for a tool or a provider that ignores the signal.
     const interrupted = new Promise<never>((_, reject) => interrupt.addEventListener('abort', () => reject(interrupt.reason)))
     const response = await Promise.race([interrupted, agent.invoke(prompt, {
@@ -170,12 +177,16 @@ async function work(
       cancelSignal: AbortSignal.any([time.signal, interrupt, ...(signal ? [signal] : [])]),
     })])
     if (response.stopReason !== 'endTurn')
-      throw Error('Agent stopped: ' + (time.signal.aborted ? 'out of time' : response.stopReason))
-    const used = response.metrics?.accumulatedUsage
-    return {
-      output: response.toString().trim(),
-      usage: used && { inputTokens: used.inputTokens, outputTokens: used.outputTokens },
-    }
+      throw new StepError('Agent stopped: ' + (time.signal.aborted ? 'out of time' : response.stopReason), { kind: 'stopped' })
+    return { output: response.toString().trim(), usage: usage() }
+  } catch (error) {
+    const { throttled, retryAfterMs } = judge(error)
+    const full = error instanceof MaxTokensError || error instanceof ContextWindowOverflowError
+    throw new StepError(error instanceof Error ? error.message : String(error), {
+      usage: usage(),
+      kind: throttled ? 'throttled' : full ? 'stopped' : error instanceof StepError ? error.kind : undefined,
+      retryAfterMs: throttled && retryAfterMs ? retryAfterMs : undefined,
+    })
   } finally {
     time.stop()
   }
