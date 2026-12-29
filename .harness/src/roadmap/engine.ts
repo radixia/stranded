@@ -287,7 +287,8 @@ export class Engine {
         if (lane?.dropped) throw new Rejection('review', 'Nobody needs this answer any more')
         if (lane) lane.reviewed = true
         const step = this.state.steps + 1
-        this.emit({ type: 'step.started', step, role, route: route.name, features, cost: this.price(role, route.name) })
+        const reserved = this.price(role, route.name)
+        this.emit({ type: 'step.started', step, role, route: route.name, features, cost: reserved })
         const begin = Date.now()
         const cost = (usage?: Usage): { cost?: number; source?: Source } => {
           if (usage?.costUsd !== undefined) return { cost: usage.costUsd, source: 'reported' }
@@ -295,7 +296,9 @@ export class Engine {
           if (usage && !usage.inputTokens && !usage.outputTokens) return { cost: 0, source: 'reported' }
           if (usage && route.price)
             return { cost: (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6, source: 'computed' }
-          return route.cost === undefined ? {} : { cost: route.cost, source: 'estimated' }
+          // It may have cost as much as was set aside for it, or as the dearest call since.
+          const guess = this.reserved({ role, route: route.name, cost: reserved })
+          return guess === undefined ? {} : { cost: guess, source: 'estimated' }
         }
         try {
           const { output, usage } = await this.deps.worker(role, route, cwd, prompt, features)
@@ -367,9 +370,11 @@ export class Engine {
   }
   // What to reserve for a call. An average would let hundreds of calls start on the strength of a cheap
   // one. The limit can still be crossed by the calls in flight, by as much as each of them costs more than
-  // it reserved: ten calls that reserved $1 and cost $3 can end $20 above it.
+  // it reserved: ten calls that reserved $1 and cost $3 can end $20 above it. With maxCost, a runner stops
+  // a call there, so each can only exceed it by the turn it was in.
   private price(role: StepRole, name: string) {
-    const cost = this.settings.routes[role].find((r) => r.name === name)?.cost
+    const route = this.settings.routes[role].find((r) => r.name === name)
+    const cost = route?.maxCost ?? route?.cost
     const most = this.state.scores[role + ':' + name]?.most
     return cost === undefined && !most ? undefined : Math.max(cost ?? 0, most ?? 0)
   }

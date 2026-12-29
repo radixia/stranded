@@ -46,7 +46,7 @@ export function createWorker({ microvm, model, lease = LEASE }: Settings) {
         // The model client is built here, inside the session: AgentCore starts microVMs from a snapshot,
         // and a client made earlier would hold credentials from before the session existed.
         // https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-sessions.html
-        model: model?.(start), region: start.region, maxTokens: start.maxTokens, execute, signal,
+        model: model?.(start), region: start.region, cap: start.cap, execute, signal,
       })
       if (output.length > MAX_OUTPUT) throw Error('The answer is larger than 1 MB')
       const patch = start.writable ? await checkout.diff() : undefined

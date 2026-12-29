@@ -29,7 +29,11 @@ export const request = z.discriminatedUnion('action', [
     model: z.string().min(1),
     region: z.string().min(1),
     writable: z.boolean(),
-    maxTokens: z.number().int().positive().optional(),
+    // The worker stops the agent at this amount. The controller still counts what the worker reports.
+    cap: z.strictObject({
+      maxCost: z.number().positive(),
+      price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }),
+    }).optional(),
     checkout: z.base64(),
   }),
   z.strictObject({ version: z.literal(VERSION), action: z.enum(['status', 'stop']), jobId }),

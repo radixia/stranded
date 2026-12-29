@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
-import { checkSpec, dir, type Config, type Role, type Spec } from './config.js'
+import { checkCap, checkSpec, dir, type Cap, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
 import { clip, environment, fenced, interruptible, redact, run, StepError, type Job } from './process.js'
@@ -17,7 +17,7 @@ function copyLogin(source: string, target: string, files: string[]) {
   }
 }
 
-export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
+export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?: number) {
   const interactive = spec.runner === 'herdr'
   const model = ['--model', spec.model]
   switch (spec.cli) {
@@ -42,6 +42,7 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
         '--settings',
         JSON.stringify(settings),
         ...(interactive ? [] : ['-p', '--output-format', 'json']),
+        ...(maxCost === undefined ? [] : ['--max-budget-usd', String(maxCost)]),
         prompt,
       ]
     }
@@ -188,9 +189,7 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
   return new StepError(message, timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000)))
 }
 
-// `maxTokens` ends a strands or agentcore step before its next turn once it has used that many, in and out.
-// The command line agents ignore it.
-export type Step = { label: string; spec: Spec; writable: boolean; maxTokens?: number }
+export type Step = { label: string; spec: Spec; writable: boolean } & Cap
 type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'>
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
 export async function runStep(config: StepConfig, step: Step, cwd: string, prompt: string): Promise<StepResult> {
@@ -204,20 +203,22 @@ export async function runStep(config: StepConfig, step: Step, cwd: string, promp
 }
 
 async function perform(
-  config: StepConfig, { label, spec, writable, maxTokens }: Step, cwd: string, prompt: string,
+  config: StepConfig, { label, spec, writable, maxCost, price }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
+  checkCap(label, { ...spec, maxCost, price })
+  const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
   if (spec.runner === 'strands')
-    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, maxTokens })
+    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, cap })
   if (spec.runner === 'agentcore') {
     checkSpec(label, spec, config.agentcore)
-    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, maxTokens }, cwd)
+    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap }, cwd)
   }
-  return interruptible((interrupt) => external(config, { label, spec, writable }, cwd, prompt, interrupt))
+  return interruptible((interrupt) => external(config, { label, spec, writable, maxCost }, cwd, prompt, interrupt))
 }
 
 let swept = false
 async function external(
-  config: StepConfig, { label, spec, writable }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+  config: StepConfig, { label, spec, writable, maxCost }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
 ): Promise<StepResult> {
   if (!swept) {
     swept = true
@@ -240,7 +241,7 @@ async function external(
         ' before exiting. Ask the user to approve leaving plan mode if needed.'
       console.log('Save the final response to', answer)
     }
-    const argv = cliArgs(spec, prompt, writable || isPane)
+    const argv = cliArgs(spec, prompt, writable || isPane, maxCost)
     if (isPane && !writable) argv.splice(1, 0, '--add-dir', responseDir)
     const job = fenced(cwd, scratch, argv, writable)
     if (isPane && !writable) job.env.HARNESS_RESPONSE = answer

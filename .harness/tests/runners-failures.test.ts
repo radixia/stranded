@@ -10,12 +10,13 @@ import { withEnv, type Fault } from './model-server.js'
 import { build, checkouts, claude, cloud, config, realWorker, served } from './runners-setup.js'
 
 // Runs a step that must fail, and returns its error.
-const failed = async (spec: Spec, cwd: string, prompt: string, settings: object = config, maxTokens?: number) => {
-  const error = await runStep(settings as typeof config, { label: 'a', spec, writable: true, maxTokens }, cwd, prompt).then(
+const failed = async (spec: Spec, cwd: string, prompt: string, settings: object = config, maxCost?: number) => {
+  const error = await runStep(settings as typeof config, { label: 'a', spec, writable: true, maxCost, price }, cwd, prompt).then(
     () => assert.fail('the step should fail'), (reason: unknown) => reason)
   assert.ok(error instanceof StepError)
   return error
 }
+const price = { input: 3, output: 15 }
 const after = (requests: number, fault: Fault) => (request: number) => (request > requests ? fault : undefined)
 const many = JSON.stringify({ actions: Array.from({ length: 70 }, () => ({ action: 'list', path: '.' })) })
 
@@ -23,8 +24,8 @@ for (const where of ['strands', 'agentcore'] as const) {
   const spec = where === 'strands' ? claude : cloud
   test('a failed ' + where + ' step reports its usage and why it ended', () =>
     checkouts(['adds-1'], async (at) => {
-      for (const [fault, prompt, message, kind, retryAfterMs, maxTokens] of [
-        [undefined, many, /Agent stopped: limitTotalTokens/, 'stopped', undefined, 1],
+      for (const [fault, prompt, message, kind, retryAfterMs, maxCost] of [
+        [undefined, many, /Agent stopped: at the cost limit of \$0\.02 for one call/, 'stopped', undefined, 0.02],
         [undefined, many, /Agent stopped: limitTurns/, 'stopped', undefined],
         [{ kind: 'status', status: 401 }, build('adds-1'), /_error/, undefined, undefined],
         [{ kind: 'status', status: 429, retryAfter: 1800 }, build('adds-1'), /_error/, 'throttled', 1_800_000],
@@ -32,11 +33,17 @@ for (const where of ['strands', 'agentcore'] as const) {
         await served({ fault: fault && after(2, fault) }, async (server) => {
           const worker = where === 'agentcore' ? await realWorker(server.env) : undefined
           try {
-            const error = await failed(spec, at('adds-1'), prompt, { ...config, agentcore: { ...config.agentcore, endpoint: worker?.endpoint } }, maxTokens)
+            const error = await failed(spec, at('adds-1'), prompt, { ...config, agentcore: { ...config.agentcore, endpoint: worker?.endpoint } }, maxCost)
             assert.match(error.message, message)
             assert.equal(error.kind, kind)
             assert.equal(error.retryAfterMs, retryAfterMs)
-            if (maxTokens) assert.equal(server.seen.length, 1, 'the first call passes the limit, and there is no second')
+            if (maxCost) {
+              const spent = (usage: { inputTokens: number; outputTokens: number }) => (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1e6
+              const { usage } = error
+              // The same prompt always costs the same per turn, or a little more as it grows.
+              assert.ok(server.seen.length > 1 && server.seen.length < 60, server.seen.length + ' turns')
+              assert.ok(spent(usage!) >= maxCost && spent(usage!) < maxCost * (1 + 2 / server.seen.length), '$' + spent(usage!))
+            }
             assert.ok(error.usage!.inputTokens > 0 && error.usage!.outputTokens > 0)
           } finally {
             worker?.stop()
@@ -80,6 +87,21 @@ test('a failed command line agent reports its usage and why it ended, without a 
         const login = await failed(headless('claude'), cwd, 'x')
         assert.deepEqual([login.message, login.kind, login.usage], ['claude\nNot logged in', undefined, spent])
       }
+      // Echoes its options, which the real CLI does not, to show that the cap reaches it.
+      const step = (cli: 'claude' | 'codex', maxCost?: number) =>
+        runStep(config, { label: 'a', spec: headless(cli), writable: false, maxCost }, cwd, 'x')
+      writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "$@"\n')
+      assert.match((await step('claude', 0.5)).output, / --max-budget-usd 0\.5 x$/)
+      assert.doesNotMatch((await step('claude')).output, /max-budget/)
+      await assert.rejects(step('codex', 0.5), /maxCost works with/)
+      // As printed by version 2.1.358 when a cap of $0.10 was reached.
+      says('claude', JSON.stringify({
+        type: 'result', subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: 0.135, num_turns: 3,
+        usage: { input_tokens: 20000, output_tokens: 2000 }, errors: ['Reached maximum budget ($0.1)'],
+      }), '', 1)
+      const capped = await failed(headless('claude'), cwd, 'x', config, 0.1)
+      assert.deepEqual([capped.message, capped.kind, capped.usage],
+        ['Agent stopped: error_max_budget_usd', 'stopped', { inputTokens: 20000, outputTokens: 2000, costUsd: 0.135 }])
       says('codex', '', 'ERROR: exceeded retry limit, last status: 429 Too Many Requests, try again in 12.5s', 1)
       const limited = await failed(headless('codex'), cwd, 'x')
       assert.deepEqual([limited.kind, limited.retryAfterMs, limited.usage], ['throttled', 12_500, undefined])

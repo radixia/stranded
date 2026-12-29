@@ -2,7 +2,8 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { APIConnectionError as AnthropicConnectionError } from '@anthropic-ai/sdk'
 import {
-  Agent, ContextWindowOverflowError, MaxTokensError, ModelNetworkError, ModelRetryStrategy, ModelThrottledError, tool, type AfterModelCallEvent, type Model,
+  AfterModelCallEvent, Agent, BeforeModelCallEvent, ContextWindowOverflowError, MaxTokensError, ModelNetworkError, ModelRetryStrategy,
+  ModelThrottledError, tool, type Model,
 } from '@strands-agents/sdk'
 import { AnthropicModel } from '@strands-agents/sdk/models/anthropic'
 import { OpenAIModel } from '@strands-agents/sdk/models/openai'
@@ -85,8 +86,9 @@ const temporaryNames =
   /^(?:overloaded_error|api_error|rate_limit_error|server_error|server_is_overloaded|rate_limit_exceeded|(?:throttling|serviceUnavailable|internalServer|modelStreamError|modelTimeout)Exception|UND_ERR_.+|ERR_HTTP2_.+|ECONNRESET|EPIPE|ETIMEDOUT)$/i
 const temporaryText = /^(?:terminated|Stream ended without completing a message)$/
 // 'fault' is worth waiting for. 'garbage' is an answer that cannot be read: a new one is usually fine.
-export function judge(error: unknown): { kind?: 'fault' | 'garbage'; throttled: boolean; retryAfterMs: number } {
+export function judge(error: unknown): { kind?: 'fault' | 'garbage'; throttled: boolean; refused: boolean; retryAfterMs: number } {
   let throttled = false
+  let refused = false
   let kind: 'fault' | 'garbage' | undefined
   let retryAfterMs = 0
   let e = error as Reason | undefined
@@ -94,7 +96,9 @@ export function judge(error: unknown): { kind?: 'fault' | 'garbage'; throttled: 
     const status = e.status ?? e.$metadata?.httpStatusCode
     const asked = e.headers?.get?.('retry-after') ?? e.$response?.headers?.['retry-after']
     if (asked) retryAfterMs = Math.max(0, /^[\d.]+$/.test(asked) ? Number(asked) * 1000 : Date.parse(asked) - Date.now()) || 0
-    if (status !== undefined && status >= 400 && ![408, 409, 429].includes(status) && status < 500) return { throttled: false, retryAfterMs }
+    if (status !== undefined && status >= 400 && ![408, 409, 429].includes(status) && status < 500) return { throttled: false, refused: true, retryAfterMs }
+    // An answer that began has status 200, and one that never reached the provider has none.
+    if ((status !== undefined && status >= 400) || e.code === 'ECONNREFUSED' || e.code === 'ENOTFOUND') refused = true
     if (e instanceof ModelThrottledError || status === 429 || status === 529) throttled = true
     if (
       e instanceof ModelThrottledError || e instanceof ModelNetworkError ||
@@ -105,7 +109,7 @@ export function judge(error: unknown): { kind?: 'fault' | 'garbage'; throttled: 
     else if (e instanceof SyntaxError || /^(?:unable to parse tool input JSON|Truncated event message)/.test(e.message ?? ''))
       kind ??= 'garbage'
   }
-  return { kind, throttled, retryAfterMs }
+  return { kind, throttled, refused, retryAfterMs }
 }
 
 // One failed request must not throw away an agent's work so far. Waits have full jitter on top of what the
@@ -148,13 +152,16 @@ export function clock(work = WORK) {
   }
 }
 
-type Options = { model?: Model; region?: string; execute?: Execute; signal?: AbortSignal; maxTokens?: number }
+type Options = {
+  model?: Model; region?: string; execute?: Execute; signal?: AbortSignal
+  cap?: { maxCost: number; price: { input: number; output: number } }
+}
 export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: boolean, options: Options = {}) =>
   interruptible((interrupt) => work(spec, cwd, prompt, writable, options, interrupt))
 
 async function work(
   spec: Spec, cwd: string, prompt: string, writable: boolean,
-  { model, region, execute, signal, maxTokens }: Options, interrupt: AbortSignal,
+  { model, region, execute, signal, cap }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
   const agent = new Agent({
@@ -165,18 +172,34 @@ async function work(
     printer: false,
     retryStrategy: new Retries(time.waited),
   })
-  // Failed steps cost money too.
+  // Requests that were neither answered in full nor refused. They may be billed, and nobody says how much.
+  let unknown = 0
+  agent.addHook(BeforeModelCallEvent, () => void unknown++)
+  agent.addHook(AfterModelCallEvent, ({ error }) => {
+    if (!error || judge(error).refused) unknown--
+  })
+  // Failed steps cost money too. Zero means that nothing was used, and undefined that we cannot tell.
   const usage = () => {
     const { inputTokens, outputTokens } = agent.metrics.accumulatedUsage
-    return inputTokens || outputTokens ? { inputTokens, outputTokens } : undefined
+    return inputTokens || outputTokens || !unknown ? { inputTokens, outputTokens } : undefined
   }
+  let capped = false
+  // The SDK has limits on tokens, but input and output have different prices.
+  if (cap)
+    agent.addHook(BeforeModelCallEvent, (event) => {
+      const { inputTokens, outputTokens } = agent.metrics.accumulatedUsage
+      if ((inputTokens * cap.price.input + outputTokens * cap.price.output) / 1e6 < cap.maxCost) return
+      capped = true
+      event.cancel = 'at the cost limit'
+    })
   try {
     // The process is about to end: do not wait for a tool or a provider that ignores the signal.
     const interrupted = new Promise<never>((_, reject) => interrupt.addEventListener('abort', () => reject(interrupt.reason)))
     const response = await Promise.race([interrupted, agent.invoke(prompt, {
-      limits: { turns: 60, ...(maxTokens ? { totalTokens: maxTokens } : {}) },
+      limits: { turns: 60 },
       cancelSignal: AbortSignal.any([time.signal, interrupt, ...(signal ? [signal] : [])]),
     })])
+    if (capped) throw new StepError('Agent stopped: at the cost limit of $' + cap!.maxCost + ' for one call', { kind: 'stopped' })
     if (response.stopReason !== 'endTurn')
       throw new StepError('Agent stopped: ' + (time.signal.aborted ? 'out of time' : response.stopReason), { kind: 'stopped' })
     return { output: response.toString().trim(), usage: usage() }

@@ -18,7 +18,7 @@ type Transport = {
   pace?: Pace
   close?(): void
 }
-export type Job = { model: string; writable: boolean; prompt: string; maxTokens?: number }
+export type Job = { model: string; writable: boolean; prompt: string; cap?: Start['cap'] }
 export type Options = { signal?: AbortSignal; timeout?: number; poll?: number; backoff?: number }
 
 async function collect(body: AsyncIterable<Uint8Array>) {
@@ -224,7 +224,7 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
   const upload = async () => {
     const start: Start = {
       version: VERSION, action: 'start', jobId, prompt: job.prompt, model: job.model,
-      region: settings.region, writable: job.writable, maxTokens: job.maxTokens, checkout: '',
+      region: settings.region, writable: job.writable, cap: job.cap, checkout: '',
     }
     const room = MAX_REQUEST - encode(start).length
     const packed = await packing.enter()
@@ -260,7 +260,9 @@ async function invoke(settings: AgentCore, job: Job, cwd: string, options: Optio
   } catch (error) {
     if (deadline.aborted) throw Error('AgentCore step timed out after ' + Math.round(timeout / 1000) + ' s')
     // More sessions than the account may have. It passes when others end.
-    if ((error as Error).name === 'ServiceQuotaExceededException') throw new StepError((error as Error).message, { kind: 'throttled' })
+    const quota = (error as Error).name === 'ServiceQuotaExceededException'
+    // No agent ran, so nothing has to be counted.
+    if (quota || !started) throw new StepError((error as Error).message, { usage: { inputTokens: 0, outputTokens: 0 }, kind: quota ? 'throttled' : undefined })
     throw error
   } finally {
     // Its own time limit: the step's may already be spent.

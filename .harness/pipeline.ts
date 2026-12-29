@@ -17,8 +17,8 @@ async function main() {
   const envFile = join(dir, '.env')
   if (existsSync(envFile)) process.loadEnvFile(envFile)
   if (roadmap)
-    return roadmapMain(args.slice(1), (config) => (role, { name: _name, cost: _cost, price: _price, ...spec }, cwd, prompt, features) =>
-        runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: role === 'developer' }, cwd, prompt))
+    return roadmapMain(args.slice(1), (config) => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features) =>
+        runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: role === 'developer', maxCost, price }, cwd, prompt))
   const config = configure(args)
   if (config.check) {
     await isolated(config.repo, [fsTool, 'list', '.'], false)

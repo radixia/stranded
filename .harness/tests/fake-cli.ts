@@ -16,11 +16,13 @@ const text = { type: 'string' as const }
 if (cli === 'claude') {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     print: { type: 'boolean', short: 'p' }, model: text, effort: text, 'permission-mode': text, settings: text, 'output-format': text,
+    'max-budget-usd': text,
   } })
   const mode = values['permission-mode']!
   need(values.print && values.model && values['output-format'] === 'json', 'wrong options')
   need(['default', 'acceptEdits', 'plan'].includes(mode), 'unknown permission mode')
   need(process.env.ANTHROPIC_API_KEY || existsSync(join(process.env.CLAUDE_CONFIG_DIR!, '.credentials.json')), 'not logged in')
+  need(Number(values['max-budget-usd']) === 5, 'the cap of the route is missing')
   const hooks = JSON.parse(values.settings!).hooks.PreToolUse as { matcher: string; hooks: { command: string }[] }[]
   const result = play(positionals[0], process.cwd(), ({ action, path, content }: Action) => {
     if (action !== 'write') return

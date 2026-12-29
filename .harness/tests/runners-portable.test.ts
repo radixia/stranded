@@ -16,7 +16,8 @@ import { arn, realWorker } from './runners-setup.js'
 
 const features = demoFeatures(8)
 const cost = 0.01
-const native = { runner: 'strands', cli: 'strands', cost }
+const maxCost = 5
+const native = { runner: 'strands', cli: 'strands', cost, maxCost, price: { input: 3, output: 15 } }
 const claude = { ...native, provider: 'anthropic', model: 'claude-sonnet-4-6' }
 const cloud = { ...native, runner: 'agentcore', provider: 'bedrock', model: 'eu.anthropic.claude-sonnet-4-6' }
 const headless = { runner: 'headless', cost }
@@ -24,7 +25,7 @@ const routes = {
   strands: { architect: claude, developer: claude, reviewer: { ...native, provider: 'openai', model: 'gpt-5.4' } },
   agentcore: { architect: cloud, developer: cloud, reviewer: cloud },
   headless: {
-    architect: { ...headless, cli: 'claude', model: 'opus' }, developer: { ...headless, cli: 'claude', model: 'sonnet' },
+    architect: { ...headless, cli: 'claude', model: 'opus', maxCost }, developer: { ...headless, cli: 'claude', model: 'sonnet', maxCost },
     reviewer: { ...headless, cli: 'codex', model: 'gpt-5.4' },
   },
 }
