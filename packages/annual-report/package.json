@@ -1,0 +1,25 @@
+{
+  "name": "@stranded/annual-report",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Annual-report engine: load, check, tag, restate (IFRS 18) and draft ESEF reports. Commercial: never merge to main.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.21"
+  },
+  "scripts": {
+    "test": "node --test --experimental-strip-types 'test/**/*.test.ts'",
+    "typecheck": "tsc --noEmit",
+    "suite": "node --experimental-strip-types scripts/suite.ts",
+    "check": "node --experimental-strip-types scripts/check.ts",
+    "build:page": "node scripts/build-page.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

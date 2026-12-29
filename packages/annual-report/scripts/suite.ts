@@ -1,0 +1,15 @@
+// Runs ESMA's conformance suite. Strict: an invalid sample must raise the expected code; no sample may raise any other xbrl/esef error or warning (ignore-error excepted).
+import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs'; import { dirname, join, basename } from 'node:path';
+import { parseXml } from '../src/xml.ts'; import { check } from '../src/engine.ts'; import { DATA, nodeBases } from './node-bases.ts';
+const only = process.argv.slice(2).filter(a => !a.startsWith('--')), verbose = process.argv.includes('-v') || process.argv.includes('--v') || only.length > 0;
+let pass = 0, n = 0, crashes = 0; const fails: string[] = [], t0 = Date.now();
+for (const kind of ['inline_xbrl', 'pure_xhtml']) for (const tc of readdirSync(`${DATA}/suite/tests/${kind}`).sort()) {
+  if (only.length && !only.includes(tc)) continue; const dir = `${DATA}/suite/tests/${kind}/${tc}`; if (!existsSync(`${dir}/index.xml`)) continue;
+  for (const v of parseXml(readFileSync(`${dir}/index.xml`)).root.find('variation')) {
+    n++; const data = v.child('data')!, file = [...data.elements()].find(e => e.attr('readMeFirst') === 'true')!.text().trim(), path = join(dir, file); const res = v.child('result')!; const exp = [...res.find('error')].map(e => e.text().trim()), ign = new Set([...res.find('ignore-error')].map(e => e.text().trim())); const invalid = res.attr('expected') !== 'valid';
+    const sib = new Map<string, Uint8Array>(); if (/html?$/i.test(path) && file.includes('/')) { const walk = (d: string, p: string) => { for (const x of readdirSync(d)) { const q = join(d, x); if (statSync(q).isDirectory()) walk(q, p + x + '/'); else if (q !== path) sib.set(p + x, readFileSync(q)); } }; walk(dirname(path), ''); }
+    let codes: string[] = [], crash = ''; try { const r = check(basename(path), readFileSync(path), nodeBases, { siblings: sib }); codes = [...new Set(r.findings.filter(f => (f.source === 'esef' || f.source === 'xbrl') && f.severity !== 'info').map(f => f.code))]; crash = r.log.events.filter(e => e.type === 'RuleFailed').map(e => (e as any).ruleSet + ': ' + (e as any).error.slice(0, 200)).join('; '); } catch (e) { crash = String((e as Error).stack).slice(0, 300); }
+    const extra = codes.filter(c => !exp.includes(c) && !ign.has(c)); const got = !invalid ? true : exp.length ? exp.every(c => codes.includes(c)) : codes.length > 0; const ok = got && !extra.length && !crash; if (ok) pass++; else fails.push(`${tc}/${v.attr('id')}  expected ${invalid ? exp.join('+') || 'invalid' : 'valid'}; ${got ? '' : 'MISSED; '}${extra.length ? 'extra ' + extra.join(',') : ''} ${crash ? 'CRASH ' + crash : ''}`); if (crash) crashes++;
+    if (verbose) console.log(`${ok ? 'ok  ' : 'FAIL'} ${tc}/${v.attr('id')} ${codes.join(',')} :: ${v.child('description')?.text().trim().slice(0, 140)}`);
+  } }
+if (!process.argv.includes('--quiet')) for (const f of fails) console.log(f); console.log(`\n${pass}/${n} as expected; ${crashes} crashes; ${Date.now() - t0} ms`); process.exitCode = pass === n ? 0 : 1;
