@@ -282,3 +282,21 @@ test('a step cut off on a route that was renamed since still counts', () => prod
   assert.deepEqual([again.state.spent, again.state.unpriced], [1, 0])
   await again.run()
 }))
+
+test('keeping a refused change runs no diff command from the Git settings', () => product(async (s) => {
+  const mark = join(s.repo, '..', 'ran')
+  const tool = join(s.repo, '..', 'tool.sh')
+  writeFileSync(tool, '#!/bin/sh\necho ran >> "' + mark + '"\ncat "$1"\n', { mode: 0o755 })
+  await git(s.repo, 'config', 'diff.external', tool)
+  await git(s.repo, 'config', 'diff.tool.textconv', tool)
+  s.settings.attempts = 1
+  const r = await (await start(s, [one('a')], { worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+    const answer = await normal(role, route, cwd, prompt, features)
+    writeFileSync(join(cwd, '.gitattributes'), '* diff=tool\n')
+    writeFileSync(join(cwd, '.npmrc'), 'fund=false\n')
+    return answer
+  }) })).run()
+  assert.equal(r.landed, 0)
+  assert.ok(readFileSync(r.features[0].patch!, 'utf8').includes('+fund=false'))
+  assert.ok(!existsSync(mark), 'the controller ran ' + tool)
+}))

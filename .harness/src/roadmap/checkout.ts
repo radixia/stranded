@@ -166,7 +166,7 @@ export async function forbidden(cwd: string, before: string, after: string, prot
       cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ':(top,glob)**/package.json',
     )
     const scripts = async (sha: string, file: string) => {
-      const source = await g(cwd, 'show', sha + ':' + file).catch(() => '{}')
+      const source = await g(cwd, 'show', '--no-textconv', sha + ':' + file).catch(() => '{}')
       try {
         return (JSON.parse(source).scripts ?? {}) as Record<string, unknown>
       } catch {

@@ -389,7 +389,7 @@ export class Engine {
   private async propose(f: FeatureState) {
     if (this.halted) throw this.halted
     let text: string
-    if (f.spec) text = await g(this.config.repo, 'show', this.state.base + ':' + f.spec)
+    if (f.spec) text = await g(this.config.repo, 'show', '--no-textconv', this.state.base + ':' + f.spec)
     else
       text = await this.checkouts.use('spec', this.state.base, async (cwd) => {
         const answer = await this.step(
@@ -476,7 +476,7 @@ export class Engine {
               'guard', 'These are protected and must go back to how they were: ' + some(bad),
               await this.keepPatch(f, cwd, base, revision, bad.map((file) => file.split(' script "')[0])),
             )
-          if ((await g(cwd, 'show', revision + ':' + spec)) !== f.text)
+          if ((await g(cwd, 'show', '--no-textconv', revision + ':' + spec)) !== f.text)
             throw new Rejection('guard', 'The approved specification was changed. Restore ' + spec)
           if (!(await g(cwd, 'diff', '--name-only', base, revision, '--', '.', ':(top,exclude)' + spec)))
             throw new Rejection('guard', 'Nothing was implemented')
@@ -495,7 +495,7 @@ export class Engine {
   private async keepPatch(f: FeatureState, cwd: string, base: string, revision: string, files: string[]) {
     const file = join(dirname(this.journal.file), 'refused-' + f.id + '.patch')
     const paths = files.map((path) => ':(top,literal)' + path)
-    await g(cwd, 'diff', '--binary', '--output=' + file, base, revision, '--', ...paths)
+    await g(cwd, 'diff', '--no-ext-diff', '--no-textconv', '--binary', '--output=' + file, base, revision, '--', ...paths)
     return file
   }
 
