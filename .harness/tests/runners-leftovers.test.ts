@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { dir } from '../src/config.js'
@@ -21,7 +21,7 @@ async function controllers(action: (tmp: string, begin: (seconds?: number) => Pr
   try {
     for (const name of ['bin', 'tmp', 'login', 'work']) mkdirSync(join(root, name))
     writeFileSync(join(root, 'login/auth.json'), '{"fake":"login"}')
-    writeFileSync(join(root, 'bin/codex'), '#!/bin/sh\ntouch started\nexec sleep "$SECONDS_TO_RUN"\n'.replace('"$SECONDS_TO_RUN"', '$(cat seconds)'))
+    writeFileSync(join(root, 'bin/codex'), '#!/bin/sh\necho $$ > started\nexec sleep "$SECONDS_TO_RUN"\n'.replace('"$SECONDS_TO_RUN"', '$(cat seconds)'))
     chmodSync(join(root, 'bin/codex'), 0o700)
     const env = complete({
       PATH: join(root, 'bin') + ':' + process.env.PATH, TMPDIR: join(root, 'tmp'), CODEX_HOME: join(root, 'login'), OPENAI_API_KEY: '',
@@ -68,9 +68,26 @@ test('the next start removes what a killed controller left, and nothing else', (
       mkdirSync(join(tmp, name))
       writeFileSync(join(tmp, name, 'auth.json'), 'x')
     }
-    const next = await begin(0)
-    // It may have ended already.
-    await until(() => next.exitCode !== null, 'the next run ends')
+    const another = async () => {
+      const next = await begin(0)
+      // It may have ended already.
+      await until(() => next.exitCode !== null, 'the next run ends')
+    }
+    if (process.platform === 'darwin') {
+      // Nothing ends an agent with its controller there, and it still needs its login.
+      const agent = Number(readFileSync(join(tmp, '../work/1/started'), 'utf8'))
+      await another()
+      assert.equal(copies(tmp).length, 2 + foreign.length, 'a login in use stays')
+      process.kill(agent, 'SIGKILL')
+      await until(() => {
+        try {
+          return !process.kill(agent, 0)
+        } catch {
+          return true
+        }
+      }, 'the agent ends')
+    }
+    await another()
     assert.deepEqual(copies(tmp).sort(), [kept, ...foreign.map((name) => name + '/auth.json')].sort())
     assert.equal(living.exitCode, null)
   }))
