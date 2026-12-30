@@ -68,10 +68,13 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
       try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
         if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
       }
+      // Budget laws are large: keep only the few texts in use.
+      if (cache.size >= 6) cache.delete(cache.keys().next().value!);
       cache.set(k, v);
     }
     return cache.get(k)!;
   };
+  groups.sort((a, b) => a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0);
   for (const g of groups) {
     const u: Unit = { act: act.urn, target: g.urn, annex: g.annex, article: g.id, date: g.last,
       ordered: Math.max(1, g.ordered), status: 'missed', flagged: true, reasons: [] };
