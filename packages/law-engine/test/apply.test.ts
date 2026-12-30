@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseAkn, splitLabels, stripEditorial } from '../src/akn.ts';
+import { joinQuoted, parseAkn, splitLabels, stripEditorial } from '../src/akn.ts';
 import { periods, readArticles, sentences } from '../src/apply.ts';
 import { unitLines } from '../src/structure.ts';
 import { canon } from '../src/compare.ts';
@@ -72,4 +72,16 @@ test('labels glued to the line before them become units of their own', () => {
   assert.deepEqual(splitLabels(['10. Testo. 10.1. Altro testo.', '10-bis. Fine.']), ['10. Testo.', '10.1. Altro testo.', '10-bis. Fine.']);
   assert.deepEqual(splitLabels(['3. Contiene: a) uno;', 'b) due.']), ['3. Contiene:', 'a) uno;', 'b) due.']);
   assert.deepEqual(splitLabels(['3. Vedi il punto: a) e basta.']), ['3. Vedi il punto: a) e basta.']);
+});
+test('words missing where the act puts them, written once elsewhere: changed there, never without a doubt', () => {
+  const r = amend(LAW, [`1. ${ON} al comma 1, le parole: «ferme le altre» sono sostituite dalle seguenti: «salve le altre».`]);
+  assert.match(r.text, /Restano salve le altre norme/);
+  assert.match(r.doubts.join(), /un altro punto dell'articolo/);
+});
+test('units quoted by an amending law are its words, not its commas', () => {
+  const law = ['1. Alla legge 3 marzo 2001, n. 7, sono apportate le seguenti modificazioni:', "a) l'articolo 2 e' sostituito dal seguente: «Art. 2. - 1. Uno.", '2. Due.»;', "b) l'articolo 3 e' abrogato.", '2. Nulla cambia.'];
+  assert.deepEqual(joinQuoted(law).length, 4);
+  const r = amend(law, [`1. ${ON} il comma 2 e' sostituito dal seguente: «2. Tutto cambia.».`]);
+  assert.match(r.text, /2\. Due\.»; b\) .* 2\. Tutto cambia\.$/);
+  assert.deepEqual(r.doubts, []);
 });
