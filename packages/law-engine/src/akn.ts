@@ -161,13 +161,20 @@ export function splitLabels(ls: string[]): string[] {
   let comma = '', cn = 0, letter = '', ln = 0;
   const esc = (x: string) => x.replace(/[.]/g, '\\.');
   const opens = new Map<string, number>();
+  // Numberings still open, the outer first: a quoted article counts by itself, then the outer count goes on.
+  const counts: string[] = [];
+  const count = (n: string) => {
+    let k = counts.length - 1;
+    while (k >= 0 && counts[k] !== n && !successors(counts[k]!).includes(n)) k--;
+    if (k < 0) counts.push(n); else counts.splice(k, counts.length, n);
+  };
   ls.forEach((l, i) => { const m = LINE_LABEL.exec(l); if (m?.[1] && !m[2]) opens.set(m[1], i); });
   for (let i = 0; i < ls.length; i++) {
     let l = ls[i]!;
     const next = ls[i + 1] ?? '';
     for (;;) {
       const m = LINE_LABEL.exec(l);
-      if (m?.[1]) { if (m[1] !== comma) cn = 0; comma = m[1]; if (m[2]) cn = +m[2].split('.').pop()!; letter = ''; }
+      if (m?.[1]) { if (m[1] !== comma) cn = 0; count(comma = m[1]); if (m[2]) cn = +m[2].split('.').pop()!; letter = ''; }
       else if (m?.[3]) { if (m[3] !== letter) ln = 0; letter = m[3]; if (m[4]) ln = +m[4].split('.').pop()!; }
       const from = m?.[0].length ?? 0, spots: number[] = [];
       const seek = (re: RegExp) => { const x = re.exec(l.slice(from)); if (x) spots.push(from + x.index + x[0].length); };
@@ -181,7 +188,7 @@ export function splitLabels(ls: string[]): string[] {
       // "a-bis) uno; a-ter) due; b) tre" on one line.
       for (const next of successors(m?.[5] ?? m?.[3] ?? '')) seek(new RegExp(`^[^"«]*?;\\s+(?=${next}\\)\\s)`));
       // The paragraph after this one, left at the end of its line or of its last letter: only if it opens no other line.
-      if (comma) for (const next of successors(comma)) if ((opens.get(next) ?? -1) <= i) {
+      for (const next of new Set(counts.flatMap(successors))) if ((opens.get(next) ?? -1) <= i) {
         for (const x of l.slice(from).matchAll(new RegExp(`(?<!(?:^|[\\s('’])(?:nn?|artt?|co?|pp?|pagg?|lett|cap|num|tab|all|reg|cod|vol|sez|par))\\.[»")]?\\s+(?=${next}\\.(?:\\s+["«]?\\p{L}|\\p{Lu}))`, 'gu'))) {
           const at = from + x.index + x[0].length, before = l.slice(0, at);
           // Not after a label printed twice, nor in a list with numbers of its own.

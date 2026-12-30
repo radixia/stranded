@@ -78,6 +78,7 @@ test('labels glued to the line before them become units of their own', () => {
   assert.deepEqual(splitLabels(['3. Contiene: a) uno;', 'b) due.']), ['3. Contiene:', 'a) uno;', 'b) due.']);
   assert.deepEqual(splitLabels(['3. Vedi il punto: a) e basta.']), ['3. Vedi il punto: a) e basta.']);
   assert.deepEqual(splitLabels(['7. Le boe:', 'a) uno;', 'b) quelle del comma 9. 8. Le reti. 9. le navi.', '10. Fine.']), ['7. Le boe:', 'a) uno;', 'b) quelle del comma 9.', '8. Le reti.', '9. le navi.', '10. Fine.']);
+  assert.deepEqual(splitLabels(['1. Le boe:', 'a) dopo l\'articolo 5 e\' inserito:', '«Art. 5-bis. 1. Uno.', '4. Quattro.', '5. Cinque.»;', 'b) la fine. 2. Le reti.']).slice(-2), ['b) la fine.', '2. Le reti.']);
   for (const l of ["7. Vedi l'art. 8. Resta fermo.", '7. Contiene: a) i dati: 1. uno. 8. due.', '8. 8. Due.', '7. Dopo il comma: «7. Uno. 8. Due.» resta.']) assert.deepEqual(splitLabels([l, '9. Altro.']), [l, '9. Altro.']);
   assert.deepEqual(splitLabels(['7. Uno. 8. Due.', '8. Tre.']), ['7. Uno. 8. Due.', '8. Tre.']);
 });
