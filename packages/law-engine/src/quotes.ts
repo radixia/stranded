@@ -11,6 +11,8 @@ export const QRE = '\u27e6(\\d+)\u27e7';
 
 /** After a quote that was never closed: the next line that is again an instruction. */
 const NEXT_ORDER = /\n(?=(?:\S{1,12}[).] )?(?:al |all'|alla |alle |ai |agli |dopo |prima |il |la |le |l'|i |gli |e' |sono |nel )[^\n]*(?:sostituit|inserit|aggiunt|soppress|abrogat|modificazioni))/i;
+/** The same on one line, for items that go on with the letters of the act itself: "...: dieci anni; aaa) gli articoli 13 e 14 sono abrogati". */
+const NEXT_ITEM = /(?<=[;.] )(?=[a-z]{1,3}(?:-\w+)?\) (?:all'|agli |dopo |l'|gli )articol[oi] [^«\n]{0,160}?(?:sostituit|inserit|aggiunt|soppress|abrogat|modificazioni))/i;
 /** What stands right after a closing mark in an instruction. */
 const AFTER_CLOSE = /^\s*(?:[;.,]?\s*(?:\n|$)|(?:,? ?(?:e'|è|sono) (?:sostituit|inserit|aggiunt|soppress|abrogat)))/;
 
@@ -31,6 +33,11 @@ export function mask(src: string): Masked {
   };
   while (i < src.length) {
     const c = src[i]!;
+    // "sono inseriti i seguenti: Art. 7-undecies (...)": new articles printed without marks.
+    if (c === 'A' && /seguent[ei]:\s+$/i.test(src.slice(Math.max(0, i - 14), i)) && /^Art\. \d/.test(src.slice(i, i + 7))) {
+      const m = NEXT_ORDER.exec(src.slice(i)), stop = i + (m ? m.index : src.length - i);
+      take(i, stop, false); i = ended = stop; continue;
+    }
     // A closing mark with no opening one: the text before was closed a paragraph too soon.
     if (c === '»' && ended >= 0 && /^[;.,]?\s*\n\s*(?:\d|[a-z]{1,2}\))/.test(src.slice(ended, ended + 12))) {
       const n = quotes.length - 1;
@@ -38,21 +45,23 @@ export function mask(src: string): Masked {
       text = text.slice(0, printed); i = ended = i + 1; continue;
     }
     if (c !== '«' && c !== '“' && c !== '"' || c === '"' && /[^\s(:'«]/.test(src[i - 1] ?? ' ') && /[\s;,.]/.test(src[i + 1] ?? ' ')) { text += c; i++; continue; }
-    const e = end(src, i);
+    let e = end(src, i); if (e.at < 0) e = end(src, i, true);
     if (e.at >= 0) { take(i + 1, e.at, e.ok); i = ended = e.at + 1; continue; }
     const rest = src.slice(i + 1), m = NEXT_ORDER.exec(rest);
-    const stop = i + 1 + (m ? m.index : rest.length);
+    const near = NEXT_ITEM.exec(rest.slice(0, m?.index)), stop = i + 1 + (near ? near.index : m ? m.index : rest.length);
     take(i + 1, stop, false); i = ended = stop;
   }
   return { text, quotes, bad };
 }
 
-function end(src: string, from: number): { at: number; ok: boolean } {
+/** `lax`: a mark inside was never closed, so the first one that the verb of the instruction follows ends the quotation. */
+function end(src: string, from: number, lax = false): { at: number; ok: boolean } {
   const stack = [src[from]!];
   for (let i = from + 1; i < src.length; i++) {
     const c = src[i]!, top = stack[stack.length - 1]!;
     if (c === '«' || c === '“') stack.push(c);
     else if (c === '»' || c === '”') {
+      if (lax && stack.length > 1 && /^,? ?(?:e'|è|sono) (?:sostituit|soppress|inserit|aggiunt|abrogat)/.test(src.slice(i + 1, i + 24))) return { at: i, ok: false };
       const mate = stack.lastIndexOf(c === '»' ? '«' : '“');
       if (mate >= 0) { stack.length = mate; if (!mate) return { at: i, ok: true }; }
       else if (stack.length === 1 && AFTER_CLOSE.test(src.slice(i + 1, i + 40))) return { at: i, ok: false };

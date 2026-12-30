@@ -50,7 +50,7 @@ export const LATIN = '(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|n
 /** Letters after "zz": "aaa", "rrr". */
 export const TRIPLE = [...'abcdefghijklmnopqrstuvwxyz'].map(c => c.repeat(3)).join('|');
 /** "5", "25-octies.1", "1-bis" */
-export const NUM = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*(?:-(?:${LATIN}))?`;
+export const NUM = `\\d+(?:[ -](?:${LATIN})(?:\\d(?!\\d))?)?(?:\\.\\d+)*(?:-(?:${LATIN}))?`;
 
 export function flat(a: Article | Node[]): string {
   const out: string[] = [];

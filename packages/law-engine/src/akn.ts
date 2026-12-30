@@ -8,7 +8,7 @@ const squash = (s: string) => /\s\s|[^\S ]|^\s|\s$/.test(s) ? s.replace(/\s+/g, 
 /** Also the Gazzetta's own notes, "Note al capo III: - Per il testo dell'art. ...". */
 const NOTE_START = /^\s*Not[ae] (?:al |all'|alle |alla |ai |agli )(?:capo|titolo|art|premess|comma)[^:]{0,30}:|^\s*-{5,}(?:\s*$|\s*Nota redazionale)|^\s*AGGIORNAMENTO\s*\(/;
 /** Reading notes that the Gazzetta prints under an article. They are not law. */
-const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
+const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|-\s*(?:Si riporta il testo|Il testo dell'art)|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
 
 /**
  * Several commas can share one paragraph, a line each: "1. ... \\n a) ... \\n 2. ...".

@@ -48,7 +48,7 @@ export const pickArt = (a: Act | undefined, annex: string, id: string): Article 
 };
 
 /** The text an edit starts from, chosen from the instruction alone: the editors' list only says what to compare it with. */
-function source(a: Act | string, book: string, id: string): { article?: Article; doubts: string[] } {
+export function source(a: Act | string, book: string, id: string): { article?: Article; doubts: string[] } {
   if (typeof a === 'string') return { doubts: [] };
   const f = isAnnexKey(id) ? findAnnex(a.articles, id) : findArticle(a.articles, book, id);
   return { ...(f.article ? { article: f.article } : {}), doubts: f.doubt && !f.doubt.startsWith('allegato non trovato') ? [f.doubt] : [] };
@@ -231,7 +231,7 @@ export function loader(n: Normattiva, only?: Map<string, Set<string>>): Load {
 const LATER = 'non ancora scaricato', NONE = 'testo ufficiale non disponibile', PAST = 'in vigore dopo la data limite', HOLE = 'testo ufficiale incompleto nell\'esportazione XML';
 const off = (u: Unit, why: string) => { u.status = 'unscorable'; u.reasons = [why]; return u; };
 /** Compare the engine's article with the official one. */
-function judge(u: Unit, before: Article | undefined, mine: Article | undefined, official: Article | undefined, doubts: string[]) {
+export function judge(u: Unit, before: Article | undefined, mine: Article | undefined, official: Article | undefined, doubts: string[]) {
   // Decided before looking at the result, so that it cannot favour either side.
   if (official?.incomplete) return off(u, HOLE);
   u.reasons = [...new Set(doubts)]; u.flagged = u.reasons.length > 0;
