@@ -116,6 +116,8 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 - [x] Get the owner's decision on PRD-0004, its open questions and both ADRs.
 - [x] Run the tests on macOS.
 - [ ] Get the owner's decision on [ADR-0008](../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md), which proposes checking several landing candidates at once.
+- [x] Limit agents by role and open features, and refuse to build without an approved PRD and its ADRs.
+- [ ] Get the owner's decision on [PRD-0005](../.project/prds/PRD-0005-plan-with-guardrails-and-test-with-separate-agents.md): planning sessions, guardrails and separate test agents.
 - [ ] Finish one roadmap with local workers and again with AgentCore workers, changing only the settings file.
 - [ ] Deploy the worker to a separate AWS account with a budget alarm. Run one step, then ten.
 - [ ] Agree on a budget, then run a small roadmap with paid models on a practice repository. Record time, cost and results.

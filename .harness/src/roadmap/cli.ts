@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { configure, dir, roadmapSettings, type Config } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
+import { approvedRecords, skip } from '../planning.js'
 import { compare, renderComparison } from './compare.js'
 import { Engine, Halt, type Deps, type Worker } from './engine.js'
 import { readJournal } from './journal.js'
@@ -12,11 +13,11 @@ import { plain, readRoadmap } from './model.js'
 import { demoFeatures, demoRepository, simulatedWorker } from './simulate.js'
 import { fold, longestChain, summary, type FeatureState, type Recorded, type State, type Summary } from './state.js'
 
-export const usage = `stranded roadmap run FILE [--merge] [--repo PATH] [--profile NAME]
+export const usage = `stranded roadmap run FILE [--merge] [--repo PATH] [--profile NAME] [--skip-planning]
 stranded roadmap resume [RUN] [--retry FEATURE]
 stranded roadmap status [RUN] [--json]
 stranded roadmap compare RUN BASELINE [--json]     Cost and landed share of two runs of the same roadmap
-stranded roadmap demo [FEATURES] [--agents N]     Simulated agents, no model calls`
+stranded roadmap demo [FEATURES] [--agents N] [--open N]     Simulated agents, no model calls`
 
 const runs = join(dir, '.runs')
 const file = (run: string, folder = runs) => join(folder, run, 'journal.jsonl')
@@ -48,7 +49,8 @@ export function render(s: Summary) {
       [[left, 'to do'], [s.failed, 'failed'], [s.rejected, 'rejected'], [s.blocked, 'blocked']]
         .filter(([n]) => n).map(([n, what]) => ', ' + n + ' ' + what).join(''),
     'Time ' + time(s.elapsedMs) + ', of which waiting for people ' + time(s.humanMs) + '. Peak ' + s.peakAgents +
-      ' agents. ' + s.agentSteps + ' agent steps. ' + (s.agentSteps && s.unpricedSteps === s.agentSteps ? 'Cost unknown'
+      ' agents (' + Object.entries(s.peakByRole).map(([role, n]) => role + ' ' + n).join(', ') +
+      ') and ' + s.peakOpenFeatures + ' open features. ' + s.agentSteps + ' agent steps. ' + (s.agentSteps && s.unpricedSteps === s.agentSteps ? 'Cost unknown'
         : 'Cost $' + s.spentUsd.toFixed(2) +
           (s.estimatedSteps ? ', of which $' + s.estimatedUsd.toFixed(2) + ' for ' + s.estimatedSteps + ' steps is only your estimate' : '') + (s.unpricedSteps ? ' plus ' + s.unpricedSteps + ' steps of unknown cost' : '')),
     ...(s.landed
@@ -66,6 +68,8 @@ export function render(s: Summary) {
       : []),
     ...(s.idleForDependenciesMs ? ['Free agents while features waited for others to land: ' + time(s.idleForDependenciesMs) + ' of agent time'] : []),
     chainLine(s.longestChain, s.total),
+    ...(s.records ? [s.records.length ? 'Approved records: ' + s.records.map((path) => path.match(/(?:PRD|ADR)-\d+/)?.[0] ?? path).join(', ')
+      : 'Built without approved PRDs or ADRs, because planning was skipped'] : []),
     'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
   ]
   for (const f of s.features)
@@ -163,6 +167,8 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
   const retry = take('--retry')
   const json = take('--json', false).length > 0
   const agents = Number(take('--agents')[0] ?? 0)
+  const open = Number(take('--open')[0] ?? 0)
+  const skipped = command === 'run' && take(skip, false).length > 0
   const screen = new Console()
   const deps = (config: Config): Deps => ({
     worker: worker(config), approve: screen.approve, watch: progress((text) => screen.log(text)),
@@ -188,7 +194,7 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
       if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error('Give a number of features from 1 to 1000')
       const config = { ...configure(['--repo', repo]), setup: [] }
       const settings = {
-        ...roadmapSettings(config), agents: agents || count, checks: 4,
+        ...roadmapSettings(config), agents: agents || count, openFeatures: open || undefined, checks: 4,
         developer: [['npm', 'test']], landing: [['npm', 'test']],
       }
       const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
@@ -217,7 +223,8 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
     const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)
     const plan = readRoadmap(readFileSync(path, 'utf8'))
     console.log(chainLine(longestChain(plan.features), plan.features.length))
-    await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config)), screen)
+    await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config),
+      async (base) => (skipped ? [] : approvedRecords(config.repo, base, plan))), screen)
   } else if (command === 'resume') {
     const run = config.requirement || latest(true)
     if (!existsSync(file(run))) throw Error('Unknown run ' + run)

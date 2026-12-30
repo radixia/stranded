@@ -123,7 +123,7 @@ esac
 `)
   }
   const output = execFileSync(executable, [
-    'run', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
+    'run', '--skip-planning', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
     'Exercise a generated harness',
   ], { cwd: consumer, input: 'y\n', encoding: 'utf8', timeout: 120_000 })
   assert.match(output, /Approve this specification/)
@@ -151,7 +151,7 @@ esac
   const started = Date.now()
   const runs = await Promise.all(Array.from({ length: 8 }, (_, i) => new Promise<string>((done, fail) => {
     const child = execFile(executable, [
-      'run', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
+      'run', '--skip-planning', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
       '--merge', 'Add feature ' + i,
     ], { cwd: consumer, encoding: 'utf8', timeout: 600_000 }, (error, stdout) => error ? fail(error) : done(stdout))
     child.stdin!.end('y\n')

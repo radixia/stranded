@@ -10,7 +10,7 @@ const { parse, stringify } = createRequire(join(harness, 'package.json'))('yaml'
 const files = {}
 for (const file of [
   'pipeline.ts', 'tsconfig.json', 'package-lock.json', '.env.example', 'start-herdr.sh',
-  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts',
+  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts', 'src/planning.ts',
   'src/strands-coder.ts', 'src/agentcore/protocol.ts', 'src/agentcore/checkout.ts',
   'src/agentcore/client.ts', 'src/agentcore/worker.ts', 'agentcore/Dockerfile',
   'agentcore/Dockerfile.dockerignore', 'agentcore/README.md', 'agentcore/execution-policy.json',
@@ -23,6 +23,7 @@ const manifest = JSON.parse(read('package.json'))
 manifest.scripts = { start: manifest.scripts.start, typecheck: manifest.scripts.typecheck }
 files['package.json'] = JSON.stringify(manifest, null, 2) + '\n'
 files['.gitignore'] = 'node_modules/\n.env\n.env.*\n!.env.example\n.runs/\n'
+for (const kind of ['prd', 'adr']) files['records/' + kind + '.md'] = readFileSync(join(root, '.project/templates', kind + '.md'), 'utf8')
 files['README.md'] = read('templates/README.md')
 
 // Ship the role definitions, but keep Stranded's own build gates out of target projects.

@@ -15,10 +15,22 @@ Review and commit the generated files before running a feature. Keep `.env` and 
 For native agents, set `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` and use the following command. Live models may incur charges.
 
 ```sh
-npm --prefix .harness start -- --profile pure_strands "Describe your feature"
+npm --prefix .harness start -- --profile pure_strands --prd PRD-0001 "Describe your feature"
 ```
 
 For the default hybrid profile, start `./.harness/start-herdr.sh` in another terminal. Configure Claude Code, Codex and the Anthropic key. Review the architect's proposal in the controller terminal. Success creates a local review branch. Only an explicit `--merge` moves the base branch. If the base has moved, the controller merges your change onto it and repeats the checks and review first. The controller never pushes.
+
+## Approve the plan first
+
+A build needs an approved PRD and the accepted ADRs it links to, both committed in `.project/`:
+
+```sh
+stranded record new prd "Title"
+stranded record new adr "Title" --for PRD-0001
+stranded record approve PRD-0001
+```
+
+Pass `--no-adr` if there is nothing to decide, or `adrs: []` in a roadmap. `--skip-planning` builds without records.
 
 ## Build a roadmap
 
@@ -26,6 +38,7 @@ A roadmap is a list of features built in one run. Commit a file such as `roadmap
 
 ```yaml
 name: First release
+prds: [PRD-0001]       # approved, with its accepted ADRs, in .project/
 features:
   - id: order-list
     title: List the orders of one customer
@@ -51,7 +64,8 @@ The architect, `backend` and `verifier` roles do the work. By default, the `back
 
 ```yaml
 roadmap:
-  agents: 4            # agent steps at once
+  agents: 4            # agents at once, or { architect: 1, developer: 4, reviewer: 2 }
+  openFeatures: 8      # features between the start of their build and landing
   checks: 2            # feature check runs at once
   batch: 8             # most features in one landing
   lanes: 1             # combined commits checked at once, each built on the one before
@@ -67,7 +81,7 @@ roadmap:
   # additive: [CHANGELOG.md]
 ```
 
-`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
+`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs and ADRs, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 
 The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap, set `routes`.
 

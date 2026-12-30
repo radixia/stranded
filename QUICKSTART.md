@@ -40,14 +40,14 @@ stranded check
 
 You can also run `stranded init /path/to/project` from another directory. Initialization never installs packages, modifies existing project files or makes commits. If `.harness` exists, initialization stops. For an existing installation, use `check` or generate a copy in an empty directory and compare it manually.
 
-Review `.harness/README.md` and `.harness/harness.yaml`. The starter runs `npm ci` with install scripts disabled and `npm test` in fresh worktrees. Adapt those commands to your project, configure the branch and commit the reviewed files. Keep private settings in `.harness/.env`. After configuring a [profile](#profiles), use `stranded run --profile pure_strands "Describe the feature"` from the target root. The CLI runs the project's own controller.
+Review `.harness/README.md` and `.harness/harness.yaml`. The starter runs `npm ci` with install scripts disabled and `npm test` in fresh worktrees. Adapt those commands to your project, configure the branch and commit the reviewed files. Keep private settings in `.harness/.env`. After configuring a [profile](#profiles), use `stranded run --profile pure_strands --prd PRD-0001 "Describe the feature"` from the target root. The CLI runs the project's own controller.
 
 ## Develop Stranded with Stranded
 
 The checked-in harness can start before a CLI build exists. From a clean, committed `main`, pick a task in [the backlog](.project/issues/todo/) and describe its scope and acceptance criteria. For example, with provider credentials configured, run the following command.
 
 ```sh
-npm run harness -- --profile pure_strands "Add a read-only command that lists the files init would install. Cover help and error handling."
+npm run harness -- --profile pure_strands --prd PRD-0002 "Add a read-only command that lists the files init would install. Cover help and error handling."
 ```
 
 Review the proposal before approving. Assign runtime or template changes to the backend role and command-line behavior to the UI role. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
@@ -66,6 +66,32 @@ For `pure_strands`, set `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. Mixed profiles
 
 Each CLI gets a temporary home. For Claude, configure `CLAUDE_WORK_DIR` and `CLAUDE_PERS_DIR`. The controller copies selected login files and passes the provider key when available. For Codex, it reads `auth.json` from `CODEX_HOME` or `~/.codex`. Logins that rely on a keychain or other files may require an API key. For Antigravity, you can export `GEMINI_API_KEY`. The controller leaves your original settings in place.
 
+## Approve the plan first
+
+`stranded run` and `stranded roadmap run` build only from decisions you have approved: a product requirements document (PRD) and the architecture decision records (ADRs) it needs. Both are Markdown files in `.project/`.
+
+```sh
+stranded record new prd "Export orders"
+stranded record new adr "Choose the export format" --for PRD-0001
+# Write and discuss them, then approve each one
+stranded record approve PRD-0001
+stranded record approve ADR-0001
+git add .project && git commit -m "Approve the order export"
+stranded run --prd PRD-0001 "Export the orders of one customer as CSV"
+```
+
+In the Stranded checkout, use `npm run harness -- --record` in place of `stranded record`.
+
+- The build reads the records from the commit it starts from. An approval that is not committed does not count.
+- Every ADR that names the PRD under `related`, or that the PRD names, must be `accepted`. One that is still `proposed` stops the build. `rejected` and `superseded` ones are ignored.
+- A PRD without any accepted ADR also stops the build. If there is nothing to decide, pass `--no-adr`, or write `adrs: []` in a roadmap.
+- `stranded record approve` needs a terminal, so a piped answer approves nothing. It does not prove who edited the status in the file: review changes to `.project/` like any other.
+- The architect reads all the records. In a roadmap, developers and reviewers also get the ADRs, and no feature may change a record.
+
+To build without records, for example for a small fix, pass `--skip-planning`. The report of a roadmap run says so.
+
+There is no interactive session yet that writes these records with you. [PRD-0005](.project/prds/PRD-0005-plan-with-guardrails-and-test-with-separate-agents.md) proposes it.
+
 ## Run a feature
 
 For interactive roles, start Herdr 0.9.5 in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
@@ -75,9 +101,9 @@ The controller creates a workspace for each interactive invocation and uses the 
 Choose one of these examples.
 
 ```sh
-npm run harness -- "Summarize how long each gate takes"
-npm run harness -- --profile pure_strands "Summarize how long each gate takes"
-npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 "Add metrics"
+npm run harness -- --prd PRD-0001 "Summarize how long each gate takes"
+npm run harness -- --profile pure_strands --prd PRD-0001 "Summarize how long each gate takes"
+npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 --skip-planning "Add metrics"
 ```
 
 By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. If the base has moved since the run started, the controller merges the verified commit onto the new base and repeats setup, checks and review on the result, up to five times. It only ever fast-forwards to a commit that passed. If it cannot land, the base stays as it is and the error names the branch with your verified work. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
@@ -88,7 +114,7 @@ A roadmap is a list of features that Stranded builds in one run. Try it first wi
 
 ```sh
 stranded roadmap demo          # 8 features, all at once
-stranded roadmap demo 20 --agents 5
+stranded roadmap demo 20 --agents 5 --open 4
 ```
 
 In the Stranded checkout, use `npm run harness -- --roadmap` in place of `stranded roadmap`, or `node dist/stranded.mjs roadmap` after a build.
@@ -97,6 +123,7 @@ In the Stranded checkout, use `npm run harness -- --roadmap` in place of `strand
 
 ```yaml
 name: Orders, first release
+prds: [PRD-0001]
 features:
   - id: order-list
     title: List the orders of one customer
@@ -112,6 +139,8 @@ The [example file](docs/examples/roadmap.yaml) has comments.
 | Field | Rule |
 | --- | --- |
 | `name` | Required, up to 200 characters. |
+| `prds` | The approved PRDs these features come from. Required, unless you pass `--skip-planning`. See [Approve the plan first](#approve-the-plan-first). |
+| `adrs` | Accepted ADRs that no PRD links to. Optional. `[]` says that nothing needed a decision. |
 | `features` | 1 to 2,000 features. |
 | `id` | Lowercase letters, digits and hyphens, up to 63 characters. Each one is used once. |
 | `title` | One line, up to 200 characters. |
@@ -173,7 +202,8 @@ The history of a run is in `.harness/.runs/<run>/journal.jsonl`. It contains the
 
 ```yaml
 roadmap:
-  agents: 8
+  agents: { architect: 2, developer: 8, reviewer: 4 }
+  openFeatures: 10
   checks: 4
   budgetUsd: 20
   routes:
@@ -204,7 +234,8 @@ The costs above are placeholders, not measurements. Replace them with your own e
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `agents` | 4 | Agent steps at once, and features being built at once. Up to 1,000. |
+| `agents` | 4 | Agents at work at once. One number is shared by the three roles. With `{ architect: 2, developer: 8, reviewer: 4 }`, each role has its own, and all three are required. Up to 1,000 each. A model's rate limit or `budgetUsd` can keep fewer at work. |
+| `openFeatures` | no limit | Features open at once. A feature is open from the start of its build until it lands or fails, so it also counts while it waits to land or is sent back. Writing and approving specifications does not count. If you lower this and resume, features that were already open finish first. |
 | `checks` | 2 | Feature check runs at once. The checks on a landing do not wait for these. |
 | `batch` | 8 | Most features in one landing, up to 64. |
 | `lanes` | 1 | Combined commits checked at once, up to 16. With 3, the second is built on the first and the third on the second, and all three are checked together. They land in order. If one fails, those built on it are discarded and built again. Each lane needs a checkout, a setup and a check run of its own, so the machine must have room for them. |
@@ -224,9 +255,9 @@ The costs above are placeholders, not measurements. Replace them with your own e
 
 **Cap per call.** Set `maxCost` on a route, in USD, and each call reserves that amount and is stopped when it reaches it. It works with `strands` and `agentcore`, which also need a `price`, and with Claude in headless mode. Other runners cannot stop at an amount, so the settings refuse it there. A stopped developer call counts as a failed attempt, and a stopped review as a refusal.
 
-The amount is checked between turns, so a call can exceed `maxCost` by the turn that crosses it: at most the model's context window times the input price, plus its longest answer times the output price. With `maxCost` on every route, a run ends at most that much above `budgetUsd` for each call running at once, so at most `agents` times. With a context of 1,000,000 tokens, answers of up to 128,000 tokens and prices of $3 and $15 per million, that is $4.92 per call, or $39.36 with 8 agents. Most turns are far smaller: one with 10,000 tokens in and 1,000 out costs $0.045. For `strands` and `agentcore` this relies on your `price`, so use the higher one if long prompts cost more. It leaves out answers that break off in `strands` and `agentcore` and are tried again, because providers may bill them without reporting them. Only a limit set with your provider is absolute.
+The amount is checked between turns, so a call can exceed `maxCost` by the turn that crosses it: at most the model's context window times the input price, plus its longest answer times the output price. With `maxCost` on every route, a run ends at most that much above `budgetUsd` for each call running at once, so at most as many times as there are agents. With a context of 1,000,000 tokens, answers of up to 128,000 tokens and prices of $3 and $15 per million, that is $4.92 per call, or $39.36 with 8 agents. Most turns are far smaller: one with 10,000 tokens in and 1,000 out costs $0.045. For `strands` and `agentcore` this relies on your `price`, so use the higher one if long prompts cost more. It leaves out answers that break off in `strands` and `agentcore` and are tried again, because providers may bill them without reporting them. Only a limit set with your provider is absolute.
 
-**Protected files.** By default these are the approved specifications, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`) and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
+**Protected files.** By default these are the approved specifications, PRDs and ADRs, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`) and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
 
 Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. Name another runner in `routes`.
 
@@ -268,7 +299,7 @@ Adapt `mainBranch`, `setup`, `gates.backend.commands`, `gates.ui.commands` and `
 
 ```sh
 npm run harness:check -- --repo /path/to/project --config /path/to/project.yaml
-npm run harness -- --repo /path/to/project --config /path/to/project.yaml "Describe the feature"
+npm run harness -- --repo /path/to/project --config /path/to/project.yaml --prd PRD-0001 "Describe the feature"
 ```
 
 Combine the prefixes `--arch-`, `--backend-`, `--ui-` and `--qa-` with `runner`, `cli`, `model` or `provider` to override a single role. Select a compatible model when switching providers. The `--runner` and `--profile` flags apply to the whole pipeline.

@@ -17,8 +17,9 @@ export class Limit {
   private used = 0
   private readonly waiting: { rank: number; go: () => void }[] = []
   constructor(private readonly size: number) {}
-  async run<T>(action: () => Promise<T>, rank = 1) {
-    if (this.used >= this.size)
+  // With `held`, it takes a place at once, even one too many. The surplus is worked off before anyone else starts.
+  async run<T>(action: () => Promise<T>, rank = 1, held = false) {
+    if (!held && this.used >= this.size)
       await new Promise<void>((go) => {
         const after = this.waiting.findIndex((other) => other.rank > rank)
         this.waiting.splice(after < 0 ? this.waiting.length : after, 0, { rank, go })
@@ -27,7 +28,7 @@ export class Limit {
     try {
       return await action()
     } finally {
-      const next = this.waiting.shift()
+      const next = this.used <= this.size ? this.waiting.shift() : undefined
       if (next) next.go()
       else this.used--
     }

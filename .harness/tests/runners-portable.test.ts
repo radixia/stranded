@@ -56,7 +56,7 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
     ...model.env, ...service.env, PATH: at('bin') + ':' + process.env.PATH, HOME: at('home'), TMPDIR: at('tmp'),
     CLAUDE_CONFIG_DIR: '', CLAUDE_DEFAULT_DIR: '', CODEX_HOME: '', INIT_CWD: '', NODE_TEST_CONTEXT: '',
   })
-  const args = ['--import', 'tsx', 'pipeline.ts', '--roadmap', 'run', at('roadmap.yaml'), '--repo', at('product'), '--config']
+  const args = ['--import', 'tsx', 'pipeline.ts', '--roadmap', 'run', at('roadmap.yaml'), '--skip-planning', '--repo', at('product'), '--config']
 
   const landed: Record<string, string[]> = {}
   const settings: Record<string, Record<string, unknown>> = {}
