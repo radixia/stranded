@@ -10,6 +10,7 @@ import { datesOf, lastDayWritten, laterActs } from './later.ts';
 import { editorOnly } from './editor.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
+import { share, type Days } from './same-day.ts';
 
 export interface Unit {
   act: string; target: string; annex: string; article: string; date: string;
@@ -250,7 +251,7 @@ export function judge(u: Unit, before: Article | undefined, mine: Article | unde
 
 /** Keep the texts behind a unit, in place of a second reading elsewhere. */
 type Keep = (u: Unit, after: Text, before: Article | undefined, mine: Article | undefined, edits: Trace['edits']) => void;
-export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promise<ActScore> {
+export async function scoreAct(n: Normattiva, key: ActKey, texts = false, days?: Days): Promise<ActScore> {
   const keep: Keep = (u, after, before, mine, edits) => {
     if (texts && typeof after !== 'string') u.trace = { title: after.title, before: canon(before), mine: canon(mine), official: canon(pickArt(after, u.annex, u.article)), edits };
   };
@@ -290,7 +291,9 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
     if (!g.edits.length) { keep(u, after, b, b, []); unread(u, doubtOn(doubted, g.urn, g.id)); u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
     if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
     const from = source(before, g.book, g.id), r = applyAll(from.article, g.edits); keep(u, after, from.article, r.article, r.edits);
-    judge(u, b, r.article, pickArt(after, g.annex, g.id), [...from.doubts, ...r.edits.flatMap(x => x.doubts)]);
+    const official = pickArt(after, g.annex, g.id);
+    judge(u, b, r.article, official, [...from.doubts, ...r.edits.flatMap(x => x.doubts)]);
+    if (days && !whole && g.first === g.last) share(days, { unit: u, order: `${key.gu} ${key.code}`, from: from.article, before: b, official, edits: g.edits });
   }
   // An edit may have to be carried into an act whose units were already looked at.
   recheck(units, doubted);

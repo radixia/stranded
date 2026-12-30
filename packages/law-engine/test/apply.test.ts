@@ -7,6 +7,8 @@ import { canon } from '../src/compare.ts';
 import { flat } from '../src/model.ts';
 import { mask } from '../src/quotes.ts';
 import { amend, article } from './amend.ts';
+import { settleDays, share, type Days } from '../src/same-day.ts';
+import type { Unit } from '../src/score.ts';
 
 const LAW = ['1. Il gestore tiene il registro.', '2. Il registro contiene:', 'a) il nome;', 'b) la data;', 'c) il luogo.', '3. Restano ferme le altre norme.'];
 const ON = "All'articolo 5 della legge 1 marzo 2010, n. 99,";
@@ -129,4 +131,16 @@ test('a word misquoted by a letter is found, with a doubt; another figure is not
 test('the last sentence of a paragraph with a list stands after the list', () => {
   const law = ['1. Il registro contiene:', 'a) il nome;', 'b) la data.', "Il registro e' pubblico. La copia e' libera."];
   assert.match(amend(law, [`1. ${ON} comma 1, l'ultimo periodo e' sostituito dal seguente: «La copia si paga.».`]).text, /pubblico\. La copia si paga\.$/);
+});
+test('two acts that change one article on one day are judged together, in the order of publication', () => {
+  const from = article('5', ['1. Il gestore tiene il registro.', '2. Resta fermo.']), after = (t: string) => article('5', ['1. Il socio tiene il registro.', t]);
+  const run = (official: string) => {
+    const days: Days = new Map(), units = [["a", `1. ${ON} comma 1, le parole: «Il gestore» sono sostituite dalle seguenti: «Il socio».`], ["b", `1. ${ON} il comma 2 e' sostituito dal seguente: «2. Tutto cambia.».`]].map(([act, t]) => {
+      const unit: Unit = { act: act!, kind: 'edit', target: 'x', annex: '', article: '5', date: '2020-02-01', ordered: 1, listed: 1, status: 'wrong-silent', flagged: false, reasons: [] };
+      share(days, { unit, order: act!, from, before: from, official: after(official), edits: amend(['1. Il gestore tiene il registro.', '2. Resta fermo.'], [t!]).edits }); return unit;
+    });
+    settleDays(days); return units.map(u => u.status);
+  };
+  assert.deepEqual(run('2. Tutto cambia.'), ['exact', 'exact']);
+  assert.deepEqual(run('2. Tutto resta.'), ['wrong-silent', 'wrong-silent']);
 });
