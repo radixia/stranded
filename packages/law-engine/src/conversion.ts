@@ -503,7 +503,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     const texts = new Set(good.filter(x => !x.r.doubts.length).map(x => linesOf(x.c.nodes).join(' ')));
     // "Added at the end" of a clause that ends with a quotation: the site has put the words inside it and after it.
     const tail = best && op.t === 'append' ? squash(op.text).replace(/[.;,\s]+$/, '').slice(0, 60) : '', all = tail && squash(linesOf(best!.c.nodes).join(' '));
-    const beyond = !!tail && all.split(tail).slice(0, -1).some(x => /[»"”][.;]?\s*$/.test(x));
+    const beyond = !!tail && all.split(tail).slice(0, -1).some(x => /[»"”][.;\s\u2060]*$/.test(x));
     put(best ? { ok: true, doubts: [...best.r.doubts, ...(beyond ? ["parole aggiunte dopo una citazione: forse ne fanno parte"] : []), ...(texts.size > 1 ? ['posizione letta in due modi'] : [])] } : tries[0]!.r);
   }
   // Marks left open by a change would cut the law quoted after them.
