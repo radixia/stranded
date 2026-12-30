@@ -101,14 +101,15 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
   let last = { host: 0, line: 0 };
   const flat = hosts.map(h => bare(h.lines.join('')));
   const whole = new Set<string>();
+  const unsure: { text: string; from: number; to: number }[] = [];
   insertions.forEach((text, i) => {
     if (pair[i]! >= 0) last = marks[pair[i]!]!;
     const next = pair.slice(i + 1).find(j => j >= 0) ?? marks.length, to = marks[next]?.host ?? hosts.length - 1;
     // One insertion can hold several units, and the export may keep only the first or the last.
     const parts = text.split(UNIT_BREAK).map(squash).filter(Boolean);
     parts.forEach((t, n) => {
-      // Without a label nothing says where the words go.
-      if (!LETTER.test(t) && !COMMA.test(t)) return;
+      // A number alone is not put back: it only makes the article doubtful.
+      if (!LETTER.test(t) && !COMMA.test(t)) { if (/^[(\s]*\d+(?:\.\d+)*\)/.test(t)) unsure.push({ text: t, from: last.host, to }); return; }
       const says = bare(t).slice(0, 60);
       whole.add(bare(t).replace(/[.;:,]+$/, ''));
       if (flat.slice(last.host, to + 1).some(f => f.includes(says))) return;
@@ -136,8 +137,15 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
       lostLog.push({ id: normNum(/\d+(?:[ -]\w+)?(?:\.\d+)?/.exec(h.lines[0] ?? '')?.[0] ?? ''), text: own[0]! });
       h.lines.splice(i, 0, ...own);
       origin[host]!.splice(i, 0, ...own.map(() => -1));
-    } else if (end.host === p.after.host || spots.length) {
-      for (const h of new Set(spots.length ? spots.map(s => s.host) : [p.after.host])) (hosts[h]!.lost ??= []).push(squash(p.text).slice(0, 60));
+    } else {
+      const near = [...new Set(spots.length ? spots.map(s => s.host) : hosts.map((_, h) => h).filter(h => h >= p.after.host && h <= end.host))];
+      if (spots.length || near.length <= 3) for (const h of near) (hosts[h]!.lost ??= []).push(squash(p.text).slice(0, 60));
     }
+  }
+  const now = hosts.map(h => bare(h.lines.join('')));
+  for (const u of unsure) {
+    const says = bare(u.text).replace(/[.;:,]+$/, '');
+    if (u.to - u.from > 2 || now.slice(u.from, u.to + 1).some(f => f.includes(says))) continue;
+    for (let h = u.from; h <= u.to; h++) (hosts[h]!.lost ??= []).push(squash(u.text).slice(0, 60));
   }
 }

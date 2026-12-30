@@ -75,9 +75,23 @@ function disorder(a: Article): Set<string> {
 }
 
 /** Is the numbering that comes out still in order where it was before? */
+/** A plain number or letter skipped: a repealed unit leaves a placeholder, so a gap means the text we start from lacks something. */
+function gaps(a: Article): string[] {
+  const out: string[] = [];
+  const at = (s: string) => /^\d+$/.test(s) ? +s : /^[a-z]$/.test(s) ? 'abcdefghilmnopqrstuvz'.indexOf(s) + 1 : 0;
+  const walk = (ns: Node[]) => {
+    for (const kind of ['comma', 'letter', 'number'] as const) {
+      let last = 0;
+      for (const n of ns) if (n.kind === kind) { const i = at(n.num); if (!i) continue; if (last && i > last + 1) out.push(`manca qualcosa prima di ${kind === 'comma' ? 'comma' : kind === 'letter' ? 'lettera' : 'numero'} ${n.num} nel testo di partenza`); last = i; }
+    }
+    ns.forEach(n => walk(n.kids));
+  };
+  walk(a.nodes);
+  return out;
+}
 export function resultDoubts(before: Article | undefined, after: Article | undefined): string[] {
   if (!before || !after) return [];
-  const out: string[] = [], was = disorder(before);
+  const out: string[] = gaps(before), was = disorder(before);
   for (const d of disorder(after)) if (!was.has(d)) out.push(`numerazione dopo la modifica: ${d}`);
   return out;
 }
