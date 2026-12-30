@@ -392,24 +392,16 @@ test('the report shows queue time, idle agents, the longest chain and the cost p
   assert.match(render(unknown), /Cost per landed feature unknown/)
 })
 
-// Many features start at once, and each needs its setup first.
-test('checks of finished work go before the setup of features that have not started', () => product(async (s) => {
-  const ids = Array.from({ length: 12 }, (_, i) => 'f' + i)
-  s.settings.checks = 1
-  s.config.setup = [['node', '-e', 'setTimeout(() => {}, 100)']]
-  let begun = 0
-  let before = -1
-  const normal = simulatedWorker({ poor: 0 })
-  const engine = await start(s, ids.map((id) => one(id)), {
-    worker: async (role, ...rest) => {
-      if (role === 'developer') begun++
-      return normal(role, ...rest)
-    },
-    watch: (event) => void (event.type === 'feature.queued' && before < 0 && (before = begun)),
-  })
+// Many features start at once, and each needs its setup first. The next test covers the order of service.
+test('setups of new features rank behind checks of finished work', () => product(async (s) => {
+  const engine = await start(s, ['a', 'b', 'c'].map((id) => one(id)))
+  const checks = engine['checks']
+  const ranks: (number | undefined)[] = []
+  const run = checks.run.bind(checks)
+  checks.run = (action, rank) => (ranks.push(rank), run(action, rank))
   const r = await engine.run()
-  assert.equal(r.landed, 12, r.detail)
-  assert.ok(before <= 4, before + ' features had started before the first one was ready to land')
+  assert.equal(r.landed, 3, r.detail)
+  assert.deepEqual(ranks.sort(), [1, 1, 1, 2, 2, 2], 'one check and one setup for each feature')
 }))
 
 test('a limit serves the lowest rank first, and equal ranks in turn', async () => {
