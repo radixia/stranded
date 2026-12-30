@@ -352,15 +352,15 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
 }
 
 /** What changes for one article of a third law when the decree-law is converted. */
-export interface Turn { urn: string; annex: string; id: string; was: Edit[]; now: Edit[]; doubts: string[] }
+export interface Turn { urn: string; annex: string; id: string; was: Edit[]; now: Edit[]; altered: boolean; doubts: string[] }
 const sig = (e: Edit) => JSON.stringify([e.path, e.op, e.effective ?? '']);
-/** Articles of other laws whose edits the conversion added, changed or removed. */
+/** Articles of other laws that the decree-law edits, before and after conversion. Only those with `altered` change. */
 export function turns(decree: Act, c: Converted): Turn[] {
   const map = new Map<string, Turn>();
   const put = (es: Edit[], k: 'was' | 'now') => {
     for (const e of es) if (e.target && (e.article || e.op?.t === 'repealAct')) {
       const id = e.article ?? '*', key = `${e.target.urn}|${id}`;
-      let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id, was: [], now: [], doubts: [] });
+      let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id, was: [], now: [], altered: true, doubts: [] });
       t[k].push(e);
     }
   };
@@ -369,7 +369,8 @@ export function turns(decree: Act, c: Converted): Turn[] {
   for (const l of c.log) if (l.doubts.length && l.edit.article) unsure.set(l.edit.article, [...(unsure.get(l.edit.article) ?? []), ...l.doubts]);
   const out: Turn[] = [];
   for (const t of map.values()) {
-    if (t.was.map(sig).join() === t.now.map(sig).join()) continue;
+    t.altered = t.was.map(sig).join() !== t.now.map(sig).join();
+    if (!t.altered) { out.push(t); continue; }
     for (const a of new Set([...t.was, ...t.now].map(e => e.from.article))) for (const d of unsure.get(a) ?? []) t.doubts.push(`testo convertito dell'art. ${a}: ${d}`);
     t.doubts = [...new Set(t.doubts)];
     out.push(t);

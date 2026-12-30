@@ -19,6 +19,8 @@ export function clauseDate(t: string): string | undefined {
   const m = /(?:a decorrere|con effetto|con decorrenza|a partire) (?:dal|dall')\s?([^,;:]{0,40})/i.exec(t);
   return m ? readDate(m[1]!) : undefined;
 }
+/** First day on which a decree-law that was not converted no longer counts: sixty days after publication (art. 77 Cost.). */
+export const lapseDay = (published: string) => addDays(published, 61);
 /** When an act takes effect: what it says, else fifteen days after publication. */
 export function entryIntoForce(act: Act): Start {
   const s = inForce(act);
@@ -45,5 +47,8 @@ function inForce(act: Act): Start {
       if (k) return { date: addDays(act.published, k), why: m[0], doubts };
     }
   }
+  // The amendments of a conversion law run from the day after its publication (law 400 of 1988, art. 15).
+  if (act.articles.some(a => !a.annex && /\bconvertit[oi] in legge\b/i.test(a.raw.join(' '))))
+    return { date: addDays(act.published, 1), why: 'giorno successivo alla pubblicazione della legge di conversione (art. 15, legge n. 400 del 1988)', doubts };
   return { date: addDays(act.published, 15), why: 'quindicesimo giorno dopo la pubblicazione (art. 73 Cost.)', doubts };
 }

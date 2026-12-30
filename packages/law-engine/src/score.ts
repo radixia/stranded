@@ -1,38 +1,96 @@
-import { officialEdits, parseAkn } from './akn.ts';
+import { officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { addDays, entryIntoForce, type Start } from './dates.ts';
+import { conversionOf, convert, readConversion, replay, turns, type Conversion, type Turn } from './conversion.ts';
+import { addDays, entryIntoForce, lapseDay, type Start } from './dates.ts';
 import { readEdits, type Edit } from './directives.ts';
+import { editorOnly } from './editor.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
 
 export interface Unit {
   act: string; target: string; annex: string; article: string; date: string;
-  /** Edits the editors list for this article; at least one. */
+  /** What this unit checks. `lapse` units are reported but are in no editors' list, so they carry no weight. */
+  kind: 'edit' | 'decree' | 'conversion' | 'lapse';
+  /** Edits the editors list for this article; at least one, unless `whole`. */
   ordered: number;
+  /** How many of `ordered` come from an editors' list. The rest are edits that only the engine reads. */
+  listed: number;
+  /** Part of the repeal of a whole act, which counts as one edit however many articles it has. */
+  whole?: boolean;
   status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
+  /** Wrong only in punctuation or spacing that no edit of the act touches. */
+  editorOnly?: boolean;
 }
-export interface ActScore { act: string; start: Start; units: Unit[] }
+export interface ActScore {
+  act: string; start: Start; units: Unit[];
+  /** Entries of the editors' lists for this act that are not counted here, by reason. */
+  left: Record<string, number>;
+}
 
 export const pickArt = (a: Act | undefined, annex: string, id: string): Article | undefined => {
   if (!a) return undefined;
   const c = a.articles.filter(x => x.id === id);
   return c.find(x => annex ? x.annex.toUpperCase().startsWith(annex.toUpperCase()) : !x.annex) ?? (c.length === 1 ? c[0] : undefined);
 };
-/** Edits named in one of the editors' notes: one for each "(con l'art. ...)". */
-const count = (note: string) => Math.max(1, note.match(/\(con (?:l'|gli |il )/g)?.length ?? 1);
+
+/** The edits in one editors' note: one for each "(con l'art. ...)", sorted by what it says. */
+export interface Note { edits: number; whole: boolean; pointer: number; provision: number; sameRepeal: number; converted: boolean; onDecree: boolean }
+const CHANGE = /\b(?:modific\w*|modica|introdu?zion\w*|abrogazion\w*|sostituzion\w*|soppression\w*|inseriment\w*|aggiunt\w*|proroga)\b/i;
+export function readNote(note: string): Note {
+  const cut = note.split(/(?=\(con (?:l'|gli |il |le |la )?)/), segs = cut.length > 1 ? cut.slice(1) : cut, lead = cut.length > 1 ? cut[0]! : '';
+  const out: Note = { edits: 0, whole: false, pointer: 0, provision: 0, sameRepeal: 0,
+    // "convertito ... dalla L. X" before "nel modificare" speaks of this decree-law; after it, of the act it amends.
+    converted: /^[\s,]*convertit[oa]\b/i.test(lead), onDecree: /\bdi conversione\b/i.test(lead) };
+  const source = (s: string) => /^\(con (?:l'|gli |il |le |la )?(?:artt?\.?|articol[oi]) ?(\S+?)[,)]/i.exec(s)?.[1];
+  const repeal = segs.find(s => /intero provvedimento/i.test(s));
+  for (const s of segs) {
+    const body = s.replace(/^\(con [^)]*\)+(?:\s*\))*\s*/, '');
+    if (/^la conversione\b/i.test(body)) out.pointer++;
+    else if (/intero provvedimento/i.test(s)) out.whole = true;
+    else if (repeal && source(s) === source(repeal)) out.sameRepeal++;
+    // "che «...»": a provision recorded for the reader, unless it rewrites a heading or the text itself.
+    else if (/^che\b/i.test(body) && !CHANGE.test(body.split(/["«]/)[0]!) && !/\b(?:sostituit|soppress|inserit|aggiunt)[aeio]\b|sono apportate/i.test(body)) out.provision++;
+    else out.edits++;
+  }
+  return out;
+}
+export const LEFT = {
+  pointer: 'richiamo della conversione, contato con la nota del decreto-legge',
+  provision: 'nota che riporta una disposizione, senza modifica del testo',
+  repeal: 'ripetizione dell\'abrogazione dell\'intero atto, contata una volta',
+  converted: 'modifica introdotta dalla conversione, contata con la legge di conversione',
+  neverInForce: 'modifica con effetto dopo la conversione, contata con la legge di conversione',
+  late: 'convertito dopo la data limite',
+};
+type Left = Record<string, number>;
+const leave = (l: Left, why: string, n: number) => { if (n) l[why] = (l[why] ?? 0) + n; };
+
+/** The conversion that Normattiva's title of a decree-law states. Used only to score. */
+export function convertedOn(act: Act): string | undefined {
+  const m = /convertit[oa],?(?: con modificazioni,?| senza modificazioni,?)? dalla (?:L\.|legge)[^(]*\((?:in|nella)[^)]*?(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(act.title);
+  return m ? addDays(`${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`, 1) : undefined;
+}
+/** The editors' list without repetitions. */
+function listOf(xml: string): (OfficialEdit & { n: Note })[] {
+  const seen = new Set<string>();
+  return officialEdits(xml).filter(o => { const k = `${o.toUrn}|${o.toArticle}|${o.note}`; return seen.has(k) ? false : (seen.add(k), true); })
+    .map(o => ({ ...o, n: readNote(o.note) }));
+}
 
 export interface Group {
   urn: string; annex: string; id: string; ordered: number; edits: Edit[];
+  /** The editors list the repeal of the whole act. */
+  whole?: boolean;
   /** First day any of these edits applies, and the first day all do. */
   first: string; last: string;
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string): { act: Act; start: Start; groups: Group[] } {
+export function plan(xml: string, published: string): { act: Act; start: Start; groups: Group[]; left: Left } {
   const act = parseAkn(xml);
   act.published ||= published;
-  const start = entryIntoForce(act), base = start.effect ?? start.date;
+  const start = entryIntoForce(act), base = start.effect ?? start.date, left: Left = {};
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
     const k = `${urn}|${id}`;
@@ -40,31 +98,37 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     g.annex ||= annex;
     return g;
   };
-  const seen = new Set<string>();
-  for (const o of officialEdits(xml)) {
-    const k = `${o.toUrn}|${o.toArticle}|${o.note}`;
-    if (seen.has(k)) continue; seen.add(k);
-    at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
+  const law = conversionOf(act);
+  for (const o of listOf(xml)) {
+    leave(left, LEFT.provision, o.n.provision); leave(left, LEFT.repeal, o.n.sameRepeal); leave(left, LEFT.pointer, o.n.pointer);
+    // The conversion law's own changes to its decree-law are scored by scoreConversion.
+    if (law && o.toUrn === law.urn) continue;
+    if (o.n.converted) { leave(left, LEFT.converted, o.n.edits); continue; }
+    if (!o.n.edits && !o.n.whole) continue;
+    const g = at(o.toUrn, o.toAnnex, o.toArticle);
+    g.ordered += o.n.edits; g.whole ||= o.n.whole;
   }
   const edits = readEdits(act);
-  for (const e of edits) if (e.op?.t === 'repealAct')
-    for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
-  for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  for (const e of edits) if (e.op?.t === 'repealAct') {
+    const hit = [...groups.values()].filter(g => g.urn === e.target?.urn);
+    for (const g of hit) g.edits.push({ ...e, article: g.id });
+  }
+  for (const e of edits) if (e.target && e.article && !(law && e.target.urn === law.urn)) at(e.target.urn, e.target.annex, e.article).edits.push(e);
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
     g.first = days[0]!; g.last = days[days.length - 1]!;
   }
-  return { act, start, groups: [...groups.values()] };
+  return { act, start, groups: [...groups.values()], left };
 }
 
-export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
-  const { act, start, groups } = plan(await n.original(key), key.gu);
-  const units: Unit[] = [];
-  const cache = new Map<string, Act | 'missing' | 'later'>();
-  const load = async (urn: string, date: string) => {
+type Text = Act | 'missing' | 'later';
+type Load = (urn: string, date: string) => Promise<Text>;
+export function loader(n: Normattiva): Load {
+  const cache = new Map<string, Text>();
+  return async (urn, date) => {
     const k = `${urn}@${date}`;
     if (!cache.has(k)) {
-      let v: Act | 'missing' | 'later';
+      let v: Text;
       try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
         if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
       }
@@ -72,32 +136,234 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     }
     return cache.get(k)!;
   };
-  for (const g of groups) {
-    const u: Unit = { act: act.urn, target: g.urn, annex: g.annex, article: g.id, date: g.last,
-      ordered: Math.max(1, g.ordered), status: 'missed', flagged: true, reasons: [] };
-    units.push(u);
-    if (g.last > n.cutoff) { u.status = 'unscorable'; u.reasons = ['in vigore dopo la data limite']; continue; }
-    const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
-    if (before === 'later' || after === 'later') { u.status = 'unscorable'; u.reasons = ['non ancora scaricato']; continue; }
-    if (after === 'missing') { u.status = 'unscorable'; u.reasons = ['testo ufficiale non disponibile']; continue; }
-    if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
-    const r = applyAll(before === 'missing' ? undefined : pickArt(before, g.annex, g.id), g.edits);
-    u.reasons = [...new Set(r.edits.flatMap(x => x.doubts))];
-    u.flagged = u.reasons.length > 0;
-    const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
-    if (mine && mine === off) u.status = 'exact';
-    else { u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(mine, off); }
+}
+const LATER = 'non ancora scaricato', NONE = 'testo ufficiale non disponibile', PAST = 'in vigore dopo la data limite', HOLE = 'testo ufficiale incompleto nell\'esportazione XML';
+const off = (u: Unit, why: string) => { u.status = 'unscorable'; u.reasons = [why]; return u; };
+/** Compare the engine's article with the official one. */
+function judge(u: Unit, before: Article | undefined, mine: Article | undefined, official: Article | undefined, doubts: string[]) {
+  // Decided before looking at the result, so that it cannot favour either side.
+  if (official?.incomplete) return off(u, HOLE);
+  u.reasons = [...new Set(doubts)]; u.flagged = u.reasons.length > 0;
+  const m = canon(mine), o = canon(official);
+  if (m && m === o) u.status = 'exact';
+  else {
+    u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(m, o);
+    if (editorOnly(canon(before), m, o)) u.editorOnly = true;
   }
-  return { act: act.urn, start, units };
+  return u;
+}
+
+export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
+  const { act, start, groups, left } = plan(await n.original(key), key.gu);
+  const units: Unit[] = [], load = loader(n);
+  const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act) : undefined;
+  if (turned && turned > n.cutoff && left[LEFT.converted]) { left[LEFT.late] = left[LEFT.converted]!; delete left[LEFT.converted]; }
+  for (const g of groups) {
+    // Deferred past the conversion: the text first published never took effect.
+    if (turned && turned <= n.cutoff && g.last >= turned) { leave(left, LEFT.neverInForce, g.ordered); continue; }
+    const whole = g.whole || g.edits.some(e => e.op?.t === 'repealAct');
+    const u: Unit = { act: act.urn, kind: 'edit', target: g.urn, annex: g.annex, article: g.id, date: g.last,
+      ordered: whole ? g.ordered : Math.max(1, g.ordered), listed: g.ordered, status: 'missed', flagged: true, reasons: [], ...(whole ? { whole } : {}) };
+    units.push(u);
+    if (g.last > n.cutoff) { off(u, PAST); continue; }
+    const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
+    if (before === 'later' || after === 'later') { off(u, LATER); continue; }
+    if (after === 'missing') { off(u, NONE); continue; }
+    if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
+    const b = before === 'missing' ? undefined : pickArt(before, g.annex, g.id), r = applyAll(b, g.edits);
+    judge(u, b, r.article, pickArt(after, g.annex, g.id), r.edits.flatMap(x => x.doubts));
+  }
+  const law = conversionOf(act);
+  if (law) await scoreConversion(n, act, law, start, await n.original(key), load, units, left);
+  else if (decree && !turned) await scoreLapse(n, act, load, units);
+  return { act: act.urn, start, units, left };
+}
+
+const effect = (e: Edit, base: string) => e.effective && e.effective > base ? e.effective : base;
+/** Texts that scoring a conversion needs, and the acts whose edits it undoes. */
+async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: Start, load: Load) {
+  const day = start.effect ?? start.date, dlKey = await n.resolve(law.urn), dlXml = await n.original(dlKey), dl = parseAkn(dlXml);
+  dl.published ||= dlKey.gu;
+  const prev = await load(law.urn, addDays(day, -1)), next = await load(law.urn, day);
+  const s = entryIntoForce(dl), base = s.effect ?? s.date;
+  const done = prev === 'later' || prev === 'missing' ? undefined : convert(prev, law.amended ? readConversion(act, law.urn) : []);
+  const map = new Map<string, Turn & { undo: { e: Edit; day: string }[] }>();
+  if (done) for (const t of turns(dl, done)) map.set(`${t.urn}|${t.id}`, { ...t, undo: t.was.map(e => ({ e, day: effect(e, base) })).filter(x => x.day < day) });
+  // Decree-laws dropped by the same law lose their edits from the start.
+  for (const d of law.dropped) {
+    let xml: string; const k = await n.resolve(d.urn);
+    xml = await n.original(k);
+    const a = parseAkn(xml); a.published ||= k.gu; const ds = entryIntoForce(a), db = ds.effect ?? ds.date;
+    for (const e of readEdits(a)) if (e.target && e.article && (!d.articles || d.articles.includes(e.from.article))) {
+      const key = `${e.target.urn}|${e.article}`, on = effect(e, db); if (on >= day) continue;
+      let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id: e.article, was: [], now: [], altered: true, doubts: [], undo: [] });
+      t.altered = true; t.undo.push({ e, day: on });
+    }
+  }
+  return { day, dl, dlXml, base, prev, next, done, map };
+}
+
+async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: Start, xml: string, load: Load, units: Unit[], left: Left) {
+  let p: Awaited<ReturnType<typeof conversionPlan>>;
+  const own = listOf(xml).filter(o => o.toUrn === law.urn && o.n.edits);
+  const unit = (kind: Unit['kind'], target: string, annex: string, article: string, date: string, listed: number): Unit => {
+    const u: Unit = { act: act.urn, kind, target, annex, article, date, ordered: Math.max(1, listed), listed, status: 'missed', flagged: true, reasons: [] };
+    units.push(u); return u;
+  };
+  const day0 = start.effect ?? start.date;
+  try { p = await conversionPlan(n, act, law, start, load); } catch (e) {
+    if (!(e instanceof NotCachedError || e instanceof MissingError)) throw e;
+    for (const o of own) off(unit('decree', law.urn, '', o.toArticle, day0, o.n.edits), LATER);
+    return;
+  }
+  const { day, dl, done, prev, next, map, base } = p;
+  // 1. The decree-law itself.
+  const listed = new Map<string, number>();
+  for (const o of own) listed.set(o.toArticle, (listed.get(o.toArticle) ?? 0) + o.n.edits);
+  const log = done?.log ?? [], ids = new Set([...listed.keys(), ...log.map(l => l.edit.article ?? '')]);
+  for (const id of ids) {
+    const mine = log.filter(l => (l.edit.article ?? '') === id), count = listed.get(id) ?? 0;
+    if (!count && !id) continue; // what the engine could not place and the editors do not list
+    const u = unit('decree', law.urn, '', id, day, count);
+    if (day > n.cutoff) { off(u, PAST); continue; }
+    if (!done || prev === 'later' || next === 'later') { off(u, LATER); continue; }
+    if (next === 'missing') { off(u, NONE); continue; }
+    if (!id) { u.reasons = ['modifica al titolo o alle partizioni dell\'atto']; continue; }
+    if (!mine.length) { u.reasons = ['modifica non letta']; continue; }
+    judge(u, pickArt(prev as Act, '', id), pickArt(done.act, '', id), pickArt(next, '', id), mine.flatMap(l => l.doubts));
+  }
+  // 2. Other laws. The decree-law's own list says what came with the conversion.
+  const third = new Map<string, { urn: string; annex: string; id: string; count: number }>();
+  const add = (o: OfficialEdit, count: number) => {
+    const k = `${o.toUrn}|${o.toArticle}`, t = third.get(k) ?? { urn: o.toUrn, annex: o.toAnnex, id: o.toArticle, count: 0 };
+    t.annex ||= o.toAnnex; t.count += count; third.set(k, t);
+  };
+  const known = new Set<string>();
+  for (const o of listOf(p.dlXml)) {
+    const k = `${o.toUrn}|${o.toArticle}`; known.add(k);
+    const t = map.get(k), last = t?.was.map(e => effect(e, base)).sort().pop();
+    if (o.n.converted || last && last >= day) add(o, o.n.edits);
+  }
+  // A reference to the conversion with no note in the decree-law's list is counted here, not lost.
+  for (const o of listOf(xml)) if (o.n.pointer && !known.has(`${o.toUrn}|${o.toArticle}`)) {
+    add(o, o.n.pointer); left[LEFT.pointer]! -= o.n.pointer; if (!left[LEFT.pointer]) delete left[LEFT.pointer];
+  }
+  for (const [k, t] of map) if (t.altered && t.id !== '*' && !third.has(k)) third.set(k, { urn: t.urn, annex: t.annex, id: t.id, count: 0 });
+  for (const [k, g] of third) {
+    const t = map.get(k) ?? map.get(`${g.urn}|*`);
+    const last = (t?.now ?? []).reduce((d, e) => effect(e, day) > d ? effect(e, day) : d, day);
+    const u: Unit = { act: act.urn, kind: 'conversion', target: g.urn, annex: g.annex, article: g.id, date: last,
+      ordered: Math.max(1, g.count), listed: g.count, status: 'missed', flagged: true, reasons: [] };
+    const keep = () => units.push(u);
+    if (last > n.cutoff) { off(u, PAST); keep(); continue; }
+    const yesterday = await load(g.urn, addDays(day, -1)), after = await load(g.urn, last);
+    if (yesterday === 'later' || after === 'later') { off(u, LATER); keep(); continue; }
+    if (after === 'missing') { off(u, NONE); keep(); continue; }
+    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; u.reasons = ['modifica non letta']; keep(); continue; }
+    const now = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id), doubts = [...t.doubts];
+    let mine = now;
+    if (t.altered) {
+      let from = now;
+      const days = t.undo.map(x => x.day).sort();
+      if (days.length) {
+        const b = await load(g.urn, addDays(days[0]!, -1)), o = await load(g.urn, days[days.length - 1]!);
+        if (b === 'later' || o === 'later') { off(u, LATER); keep(); continue; }
+        from = b === 'missing' ? undefined : pickArt(b, g.annex, g.id);
+        const r = applyAll(from, t.now); doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article;
+        // Did another act change the article in between?
+        const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id);
+        if (canon(as) !== canon(now)) {
+          const again = as && now && mine && replay(as, now, mine);
+          if (again) mine = again; else doubts.push('articolo modificato da un altro atto prima della conversione');
+        }
+      } else { const r = applyAll(from, t.now); doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article; }
+    }
+    const o = pickArt(after, g.annex, g.id);
+    // Nothing listed, nothing changed, nothing expected: not an edit.
+    if (!g.count && canon(mine) === canon(o) && canon(o) === canon(now)) continue;
+    judge(u, now, mine, o, doubts); keep();
+  }
+}
+
+/** A decree-law never converted: on the day it lapses the laws it amended go back to their earlier text. */
+async function scoreLapse(n: Normattiva, act: Act, load: Load, units: Unit[]) {
+  const day = lapseDay(act.published), s = entryIntoForce(act), base = s.effect ?? s.date;
+  if (day > n.cutoff) return;
+  const by = new Map<string, Edit[]>();
+  for (const e of readEdits(act)) if (e.target && e.article && effect(e, base) < day) { const k = `${e.target.urn}|${e.article}`; by.set(k, [...(by.get(k) ?? []), e]); }
+  for (const es of by.values()) {
+    const { target, article } = es[0]!, days = es.map(e => effect(e, base)).sort();
+    const u: Unit = { act: act.urn, kind: 'lapse', target: target!.urn, annex: target!.annex, article: article!, date: day, ordered: 0, listed: 0, status: 'missed', flagged: true, reasons: [] };
+    units.push(u);
+    const b = await load(u.target, addDays(days[0]!, -1)), o = await load(u.target, days[days.length - 1]!), y = await load(u.target, addDays(day, -1)), a = await load(u.target, day);
+    if (b === 'later' || o === 'later' || y === 'later' || a === 'later') { off(u, LATER); continue; }
+    if (a === 'missing') { off(u, NONE); continue; }
+    const get = (x: Text) => typeof x === 'string' ? undefined : pickArt(x, u.annex, u.article);
+    let mine = get(b); const doubts: string[] = [], as = get(o), now = get(y);
+    if (canon(as) !== canon(now)) { const r = as && now && mine && replay(as, now, mine); if (r) mine = r; else doubts.push('articolo modificato da un altro atto prima della decadenza'); }
+    if (!mine && !get(a)) { u.status = 'exact'; u.flagged = false; continue; }
+    judge(u, now, mine, get(a), doubts);
+  }
+}
+
+/** Every text that scoring an act reads: used to download them. */
+export async function needs(n: Normattiva, key: ActKey): Promise<{ urn: string; date: string }[]> {
+  const { act, start, groups } = plan(await n.original(key), key.gu), out = new Map<string, { urn: string; date: string }>();
+  const want = (urn: string, date: string) => { if (date <= n.cutoff) out.set(`${urn}@${date}`, { urn, date }); };
+  for (const g of groups) if (g.last <= n.cutoff) { want(g.urn, addDays(g.first, -1)); want(g.urn, g.last); }
+  const law = conversionOf(act), day = start.effect ?? start.date;
+  if (law && day <= n.cutoff) {
+    const p = await conversionPlan(n, act, law, start, loader(n));
+    for (const t of p.map.values()) if (t.altered) {
+      const days = t.undo.map(x => x.day).sort();
+      want(t.urn, addDays(day, -1)); for (const e of [undefined, ...t.now]) want(t.urn, e ? effect(e, day) : day);
+      if (days.length) { want(t.urn, addDays(days[0]!, -1)); want(t.urn, days[days.length - 1]!); }
+    }
+    for (const o of listOf(p.dlXml)) if (o.n.converted) { want(o.toUrn, addDays(day, -1)); want(o.toUrn, day); }
+  } else if (/decreto\.legge/.test(act.type || act.urn) && !convertedOn(act)) {
+    const lapse = lapseDay(act.published);
+    for (const e of readEdits(act)) if (e.target && e.article) { want(e.target.urn, addDays(lapse, -1)); want(e.target.urn, lapse); }
+  }
+  return [...out.values()];
+}
+
+/** One line for each thing that counts: an article's edits, or the repeal of a whole act. */
+function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['status']; flagged: boolean; editorOnly: boolean; kind: Unit['kind'] }[] {
+  const out: ReturnType<typeof weigh> = [], acts = new Map<string, Unit[]>();
+  for (const s of scores) for (const u of s.units) {
+    if (u.kind === 'lapse') continue;
+    if (u.whole) { const k = `${u.act}|${u.target}`; acts.set(k, [...(acts.get(k) ?? []), u]); if (!u.ordered) continue; }
+    out.push({ w: u.ordered, listed: u.listed, status: u.status, flagged: u.flagged, editorOnly: !!u.editorOnly, kind: u.kind });
+  }
+  for (const us of acts.values()) {
+    const seen = us.filter(u => u.status !== 'unscorable'), has = (s: Unit['status']) => seen.some(u => u.status === s);
+    // Exact only if every article is; one silent error makes the whole repeal a silent error.
+    const status = !seen.length ? 'unscorable' : has('wrong-silent') ? 'wrong-silent' : has('missed') ? 'missed' : has('wrong-flagged') ? 'wrong-flagged' : 'exact';
+    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.some(u => u.flagged), editorOnly: false, kind: 'edit' });
+  }
+  return out;
 }
 
 export function totals(scores: ActScore[]) {
-  const us = scores.flatMap(s => s.units).filter(u => u.status !== 'unscorable');
-  const sum = (f: (u: Unit) => boolean) => us.filter(f).reduce((s, u) => s + u.ordered, 0);
-  const all = sum(() => true);
+  const all = weigh(scores), in_ = all.filter(x => x.status !== 'unscorable');
+  const sum = (xs: typeof all, f: (u: typeof all[0]) => boolean) => xs.filter(f).reduce((s, u) => s + u.w, 0);
+  const us = scores.flatMap(s => s.units), arts = us.filter(u => u.status !== 'unscorable' && u.kind !== 'lapse'), lapsed = us.filter(u => u.kind === 'lapse' && u.status !== 'unscorable');
+  const left: Left = {};
+  for (const s of scores) for (const [k, v] of Object.entries(s.left)) leave(left, k, v);
+  for (const u of us) if (u.status === 'unscorable' && !u.whole && u.kind !== 'lapse') leave(left, u.reasons[0]!, u.ordered);
+  leave(left, 'abrogazione di un intero atto non verificabile', sum(all.filter(x => x.status === 'unscorable'), () => true)
+    - us.filter(u => u.status === 'unscorable' && u.kind !== 'lapse' && (!u.whole || u.ordered)).reduce((s, u) => s + u.ordered, 0));
+  const part = (k: Unit['kind']) => ({ edits: sum(in_, u => u.kind === k), exact: sum(in_, u => u.kind === k && u.status === 'exact'), silent: sum(in_, u => u.kind === k && u.status === 'wrong-silent') });
   return {
-    acts: scores.length, articles: us.length, articlesExact: us.filter(u => u.status === 'exact').length,
-    edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.status === 'wrong-flagged' || u.status === 'missed'),
-    silent: sum(u => u.status === 'wrong-silent'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
+    acts: scores.length, articles: arts.length, articlesExact: arts.filter(u => u.status === 'exact').length,
+    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.status === 'wrong-flagged' || u.status === 'missed'),
+    silent: sum(in_, u => u.status === 'wrong-silent'), exactButFlagged: sum(in_, u => u.status === 'exact' && u.flagged),
+    /** Inside flagged and silent, not on top of them. */
+    editorOnly: sum(in_, u => u.editorOnly),
+    /** Counted edits that no editors' list has: the engine alone reads them. */
+    unlisted: in_.reduce((s, u) => s + u.w - Math.min(u.w, u.listed), 0),
+    byKind: { edit: part('edit'), decree: part('decree'), conversion: part('conversion') },
+    lapse: { articles: lapsed.length, exact: lapsed.filter(u => u.status === 'exact').length },
+    left,
   };
 }
