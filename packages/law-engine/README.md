@@ -63,13 +63,13 @@ The rules use only what is known on publication day: the act, the text of the da
 
 | Rule | 2023 | 2022 | 2021 |
 | --- | --- | --- | --- |
-| A new or replaced comma or article quoted without a closing stop is shown without it (the engine's own text adds it) | 531 / 41 | 659 / 51 | 720 / 50 |
-| Quoted with a closing stop, it is shown with it | 445 / 4 | 439 / 4 | 454 / 4 |
+| A new or replaced comma or article quoted without a closing stop is shown without it (the engine's own text adds it) | 576 / 43 | 662 / 51 | 751 / 50 |
+| Quoted with a closing stop, it is shown with it | 469 / 4 | 466 / 4 | 475 / 5 |
 | Except a new paragraph with no number, as in the codes: Normattiva writes the stop itself | 9 / 0 | 8 / 1 | 13 / 0 |
-| A new article's heading quoted as "(Titolo)." is shown with that stop, one quoted without is shown without | 399 / 17 | 828 / 2 | 538 / 9 |
-| When the article's next version comes, a heading marked as new, in the place kept for headings, loses its stop with the marks | 89 / 10 | 117 / 18 | 123 / 11 |
+| A new article's heading quoted as "(Titolo)." is shown with that stop, one quoted without is shown without | 417 / 17 | 857 / 2 | 566 / 9 |
+| When the article's next version comes, a heading marked as new, in the place kept for headings, loses its stop with the marks | 94 / 10 | 118 / 18 | 126 / 11 |
 | A marked heading that stands in the text itself, as in the codes, keeps its stop | 12 / 2 | 34 / 0 | 22 / 0 |
-| An unmarked heading that nobody rewrites keeps what it had: its stop, or its missing first bracket | 21 / 0 | 55 / 2 | 57 / 0 |
+| An unmarked heading that nobody rewrites keeps what it had: its stop, or its missing first bracket | 21 / 0 | 55 / 2 | 58 / 0 |
 
 - Text marked as new gets its missing stop back at the next version, so the engine starts from its clean reading of the day before.
 - When a conversion law corrects a unit that its decree-law had already written, the unit counts as quoted anew only if its end changed.
