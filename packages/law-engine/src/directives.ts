@@ -77,7 +77,7 @@ function over(c: Ctx, p: Place): Ctx {
 const AUX = `(?:e'|è|sono|viene|vengono)`;
 /** The verb of an instruction. Without "e'" or "sono" it may only be a participle ("introdotto da"). */
 const VERB = new RegExp(`(?<![\\p{L}'])(?:(?<aux>${AUX}) (?:(?:,? ?(?:altresi'|conseguentemente|pertanto|quindi|di conseguenza|rispettivamente|cosi'|inoltre|infine|in fine|alla fine|da ultimo|all'inizio),? )+)?)?(?<stem>sostituit|sostitut|inserit|aggiunt|premess|antepost|soppress|abrogat|eliminat)[aeio](?![\\p{L}])`, 'giu');
-const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: d(?:i |')interpunzione)?|period[oi]|numer[oi]|espression[ei]|import[oi]|sigl[ae]|rubrica|locuzion[ei]|dat[ae]|lemm[ai]|disposizion[ei]|virgol[ae]|congiunzion[ei]|numerazion[ei]|dizion[ei]|valor[ei])`;
+const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: d(?:i |')interpunzione)?|period[oi]|numer[oi]|espression[ei]|import[oi]|sigl[ae]|rubrica|locuzion[ei]|dat[ae]|lemm[ai]|disposizion[ei]|virgol[ae]|congiunzion[ei]|numerazion[ei]|dizion[ei]|valor[ei]|denominazion[ei]|dicitur[ae]|acronim[oi])`;
 const THE = `(?:(?:il|lo|la|l'|i|gli|le) ?)?`;
 /** One quotation or a row of them: "le parole: A, B e C", "le parole A e la parola B". */
 const ROW = `${QRE}(?:(?:,? (?:e|ed|nonche'|o|ovvero) |, )(?:${THE}${PAR}:? ?)?${QRE})*`.replaceAll('(\\d+)', '\\d+');
@@ -333,7 +333,8 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
   };
 
   const sentence = (s0: string, ctxs: Ctx[], path: string, hasKids: boolean): Ctx[] => {
-    let cur = ctxs, from = 0, any = false;
+    // "Ovunque ricorrano, la parola A e' sostituita da B e l'acronimo C e' sostituito da D": said once for both.
+    let cur = /^(?:ovunque|dovunque) ricorrano,/i.test(s0.trim()) ? ctxs.map(c => ({ ...c, every: true })) : ctxs, from = 0, any = false;
     // "Le denominazioni A e B sostituiscono, ovunque presenti, le denominazioni C e D": read as "C e D sono sostituite da A e B".
     const turned = ACTIVE.exec(s0), s = turned ? `${s0.slice(0, turned.index)}le parole ${quotesIn(turned.groups!.old!).map(i => `\u27e6${i}\u27e7`).join(', ')}, ovunque ricorrano, sono sostituite dalle seguenti: ${quotesIn(turned.groups!.neu!).map(i => `\u27e6${i}\u27e7`).join(', ')}` : s0;
     printed = turned ? s0 : undefined;

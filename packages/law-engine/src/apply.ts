@@ -130,6 +130,12 @@ function holder(ns: Node[], num: string, alinea = false): { p: Piece; num: strin
 /** Marks that one typist writes one way and another otherwise. Same length, so positions hold. */
 const marks = (s: string) => s.replace(/[’`´]/g, "'").replace(/[«»“”]/g, '"');
 const loose = (s: string) => marks(s).toLowerCase();
+const ORDER = 'abcdefghilmnopqrstuvz';
+/** How far one label is from another: 1 from "4" to "5", from "i" to "l"; 0 from "4" to "4-bis". */
+const steps = (a: string, b: string): number => {
+  const [x, y] = [a, b].map(s => /^\d+/.test(s) ? parseInt(s) : ORDER.indexOf(s.split('-')[0]!) + 1000) as [number, number];
+  return y < x ? Infinity : y - x;
+};
 const wordy = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 /** The one place where the same words stand with other punctuation: "n. 81" for "n. 81,". */
 function near(ts: string[], what: string): { at: number; from: number; to: number } | undefined {
@@ -418,19 +424,20 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         return { ok: true, doubts };
       }
       const found: { n: Node; list: Node[] }[] = [];
-      for (const u of op.units) {
-        const s = resolve(a, [...path, u]);
+      for (const [i, u] of op.units.entries()) {
+        const s = resolve(a, [...path, u]), prev = op.units[i - 1], after = op.units[i + 1];
         // "i commi da 1 a 9": one in the middle may have gone long ago.
-        if (typeof s === 'string' && op.run && found.length && u !== op.units[op.units.length - 1]) continue;
+        if (typeof s === 'string' && op.run && found.length && prev && after && steps(prev.num, u.num) === 1 && steps(u.num, after.num) === 1) continue;
         if (typeof s === 'string') return fail(s);
         if (s.unsure && !doubts.includes(s.unsure)) doubts.push(s.unsure);
         found.push({ n: s.nodes[0]!, list: s.list });
       }
       // ... and "4-bis" stands between 4 and 5 though nobody names it.
       if (op.run) for (let k = found.length - 1; k > 0; k--) {
-        const x = found[k - 1]!, y = found[k]!, from = x.list.indexOf(x.n), to = y.list.indexOf(y.n);
-        const between = Array.from({ length: Math.max(0, parseInt(y.n.num) - parseInt(x.n.num) - 1) }, (_, i) => String(parseInt(x.n.num) + i + 1));
-        if (x.list === y.list && between.every(b => op.units.some(u => u.num === b))) found.splice(k, 0, ...x.list.slice(from + 1, to).map(n => ({ n, list: x.list })));
+        // "le lettere a) e b), nonche' da o) a v)": what stands between b) and o) is not in the range.
+        const x = found[k - 1]!, y = found[k]!, at = op.units.findIndex(u => u.num === x.n.num), end = op.units.findIndex(u => u.num === y.n.num);
+        const near = op.units.slice(at, end + 1).every((u, i, all) => !i || steps(all[i - 1]!.num, u.num) <= 1);
+        if (x.list === y.list && at >= 0 && end > at && near) found.splice(k, 0, ...x.list.slice(x.list.indexOf(x.n) + 1, y.list.indexOf(y.n)).map(n => ({ n, list: x.list })));
       }
       if (op.t === 'repealUnit') {
         for (const { n } of found) { n.text = GONE(GONE_NAME[n.kind]!); n.kids = []; n.tail = ''; }

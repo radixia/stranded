@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readEdits, type Edit } from '../src/directives.ts';
+import { applyAll } from '../src/apply.ts';
 import { mask } from '../src/quotes.ts';
 import { buildTree } from '../src/structure.ts';
 
@@ -167,3 +168,10 @@ test('provisions repealed by a list in an annex are read row by row, and a row n
   assert.deepEqual(es.map(short), ['99 art. 5: via comma 2', '98: ?']);
   assert.equal(es[0]!.doubts.length, 0); assert.match(es[1]!.doubts[0]!, /non letta/);
 });
+test('a range takes what stands inside it, not what stands between it and the units named before', () => {
+  const law = { annex: '', id: '5', label: '', raw: [], notes: [], nodes: buildTree(['1. Sono:', 'a) uno;', 'b) due;', 'c) tre;', 'd) quattro;', 'd-bis) altro;', 'e) cinque;', 'f) sei.']) };
+  const left = (t: string) => applyAll(law, edits(`1. All'articolo 5, comma 1, ${L}, ${t}.`)).article!.nodes[0]!.kids.filter(k => !/ABROGAT/.test(k.text)).map(k => k.num);
+  assert.deepEqual(left("le lettere a) e b), nonche' le lettere da d) a e) sono soppresse"), ['c', 'f']);
+  assert.deepEqual(left('le lettere a) e d) sono soppresse'), ['b', 'c', 'd-bis', 'e', 'f']);
+});
+reads('"ovunque ricorrano" said once in front of two names', ["1. Alla legge 1 marzo 2010, n. 99, sono apportate le seguenti modificazioni:", "a) ovunque ricorrano, la denominazione «Ente A» e' sostituita dalla seguente: «Ente B» e l'acronimo «EA» e' sostituito dal seguente: «EB»."], ['99: Ente A > Ente B (sempre)', '99: EA > EB (sempre)']);
