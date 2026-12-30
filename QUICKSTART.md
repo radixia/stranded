@@ -315,7 +315,7 @@ Three limits. The code of a feature runs in the same checkout as the hidden test
 
 These roles add paid calls: at least three for each feature, and two for each new version of its code. They use the reviewer's route unless you set others.
 
-<a id="pages"></a>**Pages.** For a product with web pages, say in the `roadmap` section how to build and start it, and install `@playwright/test` in the project:
+<a id="pages"></a>**Pages.** For a product with web pages, say in the `roadmap` section how to build and start it, and install `@playwright/test` in the project and its browser with `npx playwright install chromium`. On Linux an installed Google Chrome also works. On macOS it does not start in the sandbox:
 
 ```yaml
   browser:

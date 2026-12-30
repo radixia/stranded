@@ -1,6 +1,7 @@
 // The built product in a real browser: hidden browser tests, and pages next to their mockups.
-import { after, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { stringify } from 'yaml'
@@ -45,6 +46,12 @@ const settings = { start: [process.execPath, 'server.mjs', '{port}'], check: [pr
 const tokens = ':root { --ink: #1b1f3b; --paper: rgb(255 255 255); --go: hsl(161 82% 24%) }'
 
 const link = ['ln', '-sfn', join(dir, 'node_modules'), 'node_modules']
+// Google Chrome does not start in the macOS sandbox, because it writes outside the folders it is given. Playwright's
+// own browser does not need that. A person installs it once, a build machine has to fetch it.
+before(() => {
+  if (process.platform === 'darwin' && process.env.CI)
+    execFileSync(process.execPath, [join(dir, 'node_modules/playwright-core/cli.js'), 'install', 'chromium-headless-shell'], { stdio: 'ignore', timeout: 300_000 })
+})
 const roots: string[] = []
 after(() => roots.forEach(discard))
 const site = async (page?: string) => {
