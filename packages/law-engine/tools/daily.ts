@@ -17,9 +17,10 @@ try {
   const g = new Gazzetta({ dir, offline, cutoff: live ? today : BUILD_CUTOFF });
   const file = out ?? join(dir, 'daily', `${date}.json`);
   const before = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as Daily : undefined;
-  const r = await daily(g, date, { highOnly, before, log: s => console.log(s) });
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(r, null, 1));
+  const save = (d: Daily) => writeFileSync(file, JSON.stringify(d, null, 1));
+  const r = await daily(g, date, { highOnly, before, save, log: s => console.log(s) });
+  save(r);
   for (const c of r.corrections) console.log(`rettifica\t${c}`);
   if (!r.issues.length) console.log(`nessuna Gazzetta il ${date}`);
   console.log(JSON.stringify(r.totals), file);

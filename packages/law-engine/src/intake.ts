@@ -15,11 +15,13 @@ export interface ReadAct {
   error?: string;
 }
 export interface Daily {
-  date: string; startedAt: string; listedAt: string; finishedAt: string;
+  date: string; startedAt: string; listedAt: string;
+  /** Empty while acts are still being read. */
+  finishedAt: string;
   /** The site gives the day of publication, not the hour. */
   issues: { number: string; extra: boolean; acts: number; skipped: number }[];
   corrections: string[]; acts: ReadAct[];
-  totals: { acts: number; edits: number; editsWithDoubts: number; targets: number; failed: number };
+  totals: { listed: number; acts: number; edits: number; editsWithDoubts: number; targets: number; failed: number };
 }
 
 const CHANGES = /(?:sono|e') (?:sostituit|soppress|inserit|aggiunt|abrogat)[aeio]|modificazioni/i;
@@ -42,7 +44,8 @@ export function readAct(e: Entry, act: Act, doubts: string[]): Pick<ReadAct, 'st
 }
 
 /** Read a day's issues. `before` is an earlier result for the same day, whose first times are kept. */
-export async function daily(g: Gazzetta, date: string, opts: { highOnly?: boolean; before?: Daily; log?: (s: string) => void } = {}): Promise<Daily> {
+export async function daily(g: Gazzetta, date: string, opts: { highOnly?: boolean; before?: Daily; log?: (s: string) => void;
+  /** Called after every act, so a stopped run still leaves what it had read. */ save?: (d: Daily) => void } = {}): Promise<Daily> {
   const now = () => new Date().toISOString(), startedAt = now(), log = opts.log ?? (() => undefined);
   const issues: Issue[] = [];
   for (const k of await g.issuesOn(date)) issues.push(await g.issue(k));
@@ -50,6 +53,14 @@ export async function daily(g: Gazzetta, date: string, opts: { highOnly?: boolea
   const entries = issues.flatMap(i => i.acts).filter(e => !opts.highOnly || e.priority === 'high')
     .sort((a, b) => a.priority === b.priority ? 0 : a.priority === 'high' ? -1 : 1);
   const acts: ReadAct[] = [];
+  const result = (): Daily => {
+    const edits = acts.flatMap(a => a.edits);
+    return { date, startedAt, listedAt, finishedAt: acts.length === entries.length ? now() : '',
+      issues: issues.map(i => ({ number: i.number, extra: i.extra, acts: i.acts.length, skipped: i.skipped })),
+      corrections: issues.flatMap(i => i.corrections), acts,
+      totals: { listed: entries.length, acts: acts.length, edits: edits.length, editsWithDoubts: edits.filter(e => e.doubts.length).length,
+        targets: new Set(acts.flatMap(a => a.targets.map(t => t.urn))).size, failed: acts.filter(a => a.error).length } };
+  };
   for (const e of entries) {
     const old = opts.before?.acts.find(a => a.code === e.code);
     const r: ReadAct = { urn: e.urn, heading: e.heading, title: e.title, code: e.code, supplement: e.supplement, issuer: e.issuer,
@@ -61,11 +72,7 @@ export async function daily(g: Gazzetta, date: string, opts: { highOnly?: boolea
       r.readAt = old?.readAt ?? now();
     } catch (err) { r.error = String(err); r.doubts = ['testo non letto']; }
     log(`${e.priority}\t${e.heading}\t${r.error ?? `${r.edits.length} modifiche, ${r.targets.length} atti, ${r.doubts.length} dubbi`}`);
+    opts.save?.(result());
   }
-  const edits = acts.flatMap(a => a.edits);
-  return { date, startedAt, listedAt, finishedAt: now(),
-    issues: issues.map(i => ({ number: i.number, extra: i.extra, acts: i.acts.length, skipped: i.skipped })),
-    corrections: issues.flatMap(i => i.corrections), acts,
-    totals: { acts: acts.length, edits: edits.length, editsWithDoubts: edits.filter(e => e.doubts.length).length,
-      targets: new Set(acts.flatMap(a => a.targets.map(t => t.urn))).size, failed: acts.filter(a => a.error).length } };
+  return result();
 }

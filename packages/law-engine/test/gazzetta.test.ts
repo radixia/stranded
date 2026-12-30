@@ -97,6 +97,12 @@ test('edits are read from the Gazzetta text, and annexes that amend are flagged'
   assert.deepEqual(r.targets, [{ urn: 'urn:nir:stato:legge:2010-03-01;99', annex: '', articles: ['5'], edits: 2 }]);
   assert.match(r.doubts.join(), /allegato con possibili modifiche non lette/);
 });
+test('a drawn table is read cell by cell and flagged', () => {
+  const text = [centre('Art. 1'), '  1. Le quote sono: ', ' +-----------+-------+', ' |Pozzo      |Quota  |', ' +===========+=======+', ' |Pozzo molto|10 per |', ' |grande     |cento  |', ' +-----------+-------+', '  2. Fine. ', '  Data a Roma, addi\' 1 marzo'].join('\n');
+  const r = buildAct(ENTRY, [{ annex: '', text }]);
+  assert.deepEqual(r.act.articles[0]!.raw, ['1. Le quote sono: Pozzo Quota Pozzo molto grande 10 per cento', '2. Fine.']);
+  assert.deepEqual(r.doubts, ['tabella da controllare: articolo 1']);
+});
 test('an empty page is a doubt, not a silent gap', () => {
   assert.match(buildAct(ENTRY, [{ annex: '', text: ' ' }]).doubts.join(), /testo vuoto.*nessun articolo/);
 });

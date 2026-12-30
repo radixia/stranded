@@ -161,13 +161,33 @@ export function paragraphs(ls: string[]): string[] {
   return out;
 }
 
+const FRAME = /^\s*(?:[+|]?[-=_+|]{5,})\s*$/, ROW = /^\s*\|.*\|\s*$/;
+/** Tables are drawn with | and +---+. Each becomes one line: its cells, row by row, as Normattiva prints them. */
+export function undrawTables(ls: string[]): { lines: string[]; tables: number } {
+  const out: string[] = []; let tables = 0;
+  for (let i = 0; i < ls.length; i++) {
+    let j = i; while (j < ls.length && (FRAME.test(ls[j]!) || ROW.test(ls[j]!))) j++;
+    if (!ls.slice(i, j).some(l => ROW.test(l))) { out.push(ls[i]!); continue; }
+    const cells: string[] = []; let row: string[] = [];
+    const flush = () => { cells.push(...row.map(squash).filter(Boolean)); row = []; };
+    for (const l of ls.slice(i, j)) {
+      if (FRAME.test(l)) { flush(); continue; }
+      l.trim().slice(1, -1).split('|').forEach((c, k) => { row[k] = `${row[k] ?? ''} ${c}`; });
+    }
+    flush(); tables++;
+    out.push(`  ${cells.join(' ')}`); i = j - 1;
+  }
+  return { lines: out, tables };
+}
+
 /** One page of text as an article, plus the closing formula if the page ends the act. */
-export function readPart(annex: string, text: string): { article?: Article; closing: string } {
-  let ls = toNormattiva(text).split('\n').map(l => l.replace(/\u00a0/g, ' ').trimEnd());
+export function readPart(annex: string, text: string): { article?: Article; closing: string; tables: number } {
+  const drawn = undrawTables(toNormattiva(text).split('\n').map(l => l.replace(/\u00a0/g, ' ').trimEnd())), { tables } = drawn;
+  let ls = drawn.lines;
   const at = ls.findIndex(l => ART_LINE.test(l) && (indent(l) >= 8 || annex));
   if (at < 0) {
     const c = stripEditorial(paragraphs(ls));
-    return { closing: '', article: { annex: annex || 'testo', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: [] } };
+    return { closing: '', tables, article: { annex: annex || 'testo', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: [] } };
   }
   const label = ls[at]!.trim();
   ls = ls.slice(at + 1);
@@ -187,7 +207,7 @@ export function readPart(annex: string, text: string): { article?: Article; clos
     if (o.length && !labelOf(p) && !NOTES.test(p)) o[o.length - 1] += ` ${p}`; else o.push(p);
     return o;
   }, []);
-  return { article: article(annex.replace(/-art\..*$/i, ''), [label, ...body], heading), closing };
+  return { article: article(annex.replace(/-art\..*$/i, ''), [label, ...body], heading), closing, tables };
 }
 const NOTES = /^(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] )/;
 
@@ -198,6 +218,7 @@ export function buildAct(e: Entry, parts: { annex: string; text: string }[]): { 
     if (!p.text.trim()) { doubts.push(`testo vuoto: ${p.annex || 'articolo'}`); continue; }
     const r = readPart(p.annex, p.text);
     if (r.article) articles.push(r.article);
+    if (r.tables) doubts.push(`tabella da controllare: ${p.annex || `articolo ${r.article?.id}`}`);
     closing ||= r.closing;
   }
   const ids = articles.filter(a => !a.annex).map(a => a.id);
