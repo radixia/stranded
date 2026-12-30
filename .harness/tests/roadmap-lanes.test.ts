@@ -1,7 +1,7 @@
 // Several candidates checked at once, unreliable checks, and what the report says about landing.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { git, head } from '../src/git.js'
@@ -45,15 +45,22 @@ async function judged(s: Setup, judge: (seen: Seen) => boolean | Promise<boolean
   }
 }
 // Features enter the queue in the given order, all at nearly the same time.
-function inOrder(ids: string[], worker: Worker = simulatedWorker({ poor: 0 })): Worker {
+function inOrder(s: Setup, ids: string[], worker: Worker = simulatedWorker({ poor: 0 })): Worker {
   let ready = 0
-  const release = ids.map(() => { let open!: () => void; return { wait: new Promise<void>((r) => (open = r)), open } })
+  const queued = (id: string) => readdirSync(s.runs).some((run) =>
+    readFileSync(join(s.runs, run, 'journal.jsonl'), 'utf8').includes('"type":"feature.queued","feature":"' + id + '"'))
   return async (role, route, cwd, prompt, features) => {
     const answer = await worker(role, route, cwd, prompt, features)
     if (role === 'reviewer' && prompt.startsWith('Review this feature') && ready < ids.length) {
       const i = ids.indexOf(features[0])
-      if (++ready === ids.length) release.forEach((r, n) => setTimeout(r.open, n * 150))
-      await release[i].wait
+      ready++
+      const end = Date.now() + 60_000
+      while (ready < ids.length || (i && !queued(ids[i - 1]))) {
+        assert.ok(Date.now() < end, features[0] + ' still waits for its turn')
+        await pause(10)
+      }
+      // Enough for the queue to act on the one before.
+      if (i) await pause(150)
     }
     return answer
   }
@@ -84,7 +91,7 @@ test('a bad candidate in the middle takes the ones built on it with it, even if 
     return true
   }, async (passed) => {
     const reviewed: string[] = []
-    const worker = fixing(inOrder(['f0', 'f1', 'f2']))
+    const worker = fixing(inOrder(s, ['f0', 'f1', 'f2']))
     const engine = await start(s, ['f0', 'f1', 'f2'].map((id) => one(id)), { worker: async (role, route, cwd, ...rest) => {
       if (role === 'reviewer') reviewed.push(await head(cwd))
       return worker(role, route, cwd, ...rest)
@@ -106,7 +113,7 @@ test('a bad candidate in the middle takes the ones built on it with it, even if 
 test('two features that merge cleanly and break together do not both land from two lanes', () => product((s) => {
   Object.assign(s.settings, { lanes: 2, batch: 1 })
   return judged(s, ({ files }) => !(files.includes('a') && files.includes('b')) || files.includes('fixed'), async (passed) => {
-    const r = await (await start(s, [one('a'), one('b')], { worker: fixing(inOrder(['a', 'b'])) })).run()
+    const r = await (await start(s, [one('a'), one('b')], { worker: fixing(inOrder(s, ['a', 'b'])) })).run()
     assert.equal(r.landed, 2, r.detail)
     const log = events(s, r.run)
     const [first, second] = of(log, 'landing.landed')
@@ -131,7 +138,7 @@ test('lanes check at once, but no more than the setting allows, and land in orde
     return true
   }, async (passed) => {
     const ids = Array.from({ length: 10 }, (_, i) => 'f' + i)
-    const r = await (await start(s, ids.map((id) => one(id)), { worker: inOrder(ids) })).run()
+    const r = await (await start(s, ids.map((id) => one(id)), { worker: inOrder(s, ids) })).run()
     assert.equal(r.landed, 10, r.detail)
     assert.equal(most, 3)
     assert.deepEqual(of(events(s, r.run), 'landing.landed').flatMap((e) => e.features), ids)
@@ -198,7 +205,7 @@ test('a review that was discarded still counts as spent', () => product((s) => {
     let combined = 0
     let both!: () => void
     const second = new Promise<void>((r) => (both = r))
-    const worker = inOrder(['a', 'b'])
+    const worker = inOrder(s, ['a', 'b'])
     const r = await (await start(s, [one('a'), one('b')], { worker: async (role, route, cwd, prompt, features) => {
       if (prompt.startsWith('Review this combined')) {
         // The first candidate is refused only once the review of the second one has begun.
@@ -222,7 +229,7 @@ test('a stop during paid reviews still lands what they accept, in order', () => 
   Object.assign(s.settings, { lanes: 2, batch: 1 })
   return judged(s, () => true, async (passed) => {
     let combined = 0
-    const worker = inOrder(['a', 'b'])
+    const worker = inOrder(s, ['a', 'b'])
     const engine: Engine = await start(s, [one('a'), one('b')], { worker: async (role, route, cwd, prompt, features) => {
       if (prompt.startsWith('Review this combined')) {
         if (++combined === 2) engine.halt(new Halt('Stopped by the user'))
@@ -285,7 +292,7 @@ for (const batch of [1, 4])
     }, async (passed) => {
       const told: string[] = []
       const ids = ['f0', 'f1', 'f2', 'f3']
-      const worker = inOrder(ids)
+      const worker = inOrder(s, ids)
       const r = await (await start(s, ids.map((id) => one(id)), { worker: (role, route, cwd, prompt, features) => {
         if (prompt.includes('failed once on this commit')) told.push(prompt)
         return worker(role, route, cwd, prompt, features)
@@ -310,7 +317,7 @@ test('a good feature whose own check is unreliable stays in the queue while the 
     return !(files.includes('f0') && !files.includes('f2') && !files.includes('bad')) || time > 1
   }, async (passed) => {
     const ids = ['f1', 'f0', 'f2', 'bad']
-    const worker = fixing(inOrder(ids))
+    const worker = fixing(inOrder(s, ids))
     const r = await (await start(s, ids.map((id) => one(id)), { worker })).run()
     assert.equal(r.landed, 4, r.detail)
     const log = events(s, r.run)
