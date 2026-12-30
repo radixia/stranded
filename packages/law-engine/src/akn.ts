@@ -54,7 +54,8 @@ export function stripEditorial(ls: string[]): { lines: string[]; notes: string[]
 
 const ART = new RegExp(`^\\(*Art(?:icolo|t?)\\.?\\s*(${NUM}|unico)\\s*\\.?\\s*`, 'i');
 
-function article(annex: string, ls: string[], heading = ''): Article | undefined {
+/** One article from its lines, the first of which opens with "Art. N". */
+export function article(annex: string, ls: string[], heading = ''): Article | undefined {
   const { lines: clean, notes } = stripEditorial(ls);
   const m = ART.exec(clean[0] ?? '');
   if (!m) return undefined;
