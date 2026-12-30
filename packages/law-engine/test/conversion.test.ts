@@ -57,6 +57,24 @@ test('another act\'s change is replayed on other commas and refused on the same 
   assert.equal(canon(replay(own, now, art('4', ['1. Uno nuovo.', '2. Due.']))), '1. Uno nuovo. 2. Due bis. 3. Tre.');
   assert.equal(replay(own, now, art('4', ['1. Uno.', '2. Due nuovo.'])), undefined);
 });
+test('new articles are placed when the annex speaks of chapters', () => {
+  const r = run("Nel capo I, all'articolo 2 e' premesso il seguente: «Art. 1-bis (Moli). - 1. I moli sono puliti».", "Dopo il capo I sono inseriti i seguenti: «CAPO I-bis SCOGLI Art. 3-bis (Scogli). - 1. Gli scogli sono segnati».");
+  assert.deepEqual(r.doubts, []);
+  assert.deepEqual(r.act.articles.map(a => a.id), ['1', '1-bis', '2', '3', '3-bis']);
+});
+test('a new article that no instruction gives is flagged', () => {
+  assert.match(run("Testo non chiaro. Art. 3-ter (Boe). - 1. Le boe sono rosse.").doubts.join(), /istruzione non letta/);
+});
+test('a comma after "capoverso Art." belongs to the quoted article', () => {
+  const d = act('decreto.legge', [art('1', ["1. Alla legge 3 marzo 2010, n. 77, dopo l'articolo 5 e' inserito il seguente:", '«Art. 5-bis (Boe). - 1. Le boe sono rosse.', '2. Le reti sono blu.».'])]);
+  const r = convert(d, readConversion(law("All'articolo 1: al comma 1, capoverso Art. 5-bis: al comma 1, la parola: «rosse» e' sostituita dalla seguente: «gialle»; al comma 2, la parola: «blu» e' sostituita dalla seguente: «nere»."), URN));
+  assert.match(canon(r.act.articles[0]), /boe sono gialle\..*reti sono nere\./);
+});
+test('a change that could not be made leaves a doubt on the laws the article amends', () => {
+  const t = turns(DECREE, run("All'articolo 3: al comma 1, le parole: «tre anni» sono sostituite dalle seguenti: «sei anni»."));
+  assert.match(t.find(x => x.id === '8')!.doubts.join(), /testo convertito dell'art\. 3/);
+  assert.deepEqual(t.find(x => x.id === '4')!.doubts, []);
+});
 test('editors\' notes are counted by what they order', () => {
   const n = readNote("ha disposto (con l'art. 1, comma 1, lettera a)) la modifica dell'art. 4, comma 1; (con l'art. 1, comma 3) che \"Le navi attraccano entro sera\".");
   assert.deepEqual([n.edits, n.provision, n.converted], [1, 1, false]);

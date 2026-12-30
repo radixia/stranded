@@ -73,9 +73,14 @@ export const LEFT = {
 type Left = Record<string, number>;
 const leave = (l: Left, why: string, n: number) => { if (n) l[why] = (l[why] ?? 0) + n; };
 
-/** The conversion that Normattiva's title of a decree-law states. Used only to score. */
-export function convertedOn(act: Act): string | undefined {
-  const m = /convertit[oa],?(?: con modificazioni,?| senza modificazioni,?)? dalla (?:L\.|legge)[^(]*\((?:in|nella)[^)]*?(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(act.title);
+/** Day from which a decree-law's conversion applies, from Normattiva's title or the editors' notes. Used only to score. */
+export function convertedOn(act: Act, notes: { note: string }[] = []): string | undefined {
+  const said = [act.title, ...notes.filter(o => readNote(o.note).converted).map(o => o.note)];
+  for (const t of said) { const d = conversionDay(t); if (d) return d; }
+  return undefined;
+}
+function conversionDay(t: string): string | undefined {
+  const m = /convertit[oa],?(?: con modificazioni,?| senza modificazioni,?)? dalla (?:L\.|legge)[^(]*\((?:in|nella)[^)]*?(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(t);
   return m ? addDays(`${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`, 1) : undefined;
 }
 /** The editors' list without repetitions. */
@@ -167,7 +172,7 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
   };
   const { act, start, groups, left } = plan(await n.original(key), key.gu);
   const units: Unit[] = [], load = loader(n);
-  const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act) : undefined;
+  const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act, officialEdits(await n.original(key))) : undefined;
   if (turned && turned > n.cutoff && left[LEFT.converted]) { left[LEFT.late] = left[LEFT.converted]!; delete left[LEFT.converted]; }
   for (const g of groups) {
     // Deferred past the conversion: the text first published never took effect.
@@ -312,6 +317,8 @@ async function scoreLapse(n: Normattiva, act: Act, load: Load, units: Unit[]) {
   const own = await load(act.urn, addDays(day, -1));
   if (own === 'missing') return;
   const gone = (id: string) => own !== 'later' && /\[(?:ARTICOLO|PROVVEDIMENTO)[^\]]*ABROGATO/i.test(canon(pickArt(own, '', id)));
+  // The metadata do not always say that a decree-law was converted. New words in it say so.
+  if (own !== 'later' && own.articles.some(a => !a.annex && !gone(a.id) && canon(a) !== canon(pickArt(act, '', a.id)))) return;
   for (const es of by.values()) {
     if (es.every(e => gone(e.from.article))) continue;
     const { target, article } = es[0]!, days = es.map(e => effect(e, base)).sort();
@@ -343,7 +350,7 @@ export async function needs(n: Normattiva, key: ActKey): Promise<{ urn: string; 
       if (days.length) { want(t.urn, addDays(days[0]!, -1)); want(t.urn, days[days.length - 1]!); }
     }
     for (const o of listOf(p.dlXml)) if (o.n.converted) { want(o.toUrn, addDays(day, -1)); want(o.toUrn, day); }
-  } else if (/decreto\.legge/.test(act.type || act.urn) && !convertedOn(act)) {
+  } else if (/decreto\.legge/.test(act.type || act.urn) && !convertedOn(act, officialEdits(await n.original(key)))) {
     const lapse = lapseDay(act.published);
     want(act.urn, addDays(lapse, -1));
     for (const e of readEdits(act)) if (e.target && e.article) { want(e.target.urn, addDays(lapse, -1)); want(e.target.urn, lapse); }

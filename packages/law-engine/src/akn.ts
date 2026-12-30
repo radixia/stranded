@@ -83,7 +83,7 @@ export function parseAkn(xml: string): Act {
     const head = kid(a, 'heading');
     const rest: El = { ...a, kids: a.kids.filter(k => !isEl(k) || (k.name !== 'num' && k.name !== 'heading')) };
     const art = article('', [num, ...lines(rest)], head ? text(head) : '');
-    if (art) { if (incomplete.has(a)) art.incomplete = true; articles.push(art); }
+    if (art) { if (incomplete.has(a) || cutList(art.raw)) art.incomplete = true; articles.push(art); }
   }
   const att = find(act, 'attachments');
   if (att) for (const d of all(att, 'doc')) {
@@ -126,4 +126,10 @@ export function officialEdits(xml: string): OfficialEdit[] {
     return { fromArticle: src.split('#')[1] ?? '', toUrn: urn, toAnnex: (cut?.[1] ?? '').trim(),
       toArticle: normNum((cut?.[2] ?? frag).trim()) || named, note };
   });
+}
+
+/** "sono apportate le seguenti modificazioni:" followed by b): the export lost what came before. */
+function cutList(raw: string[]): boolean {
+  const ls = raw.join('\n').split('\n');
+  return ls.some((l, i) => i > 0 && /^(?:[b-z]|[2-9])\)\s/.test(l) && /seguenti (?:modificazioni|modifiche)\s*:\s*$/.test(ls[i - 1]!));
 }

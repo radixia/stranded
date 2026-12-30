@@ -152,7 +152,28 @@ export function readConversion(law: Act, urn: string): DecreeEdit[] {
   // One unclosed quotation mark must not hide the rest: read article by article.
   const all = mask(src).broken ? src.split(CHUNK) : [src];
   for (const part of all) readPart(part, urn, out);
+  // A new article printed in the annex that no instruction gave us must be flagged, not lost.
+  const known = new Set(out.map(d => d.edit.article));
+  for (const m of src.matchAll(new RegExp(`(?<![,;] |[a-z] )\\bArt\\. (\\d+-(?:${LATIN})|0\\d+)\\b\\.? ?[(-]`, 'g'))) {
+    const id = normNum(m[1]!); if (known.has(id)) continue;
+    known.add(id);
+    out.push({ at: [{ path: [] }], edit: { id: `conv:${out.length + 1}`, from: { article: 'Allegato', path: '' }, clause: src.slice(m.index, m.index! + 160), target: { urn, annex: '' }, article: id, path: [], doubts: ['articolo nuovo stampato in allegato, istruzione non letta'] } });
+  }
   return out;
+}
+const PART = '(?:titolo|capo|parte|sezione)', HEADING = new RegExp(`(?:(?:TITOLO|CAPO|SEZIONE|PARTE|Titolo|Capo|Sezione|Parte) [IVXL]+(?:-[a-z]+)?\\b(?:(?!Art\\.).){0,300}?)(?=Art\\. ?\\d)`, 'gs');
+/** Say with articles what an instruction says with chapters: "nel capo II, all'articolo 8 e' premesso", "dopo il capo I sono inseriti". */
+function byArticle(piece: string, quotes: string[]): string {
+  let p = piece.replace(new RegExp(`^\\s*(?:nel(?:la)?|al(?:la)?) ${PART} [\\w-]+(?:,? del(?:la)? ${PART} [\\w-]+)*,\\s*`, 'i'), '');
+  const q = new RegExp(QRE).exec(p), text = q && quotes[+q[1]!]!;
+  if (!q || !text) return p;
+  if (/^\s*Art\./.test(text)) p = p.replace(new RegExp(`^\\s*all'articolo (${NUM}) (?:e'|sono) premess[oi] `, 'i'), "prima dell'articolo $1 e' inserito ");
+  if (new RegExp(`^\\s*dopo (?:il|la) ${PART} [^:]*(?:inserit|aggiunt)`, 'i').test(p)) {
+    const first = /Art\. ?(\d+)/.exec(text);
+    if (first && HEADING.test(text)) { quotes[+q[1]!] = text.replace(HEADING, ''); p = `dopo l'articolo ${first[1]} sono inseriti i seguenti: ${q[0]}`; }
+    HEADING.lastIndex = 0;
+  }
+  return p;
 }
 /** Where the changes to the next article start, when quotes cannot be trusted. */
 const CHUNK = new RegExp(`(?<=[»a-z]\\.)(?<!\\d-[a-z]+\\.)\\s+(?=(?:All'articolo ${NUM}(?::|(?<=».{0,40}),)|(?:Dopo|Prima del)\\s?l'articolo ${NUM}(?:,| e'| sono)|L'articolo ${NUM} e' (?:soppr|sost)|Gli articoli ))`);
@@ -168,6 +189,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
     let article: string | undefined, path: Step[] = [], inner: Step[] | undefined, annexed = '';
     for (const clause of sentence.split(/;\s*/)) for (let piece of pieces(clause)) {
       if (!piece.trim()) continue;
+      piece = byArticle(piece, m.quotes);
       const h = head(piece);
       let at: DecreeEdit['at'];
       if (h.article) { article = h.article; path = []; inner = undefined; }

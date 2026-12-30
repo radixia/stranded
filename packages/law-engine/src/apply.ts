@@ -96,6 +96,8 @@ function pieces(ns: Node[], alinea = false): Piece[] {
   return out;
 }
 
+/** The same law is quoted with «...» in one place and with "..." in another. */
+const marks = (s: string) => s.replace(/[«»“”]/g, '"').replace(/[’`´]/g, "'");
 const loose = (s: string) => s.toLowerCase().replace(/[’`´]/g, "'").replace(/[«»“”]/g, '"');
 const wordy = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 /** Positions where `what` stands as whole words. */
@@ -133,7 +135,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
   const edit = (find: string, change: (t: string, i: number) => string, every: boolean): Applied => {
     const want = squash(find);
     let ps = pieces(spot.nodes, spot.alinea);
-    for (const fold of [(s: string) => s, loose]) {
+    for (const fold of [(s: string) => s, marks, loose]) {
       const found: { p: Piece; at: number[] }[] = [];
       for (const p of ps) {
         const t = p.get();
@@ -146,7 +148,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       }
       const n = found.reduce((s, f) => s + f.at.length, 0);
       if (!n) continue;
-      if (fold !== loose || false) { /* exact match */ } else doubts.push('parole trovate solo ignorando maiuscole o accenti');
+      if (fold === loose) doubts.push('parole trovate solo ignorando maiuscole o accenti');
       if (n > 1 && !every) doubts.push(`le parole ricorrono ${n} volte: modificata la prima`);
       for (const f of found) {
         for (const i of [...f.at].reverse()) {
