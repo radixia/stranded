@@ -1,0 +1,41 @@
+---
+id: policy-privacy-dipendenti
+client: Logistica Ponte Alto S.p.A. (società inventata)
+kind: policy
+title: Policy sul trattamento dei dati personali del personale
+date: 2021-01-20
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Quadro normativo
+1.1 La policy attua il Regolamento (UE) 2016/679 ("GDPR") e il decreto legislativo 30 giugno 2003, n. 196 (il "Codice").
+
+2. Dati trattati
+2.1 La società tratta dati anagrafici, contrattuali, retributivi e, nei limiti dell'art. 9, par. 2, lett. b), GDPR, dati relativi alla salute.
+2.2 I dati giudiziari sono raccolti solo nei casi previsti dalla legge, secondo l'art. 2-octies del Codice.
+
+3. Basi giuridiche
+3.1 Il trattamento è necessario per eseguire il contratto di lavoro e adempiere obblighi di legge. Il consenso non è, di regola, una base valida nel rapporto di lavoro.
+
+4. Videosorveglianza e geolocalizzazione
+4.1 Gli impianti di videosorveglianza dei magazzini sono installati dopo accordo con le rappresentanze sindacali, nel rispetto dell'articolo 4 della legge 20 maggio 1970, n. 300.
+4.2 I veicoli sono dotati di un sistema di geolocalizzazione che si disattiva durante le pause.
+4.3 Le immagini sono cancellate dopo settantadue ore.
+
+5. Sistemi di pianificazione
+5.1 I turni sono composti da un algoritmo che tiene conto delle disponibilità dichiarate dal personale e dei tempi di consegna.
+
+6. Diritti degli interessati
+6.1 Il dipendente può esercitare i diritti di accesso, rettifica, cancellazione, limitazione e opposizione scrivendo al responsabile della protezione dei dati.
+6.2 L'esercizio dei diritti può essere limitato quando ne deriva un pregiudizio effettivo e concreto alla riservatezza di chi ha segnalato un illecito, nei termini dell'art. 2-undecies, comma 1, lettera f), del Codice.
+6.3 Il limite può riguardare anche le investigazioni difensive, secondo la lettera e) del comma 1 dell'art. 2-undecies del Codice.
+
+7. Conservazione
+7.1 I dati del rapporto di lavoro sono conservati per dieci anni dalla cessazione.
+
+8. Violazioni dei dati
+8.1 Ogni sospetta violazione è comunicata subito al responsabile della protezione dei dati, che valuta la notifica al Garante entro 72 ore ai sensi dell'art. 33 GDPR.
+
+9. Sanzioni interne
+9.1 La violazione della policy comporta sanzioni disciplinari nel rispetto dell'art. 7, commi 1, 2 e 3, L. 300/1970.

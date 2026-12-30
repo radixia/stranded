@@ -1,0 +1,26 @@
+---
+id: procedura-whistleblowing-2023
+client: Laminati Meridiana S.p.A. (società inventata)
+kind: policy
+title: Procedura whistleblowing - edizione 2023
+date: 2023-09-04
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Scopo
+1.1 La procedura sostituisce il capitolo 5 del modello 231 e attua il decreto legislativo 10 marzo 2023, n. 24.
+
+2. Canale interno
+2.1 La società ha attivato un canale di segnalazione interna, scritto e orale, affidato a un ufficio autonomo con personale formato.
+2.2 Il gestore rilascia avviso di ricevimento entro sette giorni e dà riscontro entro tre mesi, ai sensi dell'art. 5, comma 1, del D.Lgs. 24/2023.
+
+3. Tutele
+3.1 È vietata ogni ritorsione. Le misure di protezione si estendono a facilitatori, colleghi e parenti del segnalante, secondo l'art. 3, comma 5, dello stesso decreto.
+3.2 Il modello organizzativo richiama la procedura come prevede l'art. 6, comma 2-bis, del D.Lgs. 231/2001.
+
+4. Canale esterno
+4.1 La segnalazione esterna all'ANAC è ammessa solo alle condizioni dell'art. 6 del D.Lgs. 24/2023.
+
+5. Conservazione
+5.1 La documentazione è conservata per non oltre cinque anni dalla comunicazione dell'esito.

@@ -1,0 +1,49 @@
+---
+id: contratto-termine-sartoria
+client: Sartoria Industriale Pegaso S.r.l. (società inventata)
+kind: contratto
+title: Contratto individuale di lavoro a tempo determinato - schema tipo
+date: 2021-09-01
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+PREMESSO CHE
+a) Sartoria Industriale Pegaso S.r.l. (il "Datore di lavoro") produce capi tecnici per terzi;
+b) il/la candidato/a (il "Lavoratore") ha superato la selezione per il profilo indicato di seguito.
+
+Art. 1 - Assunzione e durata
+1.1 Il Lavoratore è assunto a tempo determinato per dodici mesi dalla data di inizio indicata in lettera.
+1.2 Il termine può essere prorogato con il consenso del Lavoratore. Se la durata complessiva supera i dodici mesi, il contratto indica una delle condizioni previste dall'art. 19, comma 1, del D.Lgs. 81/2015.
+1.3 La durata massima dei rapporti a termine tra le stesse parti, per mansioni di pari livello, non supera ventiquattro mesi.
+
+Art. 2 - Periodo di prova
+2.1 L'assunzione è soggetta a un periodo di prova di trenta giorni di effettivo lavoro. Durante la prova ciascuna parte può recedere senza preavviso.
+
+Art. 3 - Mansioni e sede
+3.1 Il Lavoratore svolge le mansioni di addetto al taglio presso lo stabilimento della società.
+3.2 Il Datore di lavoro può assegnare mansioni diverse dello stesso livello nei limiti dell'art. 2103 c.c.
+
+Art. 4 - Orario di lavoro
+4.1 L'orario è di quaranta ore settimanali, dal lunedì al venerdì, su due turni.
+4.2 Le variazioni di turno sono comunicate con almeno due giorni di anticipo.
+
+Art. 5 - Retribuzione
+5.1 La retribuzione lorda mensile è quella prevista dal CCNL per il livello di inquadramento ed è pagata entro il giorno 10 del mese successivo.
+5.2 Sono dovuti il trattamento di fine rapporto e le mensilità aggiuntive previste dal contratto collettivo.
+
+Art. 6 - Informazioni al Lavoratore
+6.1 Con la firma della lettera di assunzione il Lavoratore riceve le informazioni di cui all'art. 1 del D.Lgs. 26 maggio 1997, n. 152.
+6.2 Ogni modifica delle condizioni del rapporto di lavoro è comunicata per iscritto entro un mese, come richiede l'articolo 3 del medesimo decreto.
+
+Art. 7 - Diritto di precedenza
+7.1 Il Lavoratore che ha prestato attività per più di sei mesi ha diritto di precedenza nelle assunzioni a tempo indeterminato effettuate nei dodici mesi successivi, se lo richiede per iscritto (art. 24 D.Lgs. 81/2015).
+
+Art. 8 - Recesso anticipato
+8.1 Prima della scadenza il rapporto può cessare solo per giusta causa, ai sensi dell'art. 2119 c.c.
+
+Art. 9 - Riservatezza
+9.1 Il Lavoratore non divulga disegni, modelli e procedimenti produttivi conosciuti durante il rapporto, anche dopo la sua cessazione.
+
+Art. 10 - Rinvio
+10.1 Per quanto non previsto si applicano il CCNL di settore e le norme di legge.

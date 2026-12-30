@@ -1,0 +1,48 @@
+---
+id: procedura-sicurezza-cantieri
+client: Edilcave Tramontana S.p.A. (società inventata)
+kind: policy
+title: Procedura di gestione della salute e sicurezza sul lavoro
+date: 2020-02-17
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Scopo e campo di applicazione
+1.1 La procedura definisce ruoli, compiti e registrazioni per la tutela della salute e sicurezza nei siti estrattivi e nei cantieri di Edilcave Tramontana S.p.A. ai sensi del D. Lgs. 9 aprile 2008 n. 81 (di seguito "Testo Unico").
+
+2. Datore di lavoro
+2.1 Il datore di lavoro effettua la valutazione dei rischi, elabora il documento (DVR) e designa il responsabile del servizio di prevenzione e protezione. Tali compiti non sono delegabili (art. 17 Testo Unico).
+2.2 Il datore di lavoro nomina il medico competente per la sorveglianza sanitaria nei casi previsti dall'art. 18, comma 1, lettera a), del Testo Unico.
+2.3 Le altre funzioni possono essere delegate per iscritto, con data certa, a persona dotata di professionalità ed esperienza, nei limiti dell'art. 16 del Testo Unico.
+
+3. Dirigenti e preposti
+3.1 I dirigenti organizzano l'attività e vigilano su di essa. Forniscono ai lavoratori i dispositivi di protezione individuale, sentito il RSPP.
+3.2 I preposti sovrintendono all'attività lavorativa e segnalano al dirigente le carenze dei mezzi e delle attrezzature, secondo l'art. 19 T.U. sicurezza.
+3.3 Per ogni squadra il capocantiere tiene aggiornato l'elenco dei preposti presenti in turno.
+
+4. Formazione
+4.1 Ogni lavoratore riceve la formazione generale e specifica prevista dall'art. 37 del D.Lgs. n. 81/08 e dagli accordi Stato-Regioni.
+4.2 I preposti seguono un corso aggiuntivo e un aggiornamento ogni cinque anni.
+4.3 L'addestramento all'uso dei DPI di terza categoria è svolto da persona esperta sul luogo di lavoro.
+
+5. Sorveglianza sanitaria
+5.1 Il medico competente visita i luoghi di lavoro almeno una volta l'anno e rilascia i giudizi di idoneità di cui all'art. 41, comma 6, del Testo Unico.
+5.2 Il lavoratore può chiedere una visita medica straordinaria se la richiesta è collegata ai rischi professionali.
+
+6. Attrezzature
+6.1 Le attrezzature di lavoro sono conformi alle norme di prodotto e sottoposte alle verifiche periodiche indicate nell'Allegato VII, ai sensi dell'art. 71, comma 11, del Testo Unico.
+6.2 Chi noleggia o concede in uso macchine senza operatore acquisisce dal noleggiatore o dal datore di lavoro che le usa la dichiarazione sui lavoratori incaricati, con l'indicazione della loro formazione (art. 72, comma 2).
+
+7. Cantieri temporanei
+7.1 Prima dell'inizio dei lavori il committente o il responsabile dei lavori trasmette la notifica preliminare di cui all'art. 99 del Testo Unico.
+7.2 Il coordinatore per l'esecuzione verifica il piano operativo di sicurezza di ogni impresa.
+
+8. Infortuni e quasi infortuni
+8.1 Ogni infortunio è registrato e analizzato entro cinque giorni. Il RSPP propone le misure correttive.
+
+9. Ispezioni e sospensione
+9.1 In caso di accesso degli organi di vigilanza il responsabile di sito avvisa la direzione. Il personale ispettivo può adottare il provvedimento di sospensione dell'attività previsto dall'articolo 14 del Testo Unico quando trova lavoratori irregolari o gravi violazioni.
+
+10. Riesame
+10.1 La procedura è riesaminata ogni anno nella riunione periodica.
