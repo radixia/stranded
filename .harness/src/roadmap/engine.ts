@@ -602,9 +602,10 @@ export class Engine {
               this.parked.set(f, files)
               return
             }
+            // Say so before anything is awaited, or a second feature could start on the same files.
+            this.emit({ type: 'work.resolving', feature: f.id, files })
             silent = await keepLanded(cwd, tip, files)
             marked = files.filter((file) => !silent.includes(file))
-            this.emit({ type: 'work.resolving', feature: f.id, files })
           }
           base = tip
           installed = false
@@ -1245,8 +1246,9 @@ export class Engine {
 
   private async land() {
     const { state, settings, lanes, next } = this
+    // With revisions, because a feature can leave the queue and come back to the same place while others are compared.
     const situation = () =>
-      [state.tip, this.suspects.size, ...state.queue, [...state.features.values()].filter((f) => f.status === 'failed').length].join()
+      [state.tip, this.suspects.size, ...state.queue.flatMap((name) => [name, state.features.get(name)!.revision, state.features.get(name)!.returns]), [...state.features.values()].filter((f) => f.status === 'failed').length].join()
     const over = () => !state.queue.length && settled(state)
     try {
       while (!over()) {
@@ -1395,7 +1397,7 @@ export class Engine {
         // A conflict with a candidate that may never land is no reason to send anything back.
         if (onto === state.tip) ready.push(f)
         else if (ready.length < this.settings.batch && !(await this.compare(onto, f)).length) ready.push(f)
-      } else if (files.some((file) => owner.has(file) && owner.get(file) !== f)) parked.push([f, files])
+      } else if (this.taken(f, files) || files.some((file) => owner.has(file) && owner.get(file) !== f)) parked.push([f, files])
       else {
         for (const file of files) owner.set(file, f)
         back(f, files)
