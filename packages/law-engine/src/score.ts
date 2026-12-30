@@ -47,7 +47,7 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
   const edits = readEdits(act);
-  for (const e of edits) if (e.op?.t === 'repealAct')
+  for (const e of edits) if (e.op?.t === 'repealAct' || e.everywhere)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
   for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
   for (const g of groups.values()) if (g.edits.length) {

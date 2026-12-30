@@ -21,22 +21,28 @@ const AFTER_CLOSE = /^\s*(?:[;.,]?\s*(?:\n|$)|(?:,? ?(?:e'|è|sono) (?:sostituit
  */
 export function mask(src: string): Masked {
   const quotes: string[] = [], bad = new Set<number>();
-  let text = '', i = 0;
+  let text = '', i = 0, ended = -1, printed = 0;
   const take = (from: number, to: number, ok: boolean) => {
     let q = src.slice(from, to).trim();
     // One quotation printed with both kinds of mark.
     if (/^«[^«»]*»$/.test(q) || /^"[^"]*"$/.test(q)) q = q.slice(1, -1).trim();
     quotes.push(q); if (!ok) bad.add(quotes.length - 1);
-    text += Q(quotes.length - 1);
+    text += Q(quotes.length - 1); printed = text.length;
   };
   while (i < src.length) {
     const c = src[i]!;
+    // A closing mark with no opening one: the text before was closed a paragraph too soon.
+    if (c === '»' && ended >= 0 && /^[;.,]?\s*\n\s*(?:\d|[a-z]{1,2}\))/.test(src.slice(ended, ended + 12))) {
+      const n = quotes.length - 1;
+      quotes[n] = `${quotes[n]}${src.slice(ended, i)}`.trim(); bad.add(n);
+      text = text.slice(0, printed); i = ended = i + 1; continue;
+    }
     if (c !== '«' && c !== '“' && c !== '"' || c === '"' && /[^\s(:'«]/.test(src[i - 1] ?? ' ') && /[\s;,.]/.test(src[i + 1] ?? ' ')) { text += c; i++; continue; }
     const e = end(src, i);
-    if (e.at >= 0) { take(i + 1, e.at, e.ok); i = e.at + 1; continue; }
+    if (e.at >= 0) { take(i + 1, e.at, e.ok); i = ended = e.at + 1; continue; }
     const rest = src.slice(i + 1), m = NEXT_ORDER.exec(rest);
     const stop = i + 1 + (m ? m.index : rest.length);
-    take(i + 1, stop, false); i = stop;
+    take(i + 1, stop, false); i = ended = stop;
   }
   return { text, quotes, bad };
 }

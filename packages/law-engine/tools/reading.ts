@@ -16,7 +16,7 @@ for (const k of keys) {
   try { x = await n.original(k); } catch (e) { if (e instanceof NotCachedError || e instanceof MissingError) continue; throw e; }
   const act = parseAkn(x), es = readEdits(act), id = k.urn.split(':').slice(-2).join(':');
   const key = (u: string | undefined, a: string | undefined) => `${u}|${a}`;
-  const mine = new Set(es.flatMap(e => e.op?.t === 'repealAct' ? [key(e.target?.urn, '*')] : [key(e.target?.urn, e.article)]));
+  const mine = new Set(es.flatMap(e => e.op?.t === 'repealAct' || e.everywhere ? [key(e.target?.urn, '*')] : [key(e.target?.urn, e.article)]));
   const listed = new Map(officialEdits(x).map(o => [key(o.toUrn, o.toArticle), o]));
   t.acts++; t.edits += es.length;
   for (const [q, o] of listed) {
@@ -30,10 +30,10 @@ for (const k of keys) {
     if (show === 'miss') console.log(id, warned ? 'miss' : 'MISS', o.toUrn.slice(14), o.toArticle, '<-', o.note.slice(0, 200));
   }
   for (const e of es) {
-    if (!e.target || !e.article && e.op?.t !== 'repealAct' || !e.op) {
+    if (!e.target || !e.article && e.op?.t !== 'repealAct' && !e.everywhere || !e.op) {
       t.unread++;
       if (show === 'unread') console.log(id, 'UNREAD', e.from.article, e.from.path, e.doubts.join(), e.target?.urn.slice(14), e.article, '\n   ', e.clause.slice(0, 420));
-    } else if (listed.size && e.op.t !== 'repealAct' && !listed.has(key(e.target.urn, e.article))) {
+    } else if (listed.size && e.op.t !== 'repealAct' && !e.everywhere && !listed.has(key(e.target.urn, e.article))) {
       t.extra++;
       if (show === 'extra') console.log(id, 'EXTRA', e.from.article, e.from.path, e.target.urn.slice(14), e.article, e.op.t, '\n   ', e.clause.slice(0, 300));
     }

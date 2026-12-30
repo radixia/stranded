@@ -1,5 +1,5 @@
 import { Citations, type ActRef } from './cite.ts';
-import { clauseDate } from './dates.ts';
+import { clauseDate, readDate } from './dates.ts';
 import type { Act, Article, Node } from './model.ts';
 import { articleIds, withHeads } from './novella.ts';
 import { places, rank, type Place } from './places.ts';
@@ -30,6 +30,8 @@ export interface Edit {
   op?: Op;
   /** Start date written in the instruction itself. */
   effective?: string;
+  /** The words are changed wherever they stand in the act: the edit holds for each article that has them. */
+  everywhere?: boolean;
   /** Anything the reader was not sure of. A doubt always sends the edit to a person. */
   doubts: string[];
 }
@@ -60,29 +62,36 @@ function over(c: Ctx, p: Place): Ctx {
 
 const AUX = `(?:e'|è|sono|viene|vengono)`;
 /** The verb of an instruction. Without "e'" or "sono" it may only be a participle ("introdotto da"). */
-const VERB = new RegExp(`(?<![\\p{L}'])(?:(?<aux>${AUX}) (?:(?:,? ?(?:altresi'|conseguentemente|rispettivamente|cosi'|inoltre|infine|in fine|alla fine|da ultimo|all'inizio),? )+)?)?(?<stem>sostituit|sostitut|inserit|aggiunt|premess|soppress|abrogat|eliminat)[aeio](?![\\p{L}])`, 'giu');
-const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: di interpunzione)?|period[oi]|numer[oi]|espression[ei]|import[oi]|sigl[ae]|rubrica|locuzion[ei]|dat[ae]|lemm[ai]|disposizion[ei]|virgol[ae]|congiunzion[ei]|valor[ei])`;
+const VERB = new RegExp(`(?<![\\p{L}'])(?:(?<aux>${AUX}) (?:(?:,? ?(?:altresi'|conseguentemente|rispettivamente|cosi'|inoltre|infine|in fine|alla fine|da ultimo|all'inizio),? )+)?)?(?<stem>sostituit|sostitut|inserit|aggiunt|premess|antepost|soppress|abrogat|eliminat)[aeio](?![\\p{L}])`, 'giu');
+const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: di interpunzione)?|period[oi]|numer[oi]|espression[ei]|import[oi]|sigl[ae]|rubrica|locuzion[ei]|dat[ae]|lemm[ai]|disposizion[ei]|virgol[ae]|congiunzion[ei]|numerazion[ei]|dizion[ei]|valor[ei])`;
 const THE = `(?:(?:il|lo|la|l'|i|gli|le) ?)?`;
 /** One quotation or a row of them: "le parole: A, B e C", "le parole A e la parola B". */
 const ROW = `${QRE}(?:(?:,? (?:e|ed|nonche'|o|ovvero) |, )(?:${THE}${PAR}:? ?)?${QRE})*`.replaceAll('(\\d+)', '\\d+');
+/** The same without a new noun: "e le parole" after a new text opens the next instruction. */
+const TEXTS = `${QRE}(?:(?:,? (?:e|ed) |[, ]+)${QRE})*`.replaceAll('(\\d+)', '\\d+');
 const EVERY = `(?:,? ?(?:ovunque|dovunque|ogni volta|in ogni|in qualunque)[^,;:\u27e6]*,?)`;
 /** The words an instruction is about, at the end of what precedes its verb. */
-const WORDS = new RegExp(`(?<pos>(?<![\\p{L}])(?:dopo|prima(?: di| del(?:la|le|l')?)?|tra|fra) ?)?${THE}(?:${PAR})?(?<da>,? ?(?:da(?: ${THE}${PAR})?|dall[ae] parol[ae]))?:? ?(?<row>${ROW})(?:`
+const WORDS = new RegExp(`(?<pos>(?<![\\p{L}])(?:dopo|prima(?: di| del(?:la|le|l')?)?|tra|fra) ?)?${THE}(?<par>${PAR})?(?<da>,? ?(?:da(?: ${THE}${PAR})?|dall[ae] parol[ae]))?:? ?(?<row>${ROW})(?:`
   + `,? ?(?:e )?(?:(?:sino|fino) )?(?:a|ad|al|alla|alle|allo|all')(?: (?:successiv[ae] )?${PAR})?:? ?(?<to>${QRE.replace('(\\d+)', '\\d+')})`
   + `|,? ?(?<fin>(?:e )?(?:(?:sino|fino) )?(?:alla|a) fine)(?: (?<of>(?:del|dello|della|dell') ?(?:\\p{L}+ )?(?:periodo|comma|lettera|numero|alinea|articolo)))?)?(?<every>${EVERY})?(?<rest>[^\u27e6]*)$`, 'iu');
 const KW = `(?:parol|cifr|espression|segn|sigl|period|comm|letter|numer|articol|capovers|alinea|rubric|punt|cap[oi]|titol|sezion|voc|tabell|allegat|trattin|import|valor|dat[ae])\\p{L}*`;
 /** What follows "sostituito": "dal seguente: Q". */
-const BY = new RegExp(`^,? ?(?:rispettivamente,? ?)?(?:,? ?(?:da|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?:? ?(?<row>${ROW}|${QRE.replace('(\\d+)', '\\d+')}(?:[ ,]*${QRE.replace('(\\d+)', '\\d+')})*)`, 'iu');
+const BY = new RegExp(`^,? ?(?:rispettivamente,? ?)?(?:,? ?(?:da|del|della|delle|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?:? ?(?<row>${TEXTS})`, 'iu');
 /** What follows "aggiunto": ", in fine, il seguente periodo: Q". */
-const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultimo|all'inizio))?,? ?(?:anche |altresi',? |rispettivamente,? )?(?:(?:il|lo|la|l'|i|gli|le|un|una) ?)?(?:ulterior[ei] )?(?:seguent[ei])?,? ?(?<kw>${KW})?(?<lab> [^\u27e6;:]{1,60}?)?(?: ?seguent[ei])?,?(?<f2> ?(?:in fine|infine|alla fine),?)?:? ?(?<row>${ROW}|${QRE.replace('(\\d+)', '\\d+')}(?:[ ,]*${QRE.replace('(\\d+)', '\\d+')})*)(?<f3>,? (?:in fine|infine))?`, 'iu');
+const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultimo|all'inizio))?,? ?(?:anche |altresi',? |rispettivamente,? )?(?:(?:il|lo|la|l'|i|gli|le|un|una) ?)?(?:ulterior[ei] )?(?:seguent[ei])?,? ?(?<kw>${KW})?(?<lab> [^\u27e6;:]{1,60}?)?(?: ?seguent[ei])?,?(?<f2> ?(?:in fine|infine|alla fine),?)?:? ?(?<row>${TEXTS})(?<f3>,? (?:in fine|infine))?`, 'iu');
 const AFTER_VERB = new RegExp(`^,? ?(?:altresi'|inoltre)?,? ?(?:(?:il|lo|la|i|gli|le) |l')`, 'i');
 /** A condition that narrows the instruction: nothing here can apply it. */
 const ONLY_IF = /(?<![\p{L}])(?:limitatamente|ad eccezione|fatt[oaie] salv[oaie]|salvo|tranne|eccetto|nella parte in cui|per la parte|nei limiti)(?![\p{L}])/iu;
-const LOOKS_LIKE_EDIT = /(?<![\p{L}])(?:sostituit|sostitut|inserit|aggiunt|soppress|abrogat|premess|eliminat|modificat|rinumerat|ridenominat|rinominat)[aeio](?![\p{L}])/iu;
+const LOOKS_LIKE_EDIT = /(?<![\p{L}])(?:sostituit|sostitut|inserit|aggiunt|soppress|abrogat|premess|antepost|eliminat|modificat|rinumerat|ridenominat|rinominat)[aeio](?![\p{L}])/iu;
 const ORDERS_TEXT = new RegExp(`(?:seguent[ei]|parol[ae]|period[oi]|comm[ai]|letter[ae]|cifr[ae]|articol[oi]|rubrica|numer[oi]|titolo|sostituit[aeio]|inserit[aeio]|aggiunt[aeio])[^.;\u27e6]{0,40}${QRE}`, 'i');
 const RENUMBERS = /(?:e'|è|sono) (?:conseguentemente )?(?:rinumerat|ridenominat|rinominat)[aeio]/i;
 /** "L'autorizzazione di spesa di cui all'articolo 5 ... e' incrementata": the law changes, its text does not. */
-const EFFECT = /(?:autorizzazion[ei]|limit[ei]|fond[oi]|dotazion[ei]|stanziament[oi]|risorse|spes[ae]|termin[ei]|important[oi]|import[oi])[^.;:]{0,120}(?:di cui|previst[aeio]|fissat[aeio]|stabilit[aeio]|iscritt[aeio])[^.;]*?(?:e'|è|sono) (?:\p{L}+ )?(?:incrementat|rideterminat|ridott|prorogat|differit|rifinanziat|integrat|elevat)[aeio](?![\p{L}])/iu;
+const EFFECT = /(?:autorizzazion[ei]|limit[ei]|fond[oi]|dotazion[ei]|stanziament[oi]|risorse|spes[ae]|termin[ei]|import[oi])[^;:]{0,160}?(?:di cui|previst[aeio]|fissat[aeio]|stabilit[aeio]|iscritt[aeio])[^;]*?(?:e'|è|sono) (?:\p{L}+ )?(?:incrementat|rideterminat|ridott|prorogat|differit|rifinanziat|integrat|elevat|fissat)[aeio](?![\p{L}])/iu;
+
+/** "a decorrere dalla data di cui al comma 1": a start that no date gives. */
+const LATER = /(?:a decorrere|a partire|con effetto|con decorrenza|decors[iao]|fino al)(?: (?:da|al)[^\s]*| ?dall')[^,;:]*/gi;
+const NOW = /data di entrata in vigore del(?:la|le)? (?:\p{L}+ )*?present[ei]|data di pubblicazione/iu;
+const unsure = (t: string) => [...t.matchAll(LATER)].some(x => !readDate(x[0]) && !NOW.test(x[0])) ? ['decorrenza non determinata'] : [];
 
 const quotesIn = (s: string) => [...s.matchAll(new RegExp(QRE, 'g'))].map(m => m[1]!);
 const kindOf = (w = ''): UnitKind | 'words' | 'block' | undefined => /^(?:comm|capov)/i.test(w) ? 'comma' : /^lett/i.test(w) ? 'letter' : /^(?:num|punt)/i.test(w) ? 'number'
@@ -156,6 +165,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     let ctxs = [ctx];
     if (n.kind !== 'rubric') ctxs = clause(n.text, ctx, here, n.kids.length > 0);
     cites.learn(n.text);
+    const def = new RegExp(`^${QRE}(?::| (?:il|la|lo) )`).exec(n.text); if (def) cites.define(q(def[1]!), n.text);
     for (const c of ctxs) for (const k of n.kids) visit(k, c, here);
     if (n.tail) { clause(n.tail, { path: [] }, here, false); cites.learn(n.tail); }
     if (!path && ctxs[0]?.target) before = ctxs[0];
@@ -165,8 +175,11 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     const d = [...doubts, ...quotesIn(clause).some(i => m.bad.has(+i)) ? ['virgolette non bilanciate'] : []];
     if (!c.target) d.push('atto da modificare non identificato');
     if (!article && op?.t !== 'repealAct') d.push('articolo da modificare non identificato');
+    // "ovunque ricorrano" in a whole act.
+    const everywhere = op?.t === 'replaceWords' && op.every && !article && !c.path.length && !!c.target && d.length === 1;
+    if (everywhere) d.length = 0;
     const e: Edit = { id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(clause), target: c.target, article,
-      path: c.path, op, effective: c.effective, doubts: [...new Set(d)] };
+      path: c.path, op, effective: c.effective, ...(everywhere ? { everywhere } : {}), doubts: [...new Set(d)] };
     const key = JSON.stringify([e.clause, e.target, e.article, e.path, e.op]);
     if (!out.some(x => x.from.path === path && key === JSON.stringify([x.clause, x.target, x.article, x.path, x.op]))) out.push(e);
   };
@@ -184,7 +197,12 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     let ps = places(text, cites);
     // A place in a foreign act, next to real ones, is a reference.
     if (ps.some(p => p.act?.urn !== '')) ps = ps.filter(p => p.act?.urn !== '');
-    if (!ps.length) ps = [{ path: [] }];
+    if (!ps.length || ps.every(p => !p.act)) {
+      // "Le norme stabilite dal decreto X si applicano con le seguenti modificazioni:"
+      const acts = /modific/i.test(text) && cur.every(c => !c.target) ? cites.all(text).filter(a => a.urn) : [];
+      const only = new Set(acts.map(a => a.urn)).size === 1 ? { urn: acts[0]!.urn, annex: acts[0]!.annex } : undefined;
+      ps = (ps.length ? ps : [{ path: [] }]).map(p => only ? { ...p, act: only } : p);
+    }
     const effective = clauseDate(text);
     const same = /(?:medesim|stess|predett|citat)[oa] (articolo|comma)(?! \d)/i.exec(text);
     const res: { c: Ctx; p: Place }[] = [];
@@ -239,21 +257,27 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     const drop = /^(?:sopp|elim|abr)/.test(stem);
     const doubts: string[] = [];
     if (ONLY_IF.test(left.replace(/(?:^|[,;] )(?:fermo|salvo)[^,]*,/gi, ''))) doubts.push('istruzione con eccezioni o condizioni');
+    doubts.push(...unsure(left));
 
     // The words before the verb, if it is about words.
     const w = WORDS.exec(left), g = w?.groups;
+    // "al capo IV, «Congedo»": a quotation that only gives a name.
+    const name = !!g && !g.par && !g.pos && !g.da;
     let words: Words[] = [], loc = left;
-    if (w && g) {
+    if (w && g && !name) {
       loc = `${left.slice(0, w.index)} ${g.rest}`;
-      const every = !!g.every || EVERY_AFTER.test(g.rest ?? '');
+      const every = !!g.every || EVERY_AFTER.test(loc);
       const to = g.to ? q(quotesIn(g.to)[0]!) : undefined, toEnd = g.fin ? (/periodo/i.test(g.of ?? '') ? 'period' as const : 'unit' as const) : undefined;
       if (g.fin && g.of) loc += ` ${/^(?:del|dello|della|dell') ?(?:periodo|comma|lettera|numero|alinea|articolo)$/i.test(g.of) ? '' : g.of}`;
-      const row = quotesIn(g.row!);
-      words = row.map((x, i) => ({ old: q(x), pos: g.pos?.trim().toLowerCase(), every, ...(i === row.length - 1 ? { to, toEnd } : {}) }));
+      let row = quotesIn(g.row!), near: string | undefined;
+      // "dopo la parola: A, le parole: B sono soppresse"
+      if (/^dopo/i.test(g.pos ?? '') && row.length === 2 && !/^(?:ins|agg|pre|ant)/.test(stem)) near = q(row.shift()!);
+      words = row.map((x, i) => ({ old: q(x), pos: near === undefined ? g.pos?.trim().toLowerCase() : undefined, near, every, ...(i === row.length - 1 ? { to, toEnd } : {}) }));
       // "dopo le parole: A, le parole: B sono soppresse"
       const by = new RegExp(`(?:^|[ ,])dopo ${THE}${PAR}:? ?(${QRE}),? ?$`, 'i').exec(left.slice(0, w.index));
-      if (by && !g.pos) { words = words.map(x => ({ ...x, near: q(by[2]!) })); loc = `${left.slice(0, by.index)} ${g.rest}`; }
+      if (by && !words[0]!.pos) { words = words.map(x => ({ ...x, near: q(by[2]!) })); loc = `${left.slice(0, by.index)} ${g.rest}`; }
     }
+    loc = loc.replace(NAME, '$1');
     if (new RegExp(QRE).test(loc) || LOOKS_LIKE_EDIT.test(loc.replace(REFERENCE, ''))) doubts.push('parte dell\'istruzione non letta');
     const clean = (x: string) => x.replace(new RegExp(QRE, 'g'), ' ');
 
@@ -274,8 +298,8 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 
     if (drop) {
       const how = /^abr/.test(stem) ? 'abrogato' as const : 'soppresso' as const;
-      const post = new RegExp(`^,? ?(?:altresi',? )?${THE}(?:seguent[ei] )?${PAR}(?: seguent[ei])?:? ?(?<row>${ROW})(?<every>${EVERY})?`, 'i').exec(right)
-        ?? new RegExp(`^,? ?(?:altresi',? )?(?:le|la) seguent[ei]:? ?(?<row>${ROW})(?<every>${EVERY})?`, 'i').exec(right);
+      const post = new RegExp(`^,? ?(?:altresi',? )?${THE}(?:seguent[ei] )?${PAR}(?: seguent[ei])?:? ?(?<row>${ROW})(?!,? (?:${AUX}|sono) )(?<every>${EVERY})?`, 'i').exec(right)
+        ?? new RegExp(`^,? ?(?:altresi',? )?(?:le|la) seguent[ei]:? ?(?<row>${ROW})(?!,? (?:${AUX}|sono) )(?<every>${EVERY})?`, 'i').exec(right);
       if (post || words.length && !words[0]!.pos) {
         if (post) {
           const anchor = words.length && words[0]!.pos === 'dopo' ? words[0]!.old : undefined;
@@ -291,6 +315,9 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       const after = AFTER_VERB.test(near) || /^ (?:dal|a decorrere)[^,;]{0,60} (?:il|lo|la|i|gli|le|l')/i.test(near) ? near.slice(0, stop).replace(/,? (?:e|ed|nonche')\s*$/, '') : '';
       if (!after && /^[^.;]*:\s*$/.test(near) && hasKids) return undefined;
       if (ONLY_IF.test(after || near.slice(0, stop))) doubts.push('istruzione con eccezioni o condizioni');
+      const tail = near.slice(0, stop), since = readDate(/^,? ?(?:a decorrere |a partire |con effetto |con decorrenza )?dal(?:l')? ?[^,;]{0,25}/i.exec(tail)?.[0] ?? '');
+      if (!since) doubts.push(...unsure(tail));
+      if (since) cur = cur.map(c => ({ ...c, effective: since }));
       const next = repealed(`${left}`, after, cur, path, how, false, v[0], doubts);
       return next && done(after.length, next);
     }
@@ -300,7 +327,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     const ng = n.groups!, texts = quotesIn(ng.row!).map(q), full = left + v[0] + n[0];
     if (!v.groups!.aux && !ng.f1 && !/seguent/i.test(n[0]) && !words.length) return undefined;
     const end = /fin|ultimo|calce/i.test(`${ng.f1 ?? ''}${ng.f2 ?? ''}${ng.f3 ?? ''}${/fin|ultimo/i.exec(v[0]) ?? ''}`) || /(?:in|alla) fine,?\s*$/i.test(loc) || /(?:^|[ ,])(?:in|alla) fine[, ]/i.test(loc);
-    const start = /inizio/i.test(`${ng.f1 ?? ''}${v[0]}${loc}`) || stem.startsWith('prem');
+    const start = /inizio/i.test(`${ng.f1 ?? ''}${v[0]}${loc}`) || /^(?:prem|ante)/.test(stem);
     let said = kindOf(ng.kw);
     const text = texts.join('\n'), own = unitOf(text);
     if (words.length) {
@@ -318,7 +345,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     const where = at(cur, clean(loc)), anchored = where.some(x => x.p.anchor);
     if (own && own !== 'block' && (!said || said === 'words' && !/parol/i.test(ng.kw ?? '') || said === 'number' || said === 'letter')) said = own;
     if (own === 'block' || said === 'block') said = 'block';
-    if (said === 'article' || said === 'block' || !said && where.some(x => x.p.anchor?.step.kind === 'article'))
+    if (said === 'article' || said === 'block' || (!said || said === 'comma' && !ng.kw) && where.some(x => x.p.anchor?.step.kind === 'article'))
       return units(where, 'insert', text, doubts, full, path, n[0].length, loc);
     const res: Ctx[] = [];
     for (const { c, p } of where) {
@@ -355,15 +382,15 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 
   function swap(x: Words, text: string): Op {
     // "A" printed right before "B": both are found together, so B is the right one.
-    if (x.near !== undefined && x.to === undefined && !x.toEnd) return { t: 'replaceWords', old: `${x.near} ${x.old}`, text: `${x.near} ${text}`.trim(), every: false };
+    if (x.near !== undefined && x.to === undefined && !x.toEnd) return { t: 'replaceWords', old: `${x.near}${/^[,;:.)]/.test(x.old) ? '' : ' '}${x.old}`, text: `${x.near} ${text}`.trim(), every: false };
     return { t: 'replaceWords', old: x.old, ...(x.to !== undefined ? { to: x.to } : {}), ...(x.toEnd ? { toEnd: x.toEnd } : {}), text, every: x.every };
   }
   /** Annexes, tables and the like stand outside the tree of articles. */
-  function outside(p: Place): string[] { return p.other ? [`parte dell'atto non gestita: ${p.other}`] : []; }
+  function outside(p: Place): string[] { return [...(p.other ? [`parte dell'atto non gestita: ${p.other}`] : []), ...(p.vague ? ['elenco di unita\' ambiguo'] : [])]; }
 
   /** Whole units replaced or added: articles one by one, the rest under their parent. */
   function units(where: { c: Ctx; p: Place }[], how: 'replace' | 'insert', raw: string, doubts: string[], full: string, path: string, used: number, loc: string): { used: number; next: Ctx[] } | undefined {
-    const next: Ctx[] = [], text = withHeads(raw), ids = articleIds(text), acts = [...new Set(where.map(x => x.c.target?.urn))];
+    const next: Ctx[] = [], text = withHeads(raw, how === 'insert' && !BLOCK.test(raw)), ids = articleIds(text), acts = [...new Set(where.map(x => x.c.target?.urn))];
     const deep = (x: { c: Ctx; p: Place }): Step | undefined => x.p.path[x.p.path.length - 1] ?? (x.p.article !== undefined ? { kind: 'article', num: x.p.article } : undefined);
     const block = where.find(x => x.p.other && !x.p.path.length && x.p.article === undefined);
     if (how === 'insert' || block || where.every(x => deep(x)?.kind === 'article')) {
@@ -403,7 +430,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 
   /** Units, articles or whole acts repealed. `after`: what is named after the verb. */
   function repealed(left: string, after: string, cur: Ctx[], path: string, how: 'abrogato' | 'soppresso', listed: boolean, verb = '', doubts: string[] = []): Ctx[] | undefined {
-    const text = after ? `${left} ${after}` : left, full = `${left}${verb}${after}`;
+    const text = after ? `${left} | ${after}` : left, full = `${left}${verb}${after}`;
     const where = at(cur, text), told = where.filter(x => after || listed || x.p.the || x.p.path.length || x.p.article !== undefined || x.p.act);
     if (listed && ONLY_IF.test(left)) doubts = [...doubts, 'istruzione con eccezioni o condizioni'];
     // Prose such as "i termini sono soppressi", or an act that cannot be found.
@@ -438,4 +465,5 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 }
 /** Participles that describe a text, and order nothing: "come sostituito dall'articolo 3". */
 const REFERENCE = /(?:come |gia' |da ultimo |(?<!(?:e'|è|sono) ))(?:sostituit|modificat|inserit|introdott|aggiunt|abrogat|soppress|premess|eliminat)[aeio](?: e [\p{L}]+)?/giu;
+const NAME = new RegExp(`((?:capo|titolo|sezione|parte|libro|allegato|tabella) \\S+?),? (?:recante |denominat[oa] |rubricat[oa] )?${QRE.replace('(\\d+)', '\\d+')}`, 'gi');
 const EVERY_AFTER = /(?:ovunque|dovunque|ogni volta)/i;

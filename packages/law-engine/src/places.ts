@@ -1,6 +1,6 @@
 import type { ActRef, Citations } from './cite.ts';
 import type { Step, UnitKind } from './directives.ts';
-import { LATIN, NUM } from './model.ts';
+import { LATIN, NUM, TRIPLE } from './model.ts';
 import { normNum } from './structure.ts';
 
 /**
@@ -14,8 +14,14 @@ export interface Atom {
   /** Text between the previous atom and this one, without the tie. */
   gap: string;
   act?: ActRef; back?: boolean;
+  /** The tie is "di cui a" or the like. */
+  cui?: boolean;
   /** A run ("da 37 a 45"): units with a suffix inside it are not named. */
   run?: boolean;
+  /** A bare number that goes on with a list begun before. */
+  head?: boolean;
+  /** It may be an article or a comma. */
+  unsure?: boolean;
   /** The printed words, for units the engine cannot place ("allegato II"). */
   name?: string;
 }
@@ -26,6 +32,8 @@ export interface Place {
   /** The act itself is what the sentence is about. */
   whole?: boolean;
   run?: boolean; other?: string;
+  /** It is not plain which of the units named the last one belongs to. */
+  vague?: boolean;
 }
 
 const ORD: Record<string, string> = {};
@@ -34,31 +42,36 @@ const ORD: Record<string, string> = {};
 Object.assign(ORD, { ultimo: '#-1', ultima: '#-1', penultimo: '#-2', penultima: '#-2', terzultimo: '#-3' });
 const CARD: Record<string, number> = { due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6 };
 const O = Object.keys(ORD).join('|');
-const L = `[a-z]{1,2}(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
+const L = `(?:[a-z]{1,2}|${TRIPLE})(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
 const N1 = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
 const DET = `(?:il |lo |la |i |gli |le |l'|al |allo |alla |ai |agli |alle |all'|del |dello |della |dei |degli |delle |dell'|nel |nella |nell')`;
 const SEP = `(?:,? (?:nonche'|e|ed|o|ovvero) |, )${DET}?`;
-/** "1, 3 e da 5 a 7" */
-const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:${SEP}${y})*`; };
+const AND = `,? (?:nonche'|e|ed|o|ovvero) ${DET}?`;
+/** "1, 3 e da 5 a 7": after "e" the list is closed, so "commi 4 e 5, 6-bis" goes back to the articles. */
+const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:, ${DET}?${y})*(?:${AND}${y})*`; };
+/** After a singular noun only "e" can add another. */
+const ONE = (x: string) => `${x}(?:${AND}${x}(?!\\s*(?:${O})))?`;
 const OL = `(?:${O})(?:${SEP}(?:${O}))*`;
 const RANK: Record<UnitKind, number> = { article: 0, rubric: 1, comma: 1, alinea: 1.5, letter: 2, number: 3, sub: 4, period: 5 };
 export const rank = (k: UnitKind) => RANK[k];
 
 const UNIT = new RegExp(`(?<![\\p{L}])(?:${[
-  `(?:articol[oi]|artt?\\.) ?(?<art>${LIST(NUM)}|unico(?![\\p{L}]))`,
-  `(?:comm[ai]|co\\.) (?<com>${LIST(N1)}(?!\\)))`,
+  `(?:articoli|artt\\.) ?(?<arts>${LIST(NUM)})`,
+  `(?:articolo|art\\.) ?(?<art>${ONE(NUM)}|unico(?![\\p{L}]))`,
+  `commi (?<coms>${LIST(N1)}(?!\\)))`,
+  `(?:comma|co\\.) (?<com>${ONE(N1)}(?!\\)))`,
   `(?:comm[ai]) (?<como2>${OL})(?![\\p{L}])`,
   `(?<como>${OL}) comm[ai](?![\\p{L}])`,
   `(?<cap>${OL}) capovers[oi]`,
   `(?:letter[ae]|lett\\.) (?<let>${LIST(`${L}\\)`)}|[a-z]{1,2}(?:-(?:${LATIN}))?(?=[,;.]? ))`,
-  `(?:numer[oi]|n\\.|punt[oi]) (?<num>${LIST(`${N1}\\)`)})`,
+  `(?:numer[oi]|n\\.|punt[oi]) (?<num>${LIST(`(?:${N1}|[ivx]+)\\)`)})`,
   `(?:numer[oi]) (?<num2>${LIST(N1)})(?! del \\d)(?=[,;. ]|$)`,
   `(?<per>${OL}) period[oi](?![\\p{L}])`,
   `period[oi] (?<per2>${OL})(?![\\p{L}])`,
   `(?<pn>prim|ultim)i (?<pc>${Object.keys(CARD).join('|')}) (?<pk>commi|periodi)`,
   `(?<ali>alinea)(?![\\p{L}])`,
   `(?<rub>rubrica)(?![\\p{L}])`,
-  `(?<oth>(?:allegat[oi]|tabell[ae]|sezion[ei]|cap[oi]|titol[oi]|part[ei]|libr[oi]) (?:n\\. ?)?(?:[IVXL]+(?:[ -](?:${LATIN}))?(?:\\.\\d+)?|[A-Z]|\\d+)(?![\\p{L}\\d])|(?:allegat[oi]|tabell[ae]|titolo|preambolo)(?![\\p{L}])|punt[oi] ${N1}|(?:${O}) (?:trattin|allegat|line)[oa])`,
+  `(?<oth>(?:allegat[oi]|tabell[ae]|sezion[ei]|cap[oi]|titol[oi]|part[ei]|libr[oi]) (?:n\\. ?)?(?:[IVXL]+(?:[ -](?:${LATIN}))?(?:\\.\\d+)?|[A-Z]|\\d+)(?![\\p{L}\\d])|(?:paragraf[oi]|pagin[ae]) ${N1}|(?:rig[ao]|righe|colonn[ae]|declaratoria)(?![\\p{L}])|(?:allegat[oi]|tabell[ae]|tariffa|titolo|preambolo)(?![\\p{L}])|punt[oi] ${N1}|(?:${O}) (?:trattin|allegat|line)[oa])`,
 ].join('|')})`, 'giu');
 
 const split = (s: string) => s.split(new RegExp(SEP)).map(x => x.trim()).filter(Boolean);
@@ -91,14 +104,14 @@ const ACTIVE = /(?:che|e) (?:ha |hanno )?(?:modific|sostitu|introdu|inseri|aggiu
 const SUBJECT = /(?:^|[.;:,] |sono abrogat[aei] )(?:tutte )?(?:le|gli|i|la|il|l')? ?(?:disposizion[ei]|norm[ae]|previsioni|parole|periodi|commi|articoli)(?: (?:di|da) cui| previst[aeio]| contenut[aeio]| recat[aeio])? $/i;
 const ADJ = `(?:(?:medesim|stess|predett|suddett|citat|richiamat|detto|suindicat)[aeio]? )`;
 
-function tieOf(before: string): { tie: Tie; cut: number } {
+function tieOf(before: string): { tie: Tie; cut: number; cui?: boolean } {
   const p = new RegExp(`(?<![\\p{L}])(dal|dallo|dalla|dall'|dai|dagli|dalle|del|dello|della|dell'|dei|degli|delle|di|al|allo|alla|all'|ai|agli|alle|nel|nello|nella|nell'|nei|negli|nelle|il|lo|la|l'|i|gli|le)? ?${ADJ}?$`, 'iu').exec(before);
   if (!p) return { tie: '', cut: before.length };
   const w = (p[1] ?? '').toLowerCase(), left = before.slice(0, p.index);
   const pos = /(?<![\p{L}])(?:(dopo|successivamente)|(prima|avanti|innanzi)) ?$/iu.exec(left);
   if (pos && w && !/^dal/.test(w)) return { tie: pos[1] ? 'after' : 'before', cut: pos.index };
   if (w && ACTIVE.test(left)) return { tie: 'ref', cut: p.index };
-  if (w && REFERS.test(left)) return { tie: SUBJECT.test(left) ? 'the' : 'ref', cut: p.index };
+  if (w && REFERS.test(left)) return { tie: SUBJECT.test(left) ? 'the' : 'ref', cut: p.index, cui: true };
   if (/^dal|^dagli|^dai/.test(w)) return { tie: 'from', cut: p.index };
   if (/^(?:d|di)/.test(w)) return { tie: /(?:^|[\s,])(?:alla|in|all'inizio|al termine) ?(?:fine )?$/i.test(left) && /fine $|inizio $|termine $/i.test(left) ? 'at' : 'of', cut: p.index };
   if (/^(?:a|n)/.test(w)) return { tie: 'at', cut: p.index };
@@ -114,8 +127,8 @@ export function atoms(t: string, cites: Citations): Atom[] {
     const g = m.groups!, at = m.index, end = at + m[0].length;
     if (acts.some(a => at < a.end && end > a.at)) continue;
     const add = (kind: Atom['kind'], x: { nums: string[]; run?: boolean }) => raw.push({ kind, ...x, at, end });
-    if (g.art) add('article', items(g.art));
-    else if (g.com) add('comma', items(g.com));
+    if (g.art ?? g.arts) add('article', items((g.art ?? g.arts)!));
+    else if (g.com ?? g.coms) add('comma', items((g.com ?? g.coms)!));
     else if (g.como ?? g.como2) add('comma', { nums: ords((g.como ?? g.como2)!) });
     else if (g.let) add('letter', items(g.let));
     else if (g.num ?? g.num2) add('number', items((g.num ?? g.num2)!));
@@ -128,23 +141,27 @@ export function atoms(t: string, cites: Citations): Atom[] {
     else raw.push({ kind: 'other', nums: [''], at, end, name: m[0] });
   }
   // "articoli 5, comma 1, 7, comma 2, e 9": the plural noun holds for the bare numbers too.
-  let plural: 'article' | 'comma' | undefined, last = -1;
-  raw.sort((a, b) => a.at - b.at);
+  // Lists run upwards, so in "articoli 7, 11, commi 1 e 3, lettera a), 4 e 5, 12" the 4 is a comma and the 12 an article.
+  let plural: 'article' | 'comma' | undefined, article = 0, comma = 0;
+  raw.sort((x, y) => x.at - y.at);
   for (let i = 0; i < raw.length; i++) {
-    const a = raw[i]!, noun = t.slice(a.at, a.end);
-    if (a.kind === 'article') plural = /^articoli|^artt/i.test(noun) ? 'article' : undefined;
-    else if (a.kind === 'comma' && plural !== 'article') plural = /^commi/i.test(noun) ? 'comma' : undefined;
-    else if (a.kind === 'act') { plural = undefined; }
-    last = a.end;
-    if (!plural || a.kind === plural) continue;
-    const m = new RegExp(`^(?:, | e |, e )(${NUM})(?=,|;| del| sono| e |$)`).exec(t.slice(last, raw[i + 1]?.at ?? t.length));
-    if (m) raw.splice(i + 1, 0, { kind: plural, nums: [normNum(m[1]!)], at: last + m[0].length - m[1]!.length, end: last + m[0].length });
+    const a = raw[i]!, noun = t.slice(a.at, a.end), top = parseInt(a.nums[a.nums.length - 1] ?? '', 10) || 0;
+    if (a.kind === 'article') { if (!a.head) plural = /^articoli|^artt/i.test(noun) ? 'article' : undefined; article = top; comma = 0; }
+    else if (a.kind === 'comma') { if (!a.head && plural !== 'article') plural = /^commi/i.test(noun) ? 'comma' : undefined; comma = top; }
+    else if (a.kind === 'act') plural = undefined;
+    if (!plural || a.kind === plural && !a.head) continue;
+    const m = new RegExp(`^(?:, |,? e |,? ed )(${LIST(NUM)})(?=,|;| del| sono| e |\\s*(?:$|\\|))`).exec(t.slice(a.end, raw[i + 1]?.at ?? t.length));
+    if (!m) continue;
+    const first = parseInt(m[1]!.replace(/^\D+/, ''), 10), deep = a.kind !== 'article' && a.kind !== 'comma' || a.kind === 'comma' && !!a.head;
+    const inComma = plural === 'article' && deep && comma > 0 && first > comma;
+    raw.splice(i + 1, 0, { kind: inComma && first <= article ? 'comma' : plural, ...items(m[1]!), at: a.end + m[0].length - m[1]!.length, end: a.end + m[0].length, head: true, unsure: inComma && first > article && a.kind !== 'comma' });
   }
   const out: Atom[] = [];
   let from = 0;
   for (const a of raw) {
-    const before = t.slice(from, a.at), { tie, cut } = tieOf(from ? ` ${before}` : before);
-    out.push({ ...a, tie, gap: before.slice(0, Math.max(0, from ? cut - 1 : cut)) });
+    const before = t.slice(from, a.at), { tie, cut, cui } = tieOf(from ? ` ${before}` : before);
+    const head = a.head && out.findLast(o => o.kind === a.kind);
+    out.push({ ...a, tie: head ? head.tie : tie, cui, gap: before.slice(0, Math.max(0, from ? cut - 1 : cut)) });
     from = a.end;
   }
   return out;
@@ -153,39 +170,48 @@ export function atoms(t: string, cites: Citations): Atom[] {
 /** Text that may stand between two places of one list. */
 const JOINED = /^[\s,;:]*(?:\([^()]*\))?[\s,]*(?:e successive modificazioni[\s,]*)?(?:(?:e|ed|nonche'|ovvero|o)?(?: altresi'| anche)?)[\s,]*$/i;
 
-const HOLDS = /(?:codice|testo unico|statuto|ordinamento|regolamento|disposizioni|norme|legge|leggi)(?![\p{L}])[^.;:]*di cui ?$/iu;
+const HOLDS = /(?:codice|tariffa|testo unico|statuto|ordinamento|regolamento|disposizioni|norme|legge|leggi)(?![\p{L}])[^.;:]*di cui ?$/iu;
 /** Join the atoms of a text into places. */
 export function places(t: string, cites: Citations): Place[] {
-  interface Chain { units: Atom[]; act?: Atom; own: boolean; stays?: boolean; other?: string }
+  interface Chain { units: Atom[]; act?: Atom; own: boolean; stays?: boolean; other?: string; annex?: string; vague?: boolean }
   const done: Chain[] = [];
   let open: Chain = { units: [], own: false }, dirty = false, skipping = false;
   const flush = () => { if (dirty) done.push({ ...open, units: [...open.units] }); dirty = false; };
-  let gap = '';
+  let gap = '', about = false;
   const as = atoms(t, cites);
   const named = as.some(a => a.kind === 'article' && a.tie !== 'ref' && a.tie !== 'of');
-  for (const a of as) {
+  for (const a0 of as) {
+    let a = a0;
     gap += a.gap;
+    // "Le disposizioni di cui all'articolo 14 e all'articolo 16": both are what the sentence is about.
+    if (a.cui && a.tie === 'the') about = true;
+    else if (about && a.kind === 'article') { if (a.tie === 'at' && JOINED.test(gap)) a = { ...a, tie: 'the' }; else about = false; }
     const bare = /^[\s,]*(?:e|ed|o)?[\s,]*$/.test(a.gap);
-    if ((a.tie === 'ref' || a.tie === 'from') && a.kind !== 'act' || skipping && bare && a.kind !== 'act' && (a.tie === 'of' || a.tie === '' && a.kind !== 'article')) { skipping = true; continue; }
+    const inAnnex = a.kind === 'other' && a.cui && HOLDS.test(gap);
+    if ((a.tie === 'ref' || a.tie === 'from') && a.kind !== 'act' && !inAnnex || skipping && bare && a.kind !== 'act' && (a.tie === 'of' || a.tie === '' && a.kind !== 'article')) { skipping = true; continue; }
     if (a.kind === 'act') {
       const wasRef = skipping; skipping = false;
-      if (wasRef && bare || a.tie === 'from') { if (a.tie === 'from') gap = ''; continue; }
+      if (wasRef && bare && a.tie === 'of' || a.tie === 'from') { if (a.tie === 'from') gap = ''; continue; }
       // "del testo unico ..., di cui al decreto ...": the act that holds the text just named.
       const holds = HOLDS.test(gap);
+      // An act of the preamble, with nothing of its own, gives way to the act that is named next.
+      if (holds && !open.units.length && !open.other && open.act?.tie === 'of' && !JOINED.test(gap)) { open = { units: [], own: false }; dirty = false; }
       if (a.tie === 'ref' && (open.own && dirty || !holds)) continue;
       if (open.own && dirty) { if (a.tie === 'of' && !JOINED.test(gap)) continue; flush(); open = { units: [], own: false }; }
-      open.act = a; open.own = true; open.stays = holds || a.tie === 'at' || a.tie === 'the' || a.tie === ''; dirty = true; gap = '';
+      open.act = open.annex && a.act ? { ...a, act: { ...a.act, annex: a.act.annex || open.annex } } : a; open.own = true; open.stays = holds || a.tie === 'at' || a.tie === 'the' || a.tie === ''; dirty = true; gap = '';
       // "gli articoli 1 e 2, e l'articolo 5 della legge B"
       for (const c of done) c.act ??= a;
       continue;
     }
     skipping = false;
+    if (inAnnex) { open.annex = a.name; dirty = true; gap = ''; continue; }
     if (a.kind === 'other') { open.other = a.name; dirty = true; gap = ''; continue; }
     const kind = a.kind, us = open.units;
     const same = us.find(u => u.kind === kind), last = us[us.length - 1];
     // "le finalita' dell'articolo 3": nobody's parent, so only a reference, unless it is all there is.
     if (kind === 'article' && a.tie === 'of' && !us.some(u => u.kind !== 'article') && !open.other && (named || a.gap.trim() && !/(?:testo|fine|inizio)\s*$/i.test(a.gap))) { skipping = true; continue; }
-    if (kind === 'article' && a.tie !== 'of' && dirty && !JOINED.test(gap)) {
+    const ownerless = !us.length && open.own && open.act?.tie === 'of' && !open.other;
+    if ((kind === 'article' || ownerless) && a.tie !== 'of' && dirty && !JOINED.test(gap)) {
       // What stood before was preamble. An act named there still holds.
       done.length = 0; open = { units: [], act: open.stays && !us.length ? open.act : undefined, own: false }; dirty = false;
     } else if (a.tie === 'of' && us.length) {
@@ -197,14 +223,26 @@ export function places(t: string, cites: Citations): Place[] {
       flush();
       open = { units: us.filter(u => RANK[u.kind as UnitKind] < RANK[kind] && !(a.tie === 'the' && last.tie === 'the' && u.tie === 'the')), act: open.act, own: false, other: undefined };
     }
+    // "articoli 10, 12, comma 2": the comma belongs to the last article only.
+    const top = open.units[open.units.length - 1];
+    if (top && top.nums.length > 1 && a.tie === '' && RANK[kind] > RANK[top.kind as UnitKind]) {
+      if (top.tie === 'at') open.vague = true;
+      else {
+        done.push({ ...open, units: [...open.units.slice(0, -1), { ...top, nums: top.nums.slice(0, -1) }] });
+        open.units = [...open.units.slice(0, -1), { ...top, nums: top.nums.slice(-1) }];
+      }
+    }
     open.units.push(a); dirty = true; gap = '';
+    if (a.unsure) open.vague = true;
+    // A chapter only helps to find the article.
+    if (kind === 'article' && open.other && /^(?:cap|tit|sez|part|lib)/i.test(open.other)) open.other = undefined;
   }
   flush();
   return done.flatMap(build);
 
   function build(c: Chain): Place[] {
     const us = [...c.units].sort((x, y) => RANK[x.kind as UnitKind] - RANK[y.kind as UnitKind]);
-    let ps: Place[] = [{ path: [], act: c.act?.act, back: c.act?.back, other: c.other,
+    let ps: Place[] = [{ path: [], act: c.act?.act, back: c.act?.back, other: c.other, vague: c.vague,
       whole: !c.units.length && !c.other && (c.act?.tie === 'the' || c.act?.tie === '') || undefined }];
     for (const u of us) {
       const kind = u.kind as UnitKind, anchored = u.tie === 'after' || u.tie === 'before';
