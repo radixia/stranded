@@ -1,3 +1,4 @@
+import { clauseDoubts, resultDoubts } from './checks.ts';
 import type { Edit, Op, Step } from './directives.ts';
 import { clone, node, type Article, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT, artId } from './novella.ts';
@@ -124,8 +125,19 @@ function hits(t: string, what: string): number[] {
   return out;
 }
 
+/** Put words in a gap, minding what the drafter leaves to the editor: a space for a lost comma, one comma where two meet. */
+function put(left: string, add: string, right: string, old = ''): string {
+  let l = left, a = add, r = right;
+  if (/^[,;:.]/.test(old) && wordy(a[0]) && !/\s$/.test(l)) l += ' ';
+  if (/,\s*$/.test(l) && a[0] === ',') a = a.slice(1);
+  if (a.endsWith(',') && /^\s*,/.test(r)) r = r.replace(/^\s*,/, '');
+  return l + a + r;
+}
+
 /** Add words "in fine": before the closing punctuation. */
 function addAtEnd(t: string, add: string): string {
+  // "gestione dell'albo; ricerca" + "tenuta del registro; controllo": one more entry of a run closed by ";".
+  if (/;\s*$/.test(t) && /^\p{Ll}[^;]*;/u.test(add) && !/^(?:e|ed|o|nonche'|ovvero|oppure|anche|salvo|fatt[oaie]|ferm[oaie])\b/.test(add)) return tidy(`${t} ${add}${/[.;]$/.test(add) ? '' : ';'}`);
   const m = /[.;:,]\s*$/.exec(t);
   if (!m) return tidy(`${t} ${add}`);
   const end = m[0].trim();
@@ -147,6 +159,24 @@ export function unitLines(text: string): string[] {
   });
 }
 const units = (text: string): Node[] => buildTree(unitLines(text));
+const lastText = (n: Node): string => n.tail || (n.kids.length ? lastText(n.kids[n.kids.length - 1]!) : n.text);
+/**
+ * New units whose closing mark the act leaves outside the quotes. A comma ends
+ * with a full stop; an item of a list keeps the mark of the item it replaces,
+ * or takes ";" when others follow; "...; e" needs none.
+ */
+function closeUnits(text: string, old: Node | undefined, follows: boolean): Node[] {
+  const ns = units(closed(text)), last = ns[ns.length - 1];
+  if (!last || last.kind === 'comma' || closed(text) === text) return ns;
+  let mark = follows ? ';' : '.';
+  const was = old && /[.;,]$/.exec(lastText(old))?.[0];
+  if (was) mark = was;
+  if (/[;,] (?:e|ed|o|ovvero|oppure|nonche')\.$/.test(lastText(last))) mark = '';
+  let n = last;
+  while (!n.tail && n.kids.length) n = n.kids[n.kids.length - 1]!;
+  if (n.tail) n.tail = n.tail.replace(/\.$/, mark); else n.text = n.text.replace(/\.$/, mark);
+  return ns;
+}
 
 export function applyOp(a: Article, path: Step[], op: Op): Applied {
   const spot = resolve(a, path);
@@ -192,7 +222,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     case 'repealAct': return fail('riguarda l\'intero atto');
     case 'replaceWords': {
       const old = squash(op.old), text = squash(op.text);
-      if (op.to === undefined && !op.toEnd) return edit(old, (t, i) => t.slice(0, i) + text + t.slice(i + old.length), op.every);
+      if (op.to === undefined && !op.toEnd) return edit(old, (t, i) => put(t.slice(0, i), text, t.slice(i + old.length), old), op.every);
       let missing = false;
       const r = edit(old, (t, i) => {
         let end: number;
@@ -212,7 +242,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     case 'insertWords': {
       const anchor = squash(op.anchor), text = squash(op.text);
       return edit(anchor, (t, i) => op.where === 'after'
-        ? `${t.slice(0, i + anchor.length)} ${text}${/^[\s,;.:)]/.test(t.slice(i + anchor.length)) || !t.slice(i + anchor.length) ? '' : ' '}${t.slice(i + anchor.length)}`
+        ? `${t.slice(0, i + anchor.length)} ${put('', text, `${/^[\s,;.:)]/.test(t.slice(i + anchor.length)) || !t.slice(i + anchor.length) ? '' : ' '}${t.slice(i + anchor.length)}`)}`
         : `${t.slice(0, i)}${text} ${t.slice(i)}`, op.every);
     }
     case 'append': case 'prepend': {
@@ -274,9 +304,9 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         for (const { n } of found) { n.text = GONE(GONE_NAME[n.kind]!); n.kids = []; n.tail = ''; }
         return { ok: true, doubts };
       }
-      const fresh = units(closed(op.text));
+      const first = found[0]!, end = found[found.length - 1]!;
+      const fresh = closeUnits(op.text, end.n, end.list.indexOf(end.n) < end.list.length - 1);
       if (fresh.length === 0) return fail('testo sostitutivo vuoto');
-      const first = found[0]!;
       if (first.n.label && !fresh[0]!.label) {
         fresh[0]!.label = first.n.label; fresh[0]!.num = first.n.num; fresh[0]!.kind = first.n.kind;
       }
@@ -297,8 +327,6 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         p.set(tidy(op.where === 'after' ? `${t.slice(0, cut)}${JOIN} ${add} ${t.slice(cut)}` : `${t.slice(0, cut)}${add}${JOIN} ${t.slice(cut)}`));
         return { ok: true, doubts };
       }
-      const fresh = units(closed(op.text));
-      if (!fresh.length) return fail('testo da inserire vuoto');
       let list: Node[], at: number;
       if (op.anchor) {
         const s = resolve(a, [...path, op.anchor]);
@@ -309,6 +337,8 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         list = host ? host.kids : a.nodes;
         at = op.where === 'start' ? (host ? 0 : a.nodes.findIndex(n => n.kind !== 'rubric')) : list.length;
       }
+      const fresh = closeUnits(op.text, undefined, at < list.length);
+      if (!fresh.length) return fail('testo da inserire vuoto');
       for (const n of fresh) n.fresh = true;
       list.splice(at, 0, ...fresh);
       return { ok: true, doubts };
@@ -319,20 +349,20 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
 const HEAD = new RegExp(`^\\s*"?${ART_HEAD}\\s*`, 'i');
 /** Heading of an article, "(Titolo). - " or "- (Titolo)" or "Titolo. - ", and what follows it. */
 function heading(body: string): { h: string; rest: string; doubt?: string } {
-  const lead = /^[\s.–-]*/.exec(body)![0].length, t = body.slice(lead);
-  const after = (i: number) => t.slice(i).replace(/^[\s.–-]+/, '');
+  const lead = /^[\s.–−-]*/.exec(body)![0].length, t = body.slice(lead);
+  const after = (i: number) => t.slice(i).replace(/^[\s.–−-]+/, '');
   if (t[0] === '(') {
     let depth = 0;
     for (let i = 0; i < t.length && i < 1500; i++) {
       if (t[i] === '(') depth++;
       // "lettera a)" inside a heading closes nothing.
-      else if (t[i] === ')' && !(/[\s(](?:[a-z]{1,2}(?:-\w+)?|\d+)$/.test(t.slice(0, i)) && depth === 1 && /^\)[^\n]*?\)\.?\s*(?:[-–]|1\.|\n)/.test(t.slice(i))) && !--depth)
+      else if (t[i] === ')' && !(/[\s(](?:[a-z]{1,2}(?:-\w+)?|\d+)$/.test(t.slice(0, i)) && depth === 1 && /^\)[^\n]*?\)\.?\s*(?:[-–−]|1\.|\n)/.test(t.slice(i))) && !--depth)
         return { h: t.slice(0, i + 1), rest: after(i + 1) };
     }
-    const m = /[.]?\s*[-–]\s*(?=1\.\s)|\s*\n/.exec(t);
+    const m = /[.]?\s*[-–−]\s*(?=1\.\s)|\s*\n/.exec(t);
     if (m) return { h: t.slice(0, m.index), rest: after(m.index), doubt: 'parentesi della rubrica non chiusa' };
   }
-  const m = /^([^\n]{3,250}?)\.?\s*[-–]\s*(?=1\.\s)/.exec(t);
+  const m = /^([^\n]{3,250}?)\.?\s*[-–−]\s*(?=1\.\s)/.exec(t);
   return m && !/^\d/.test(t) ? { h: m[1]!, rest: after(m[0].length) } : { h: '', rest: t };
 }
 /** Read whole articles out of quoted text ("Art. 5-bis. (Titolo). - 1. ..."). */
@@ -377,5 +407,7 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
   }
   const clean = (n: Node) => { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; n.kids.forEach(clean); };
   cur?.nodes.forEach(clean);
+  for (const l of log) l.doubts.push(...clauseDoubts(l.edit).filter(d => !l.doubts.includes(d)));
+  if (!repealed && log.every(l => l.ok)) for (const d of resultDoubts(before, cur, edits.flatMap(e => e.op ? [e.op] : []))) for (const l of log) l.doubts.push(d);
   return { article: cur, repealed, edits: log };
 }

@@ -1,12 +1,25 @@
 import { restoreLost, type Host } from './lost.ts';
 import { normNum, buildTree } from './structure.ts';
-import { NUM, node, type Act, type Article } from './model.ts';
+import { LATIN, NUM, node, type Act, type Article } from './model.ts';
 import { all, find, isEl, kid, kids, parseXml, text, type El } from './xml.ts';
 
 const squash = (s: string) => /\s\s|[^\S ]|^\s|\s$/.test(s) ? s.replace(/\s+/g, ' ').trim() : s;
-const NOTE_START = /^\s*-{5,}\s*$|^\s*AGGIORNAMENTO\s*\(/;
+const NOTE_START = /^\s*-{5,}(?:\s*$|\s*Nota redazionale)|^\s*AGGIORNAMENTO\s*\(/;
 /** Reading notes that the Gazzetta prints under an article. They are not law. */
 const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
+
+/** In the codes several commas share one paragraph, a line each: "1. ... \\n 2. ...". Only the next number starts a new comma. */
+function commaLines(p: string): string[] {
+  let last = +(/^\W*(?:\([^)]*\)\.?\s*)?(\d+)(?:-\w+)?\.\s/.exec(p)?.[1] ?? NaN);
+  if (Number.isNaN(last)) return [p];
+  const out: string[] = [];
+  let from = 0;
+  for (const m of p.matchAll(new RegExp(`\\n\\s*(?:\\(\\(\\s*)?(?=(\\d+)(-(?:${LATIN}))?\\.\\s+["«(]*\\p{Lu})`, 'gu'))) {
+    if (+m[1]! !== last + (m[2] ? 0 : 1)) continue;
+    out.push(p.slice(from, m.index)); from = m.index; last = +m[1]!;
+  }
+  return [...out, p.slice(from)];
+}
 
 /** Lines of an element. Labels held in <num> are put back in front of their text. */
 export function lines(e: El): string[] {
@@ -19,7 +32,7 @@ export function lines(e: El): string[] {
         // A blank line separates commas; a single newline is only wrapping,
         // unless the next line opens with a label.
         const parts = text(k).replace(/\r/g, '')
-          .split(/\n[ \t\u00a0]*\n+|\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/);
+          .split(/\n[ \t\u00a0]*\n+|\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/).flatMap(commaLines);
         for (const p of parts) {
           const q = squash(p);
           if (!q && !pending) continue;
@@ -67,7 +80,7 @@ export function stripEditorial(ls: string[], heading = false): { lines: string[]
     notes,
     lines: (heading ? (x: string[]) => x : lostStops)(ls.slice(0, cut).map(l => squash(marker ? l.replace(marker, ' ') : l))).map(l => {
       let s = l;
-      s = s.replace(/\(\(\s*\.\.\.\s*\)\)/g, ' ').replace(/\(\(|\)\)/g, ' ');
+      s = s.replace(/\(\(\s*\.\s*\.\s*\.\s*\)\)/g, ' ').replace(/\(\(|\)\)/g, ' ');
       return squash(s).replace(/ ([,;.:)])/g, '$1').replace(/\( /g, '(');
     }).filter(Boolean),
   };
@@ -81,6 +94,9 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   if (!m) return undefined;
   const first = clean[0]!.slice(m[0].length);
   const body = [first, ...clean.slice(1)].filter(l => l.trim());
+  // Codes print heading and first comma on one line: "(Titolo). 1. Testo".
+  const one = annex && !heading && /^(\((?:[^()]|\([^()]*\))*\))\.?\s*(?=(?:\d+\.\s*)?["«]?\p{Lu})/u.exec(body[0] ?? '');
+  if (one && one[0].length < body[0]!.length) body.splice(0, 1, one[1]!, body[0]!.slice(one[0].length));
   const h = stripEditorial([heading], true).lines.join(' ');
   const nodes = buildTree(body);
   if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));

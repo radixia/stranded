@@ -13,6 +13,7 @@ export interface Host { head: string; lines: string[]; lost?: string[] }
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** What an insertion says, up to its closing mark. */
 const key = (s: string) => { const e = s.indexOf('))', 2); return (e < 0 ? s : s.slice(0, e)).replace(/[\s()]+/g, '').slice(0, 40); };
+const UNIT_BREAK = /\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\s*[).]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/;
 const bare = (s: string) => s.replace(/[\s()]+/g, '');
 
 /** Pairs of equal items in two lists, in order: first those unique in both, then greedily between them. */
@@ -98,17 +99,30 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
   const pair = align(insertions.map(key), marks.map(m => m.key));
   const pending: { text: string; after: { host: number; line: number }; next: number }[] = [];
   let last = { host: 0, line: 0 };
+  const flat = hosts.map(h => bare(h.lines.join('')));
+  const whole = new Set<string>();
   insertions.forEach((text, i) => {
     if (pair[i]! >= 0) last = marks[pair[i]!]!;
-    // Without a label nothing says where the words go.
-    else if (LETTER.test(text) || COMMA.test(text)) pending.push({ text, after: last, next: pair.slice(i + 1).find(j => j >= 0) ?? marks.length });
+    const next = pair.slice(i + 1).find(j => j >= 0) ?? marks.length, to = marks[next]?.host ?? hosts.length - 1;
+    // One insertion can hold several units, and the export may keep only the first or the last.
+    const parts = text.split(UNIT_BREAK).map(squash).filter(Boolean);
+    parts.forEach((t, n) => {
+      // Without a label nothing says where the words go.
+      if (!LETTER.test(t) && !COMMA.test(t)) return;
+      const says = bare(t).slice(0, 60);
+      whole.add(bare(t).replace(/[.;:,]+$/, ''));
+      if (flat.slice(last.host, to + 1).some(f => f.includes(says))) return;
+      let own = t;
+      // A letter takes its numbers along.
+      while (LETTER.test(t) && n + 1 < parts.length && /^\d+(?:-\w+)?\)/.test(parts[n + 1]!)) own += `\n${parts[++n]!}`;
+      pending.push({ text: own, after: last, next });
+    });
   });
+  // The same units, when present, may have lost their closing marks and the stop after them.
+  for (const h of hosts) h.lines = h.lines.map(l => /[.;:,)]$/.test(l) || !whole.has(bare(l)) ? l : `${l}))`);
   for (const p of pending) {
     const end = marks[p.next] ?? { host: hosts.length - 1, line: Infinity };
     const spots: { host: number; at: number }[] = [];
-    // Marked differently, not forgotten.
-    const says = bare(p.text).slice(0, 60);
-    if (hosts.slice(p.after.host, end.host + 1).some(h => bare(h.lines.join('')).includes(says))) continue;
     for (let h = p.after.host; h <= end.host && h < hosts.length; h++) {
       const from = h === p.after.host ? p.after.line : 0, to = h === end.host ? end.line : Infinity;
       // Units already put back count as neighbours of the next one.
@@ -118,7 +132,7 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
     }
     if (spots.length === 1) {
       const { host, at: i } = spots[0]!, h = hosts[host]!;
-      const own = p.text.split(/\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)))/).map(squash).filter(Boolean);
+      const own = p.text.split('\n');
       lostLog.push({ id: normNum(/\d+(?:[ -]\w+)?(?:\.\d+)?/.exec(h.lines[0] ?? '')?.[0] ?? ''), text: own[0]! });
       h.lines.splice(i, 0, ...own);
       origin[host]!.splice(i, 0, ...own.map(() => -1));

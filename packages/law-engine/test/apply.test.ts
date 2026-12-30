@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseAkn, stripEditorial } from '../src/akn.ts';
+import { periods, readArticles, sentences, unitLines } from '../src/apply.ts';
+import { canon } from '../src/compare.ts';
+import { flat } from '../src/model.ts';
+import { mask } from '../src/quotes.ts';
+import { amend } from './amend.ts';
+
+const LAW = ['1. Il gestore tiene il registro.', '2. Il registro contiene:', 'a) il nome;', 'b) la data;', 'c) il luogo.', '3. Restano ferme le altre norme.'];
+const ON = "All'articolo 5 della legge 1 marzo 2010, n. 99,";
+
+test('the full stop lost after a closing mark comes back; a heading gets none', () => {
+  assert.deepEqual(stripEditorial(['1. Testo.', '((1-bis. Altro testo))', '2. Fine.']).lines[1], '1-bis. Altro testo.');
+  assert.deepEqual(stripEditorial(['1. Elenco:', '((a) uno))', 'b) due.']).lines[1], 'a) uno;');
+  assert.deepEqual(stripEditorial(['((Titolo nuovo))'], true).lines, ['Titolo nuovo']);
+  assert.deepEqual(stripEditorial(['1. Il nome (( . . . )) resta.']).lines, ['1. Il nome resta.']);
+});
+const akn = (body: string, inserted: string[]) => `<akomaNtoso><act><meta><analysis><passiveModifications>${inserted.map((t, i) =>
+  `<textualMod eId="pmod_${i}" type="insertion"><source href="#"/><destination href="#ins_${i + 1}"/><new><nakn:text>${t}</nakn:text></new></textualMod>`).join('')}</passiveModifications></analysis></meta><body>${body}</body></act></akomaNtoso>`;
+const point = (n: string, t: string) => `<point eId="p_${n}"><num>${n})</num><content><p>${t}</p></content></point>`;
+test('a letter that stands only in the list of insertions is put back where its label fits', () => {
+  const x = akn(`<article eId="art_1"><num>Art. 1.</num><paragraph eId="c1"><num>1.</num><list><intro><p>Il registro contiene:</p></intro>${point('a', 'il <ins eId="ins_1">((primo))</ins> nome;')}${point('b', 'la data;')}${point('c', 'il <ins eId="ins_3">((solo))</ins> luogo.')}</list></paragraph></article>`,
+    ['((primo))', "((b-bis) l'ora;))", '((solo))']);
+  const a = parseAkn(x).articles[0]!;
+  assert.match(flat(a), /b\) la data; b-bis\) l'ora; c\) il solo luogo\./);
+  assert.equal(a.lost, undefined);
+});
+test('sentences: abbreviations, named units and doubtful stops', () => {
+  assert.equal(periods("Si applica l'art. 5 del d.lgs. n. 3. Il resto e' fermo.").length, 2);
+  assert.equal(periods("Come nell'allegato I. Il resto e' fermo.").length, 2);
+  assert.equal(sentences("Provvede la Alfa S.p.A. Fermo quanto sopra, decide.").unsure.length, 1);
+  assert.deepEqual(unitLines('1. Vedi la legge n. 104. La stessa vale. 2. Altro.'), ['1. Vedi la legge n. 104. La stessa vale.', '2. Altro.']);
+});
+test('headings of new articles, as drafters print them', () => {
+  for (const h of ['(Registro). - 1.', '(Registro) - 1.', '- (Registro) 1.', '(Registro). \u2212 1.']) {
+    const a = readArticles(`Art. 5-bis ${h} Testo.`, '')[0]!;
+    assert.equal(a.id, '5-bis'); assert.equal(canon(a), '(Registro) 1. Testo.');
+  }
+  assert.match(readArticles('Art. 5-bis. (Registro. - 1. Testo.', '')[0]!.doubt!, /parentesi/);
+});
+test('quotes of different kinds do not swallow each other', () => {
+  assert.deepEqual(mask('le parole: "uno" sono sostituite da: \u00abdue "tre"\u00bb').quotes, ['uno', 'due "tre"']);
+});
+test('an item of a list keeps the mark of the item it replaces', () => {
+  const r = amend(LAW, [`1. ${ON} comma 2, la lettera b) e' sostituita dalla seguente: \u00abb) la data certa\u00bb.`]);
+  assert.match(r.text, /b\) la data certa; c\)/); assert.deepEqual(r.doubts, []);
+  assert.match(amend(LAW, [`1. ${ON} comma 2, la lettera c) e' sostituita dalla seguente: \u00abc) la sede\u00bb.`]).text, /c\) la sede\. 3\./);
+  assert.match(amend(LAW, [`1. ${ON} comma 2, dopo la lettera a) e' inserita la seguente: \u00aba-bis) il cognome\u00bb.`]).text, /a-bis\) il cognome; b\)/);
+});
+test('replaced punctuation leaves a space, and two commas become one', () => {
+  const law = ['1. Il gestore, il socio e il revisore, firmano.'];
+  assert.match(amend(law, [`1. ${ON} comma 1, le parole: \u00ab, il socio\u00bb sono sostituite dalle seguenti: \u00abo il socio\u00bb.`]).text, /gestore o il socio e/);
+  assert.match(amend(law, [`1. ${ON} comma 1, dopo le parole: \u00abil revisore\u00bb sono inserite le seguenti: \u00ab, anche esterno,\u00bb.`]).text, /revisore, anche esterno, firmano/);
+});
+test('second opinions: each names what does not agree', () => {
+  const doubts = (s: string) => amend(LAW, [`1. ${ON} ${s}`]).doubts.join(' / ');
+  assert.match(doubts(`comma 2, dopo la lettera a) sono inserite le seguenti: \u00aba-bis) il cognome;\u00bb.`), /annuncia piu' unita'/);
+  assert.match(doubts(`comma 2, dopo la lettera a) e' inserita la seguente: \u00abb) il cognome;\u00bb.`), /due volte/);
+  assert.match(doubts(`il comma 1 e' sostituito dal seguente: \u00ab4. Il gestore decide.\u00bb.`), /altra etichetta/);
+  assert.match(doubts(`comma 1, le parole: \u00abil registro\u00bb sono sostituite dalle seguenti: \u00abil registro\u00bb.`), /non cambia/);
+});
