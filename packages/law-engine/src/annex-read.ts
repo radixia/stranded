@@ -1,4 +1,4 @@
-import { AID, docWord, findAnnex, HEADING, isAnnexKey, normId, sameBook, segments, type Slot } from './annex.ts';
+import { AID, docWord, findAnnex, HEADING, isAnnexKey, normId, sameBook, segments, TABLE, type Slot } from './annex.ts';
 import { Citations, type ActRef } from './cite.ts';
 import { clauseDate } from './dates.ts';
 import { REFERS, RULES, UNIT, UNREAD, type Edit, type Op, type Step } from './directives.ts';
@@ -25,7 +25,7 @@ const LOC = new RegExp([
   `(?<tit>[Tt]itolo) (?<titn>${AID})(?![\\w])`,
   `(?<pt>[Pp]unt[oi]|[Nn]umer[oi]|[Pp]aragraf[oi]|[Vv]oc[ei]|(?<=\\b(?:al|il|del|nel|dal|dopo il) )n\\.) ?(?<ptn>${LIST(`${PN}\\)?`)})`,
   `(?<let>[Ll]etter[ae]) (?<letn>${LIST(`${LN}\\)`)})`,
-  `(?<note>[Nn]ot[ae]) (?<noten>${LIST(`\\(?(?:\\d+|\\*+)(?:[ -]?(?:${LATIN}))?\\)?`)})`,
+  `(?<note>[Nn]ot[ae]) (?<noten>${LIST(`\\(?(?:\\d+|\\*+|[IVX]+)(?:[ -]?(?:${LATIN}))?\\)?`)})`,
   `(?<pern>${LIST(`(?:${Object.keys(PER).join('|')})`)}) (?<per>period[oi])`,
   `(?<col>colonn[ae])(?: \\w+)?`, `(?<row>rig(?:o|a|he|hi))(?: \\w+)?`, `(?<ali>alinea)`,
   `(?<art>[Aa]rticol[oi]|artt?\\.) (?<artn>\\d+(?:-(?:${LATIN}))?)`,
@@ -135,9 +135,12 @@ const NEWQ = rx(`(?:dopo (?:l'|la |il )(${DOCREF}) ?(?:n\\. ?)?(${AID})?[^\u27e6
 const QUOTED = rx(`(?:l'|la |il )?(${DOCREF})[^\u27e6;]{0,260}?,? ${VERB}sostituit[aeio],? (?:dal|dalla|dai|dalle)l?a?(?: seguent[ei])?:? ?%Q`);
 const DROP = new RegExp(`(?:l'|la |il |gli |le |i )?(?:${DOCREF})[^\u27e6;]{0,260}? ${VERB}(?:abrogat|soppress)[aeio]`, 'i');
 
+/** A text that names what the items under it change. An act cited in any other text is only a reference. */
+const HEADER = /(?:modific|integrazion|variazion|abrogat|soppress|sostituit|inserit|aggiunt)[^.]*:?\s*$|^(?:all'|allo |alla |alle |agli |al |ai |nel|l'|la |il |le |i ).{0,400}:\s*$/i;
+
 interface Ctx { target?: ActRef; spot: Spot; repeal?: 'abrogato' | 'soppresso'; effective?: string }
 /** Where the reader found an annex: the instruction, and the edits it gives. */
-export interface AnnexReading { edits: Edit[]; /** Instructions of a numbered article inside an annex, with the annex's name. */ books: { clause: string; doc: string }[]; claimed: { article: string; text: string }[] }
+export interface AnnexReading { edits: Edit[]; /** Instructions of a numbered article inside an annex, with the annex's name. */ books: { clause: string; doc: string; note: boolean }[]; claimed: { article: string; text: string }[] }
 
 export function readAnnexes(act: Act): AnnexReading {
   const r: AnnexReading = { edits: [], books: [], claimed: [] };
@@ -176,6 +179,7 @@ export function ownAnnex(act: Act, names: string): { raw?: string[]; doubts: str
   }
   raw = raw.map(l => l.trim()).filter(Boolean);
   if (raw.some(l => IMAGE.test(l))) return { doubts: ['il nuovo allegato e\' pubblicato come immagine: testo da inserire a mano'] };
+  if (holder.tables || raw.some(l => TABLE.test(l))) doubts.push('il nuovo allegato contiene tabelle: impaginazione da controllare');
   return raw.length ? { raw, doubts } : { doubts: ['testo del nuovo allegato non trovato nell\'atto'] };
 }
 
@@ -254,7 +258,12 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
     }
     for (const [re, kind] of [[QUOTED, 'set'], [DROP, 'drop']] as const) if ((x = exec(re))) {
       const c = at(/,? (?:e'|è|sono) /i);
-      if (!c.spot.doc || c.spot.article || c.spot.inner.length || self(c)) continue;
+      if (!c.spot.doc || c.spot.article || c.spot.inner.length) continue;
+      if (self(c)) {
+        // "l'allegato I.2 e' abrogato a decorrere da ...": the act's own annex; the acts cited after it are not repealed.
+        if (kind === 'drop') out.claimed.push({ article: art.id, text: show(t.trim()) });
+        continue;
+      }
       for (const d of c.spot.many?.nums ?? [undefined]) push(path, said(), c, kind === 'set' ? { t: 'setAnnex', raw: q(x[2]).split('\n') } : { t: 'repealAct' }, [], d ? { ...c.spot, doc: `${c.spot.many!.word}-${d}` } : c.spot);
       return true;
     }
@@ -292,7 +301,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
         if (l.length) spot = { ...spot, inner: spot.inner.filter(p => RANK[p.kind] < low) };
       }
       const clauseText = best.pre + best.m[0];
-      if (spot.doc && spot.article) out.books.push({ clause: show(clauseText.trim()), doc: [...spot.outer, spot.doc].join('/') });
+      if (spot.doc && spot.article) out.books.push({ clause: show(clauseText.trim()), doc: [...spot.outer, spot.doc].join('/'), note: spot.inner.some(p => p.kind === 'note') });
       else if (spot.doc && next.target) {
         if (op.t === 'append' && /^\W*(?:\d+(?:\.\d+)*(?:-\w+)?|[a-z]{1,2}(?:-\w+)?)\)\s|^\d+(?:-\w+)?\.\s/.test(op.text)) op = { t: 'insertUnit', kind: 'number', where: 'end', text: op.text };
         const doubts = UNREAD.test(best.pre) ? ['parte dell\'istruzione non letta'] : [];
@@ -312,7 +321,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
         article: [...here.spot.outer, here.spot.doc].join('/'), path: [], place: here.spot.inner, effective: here.effective, doubts: ['istruzione sull\'allegato non compresa'] });
       out.claimed.push({ article: art.id, text: show(rest.trim()) });
     }
-    return hasKids ? here : cur;
+    return hasKids ? any || HEADER.test(t) ? here : ctx : cur;
   };
   for (const n of buildTree(m.text.split('\n'))) visit(n, { spot: { outer: [], inner: [] } }, '');
 }
@@ -320,12 +329,15 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
 /** Put the annex readings in the place of what the general reader made of the same instructions. */
 export function mergeAnnex(act: Act, general: Edit[]): Edit[] {
   const r = readAnnexes(act);
-  if (!r.edits.length && !r.books.length) return general;
+  if (!r.claimed.length && !r.books.length) return general;
   const same = (a: string, b: string) => a.includes(b) || b.includes(a);
   const kept = general.filter(e => !r.claimed.some(c => c.article === e.from.article && same(c.text, e.clause)));
   for (const e of kept) {
     const b = e.target && r.books.find(b => same(b.clause, e.clause));
-    if (b && !e.target!.annex) e.target = { ...e.target!, annex: b.doc };
+    if (!b) continue;
+    if (!e.target!.annex) e.target = { ...e.target!, annex: b.doc };
+    // A note under an article has commas of its own: look for the words in the whole article instead.
+    if (b.note && (e.op?.t === 'replaceWords' || e.op?.t === 'insertWords')) e.path = [];
   }
   return [...kept, ...r.edits];
 }

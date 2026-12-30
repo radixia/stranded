@@ -25,6 +25,8 @@ export interface Article {
   raw: string[];
   /** Numbers of Normattiva's update notes, whose inline markers are not law. */
   notes: string[];
+  /** An annex whose source has tables: their layout is not the same in every printing. */
+  tables?: boolean;
 }
 export interface Act {
   urn: string;

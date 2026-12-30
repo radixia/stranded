@@ -38,8 +38,8 @@ export function segments(name: string): string[] {
     else if (m[4]) out.push(`${docWord(m[3]!)}-${normId(m[4])}`);
     else out.push(docWord(m[3]!));
   }
-  const full = out.filter(s => /-/.test(s));
-  return order(full.length ? full : out.slice(0, 1));
+  const full = out.filter(s => /-/.test(s)), bare = full.some(isDoc) ? undefined : out.find(s => !/-/.test(s));
+  return order(bare ? [...full, bare] : full);
 }
 export const annexKey = (name: string): string => segments(name).join('/');
 /** An identity of a whole annex, as opposed to an article number. */
@@ -107,7 +107,7 @@ export const HEADING = new RegExp(`^\\W*(?:${DOC})(?:\\s*(?:n[. ]+)?${AID})?`, '
 
 // ---- applying ---------------------------------------------------------
 
-const TABLE = /\|.*\||[-=_]{8,}|\+-{3,}|\.{6,}/;
+export const TABLE = /\|.*\||[-=_]{8,}|\+-{3,}|\.{6,}/;
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A label as printed: "2-bis" also as "2 bis" and "2.bis". */
@@ -333,7 +333,8 @@ export function applyAnnex(a: Article, places: Slot[], op: Op): Applied {
       return done();
     }
     case 'repealAct': {
-      t = `${HEADING.exec(t)?.[0] ?? ''}\n${GONE('PROVVEDIMENTO')}`;
+      // Normattiva keeps the title it files the annex under.
+      t = `${HEADING.exec(a.annex.split(/ - |-(?=[A-Z])/).pop()!)?.[0] ?? ''}\n${GONE('PROVVEDIMENTO')}`;
       return done();
     }
   }

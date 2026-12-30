@@ -9,7 +9,7 @@ const NOTE_START = /^\s*-{5,}\s*$|^\s*AGGIORNAMENTO\s*\(/;
 const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
 
 /** Lines of an element. Labels held in <num> are put back in front of their text. */
-function lines(e: El): string[] {
+function lines(e: El, points = false): string[] {
   const out: string[] = [];
   const walk = (x: El, label: string) => {
     let pending = label;
@@ -19,6 +19,7 @@ function lines(e: El): string[] {
         // A blank line separates commas; a single newline is only wrapping,
         // unless the next line opens with a label.
         const parts = text(k).replace(/\r/g, '')
+          .replace(points ? /\n(?=[ \t\u00a0]*(?:\d+(?:\.\d+)+(?:-\w+)?\.?|\d+(?:-\w+)?\.)[ \t\u00a0]+\S)/g : /$^/, '\n\n')
           .split(/\n[ \t\u00a0]*\n+|\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/);
         for (const p of parts) {
           if (!squash(p) && !pending) continue;
@@ -47,7 +48,7 @@ export function stripEditorial(ls: string[]): { lines: string[]; notes: string[]
     notes,
     lines: ls.slice(0, cut).map(l => {
       let s = marker ? l.replace(marker, ' ') : l;
-      s = s.replace(/\(\(\s*\.\.\.\s*\)\)/g, ' ').replace(/\(\(|\)\)/g, ' ');
+      s = s.replace(/\(\s*\(\s*\.\.\.\s*\)\s*\)/g, ' ').replace(/\(\(|\)\)/g, ' ');
       return squash(s).replace(/ ([,;.:)])/g, '$1').replace(/\( /g, '(');
     }).filter(Boolean),
   };
@@ -90,7 +91,8 @@ export function parseAkn(xml: string): Act {
     if (!main) continue;
     const annex = squash(d.attrs.name ?? '').replace(/-art\..*$/i, '');
     const name = squash(d.attrs.name ?? 'allegato'), num = /-art\. ?(.+)$/i.exec(name)?.[1];
-    let ls = lines(main);
+    // The points of an annex often start on a new line with no blank line before.
+    let ls = lines(main, !num);
     if (num) {
       // Titles of the code or annex stand above its first article; a repealed article has only its document's name.
       const first = ls.slice(0, 8).findIndex(l => /(?:^|\s)\(*Art(?:icolo)?\.? ?\d/i.test(l));
@@ -101,7 +103,7 @@ export function parseAkn(xml: string): Act {
     if (art) articles.push(num && normNum(num) !== art.id ? { ...art, id: normNum(num) } : art);
     else {
       const c = stripEditorial(ls);
-      articles.push({ annex: num ? annex : name, id: num ? normNum(num) : annexKey(name), label: '', nodes: num ? buildTree(c.lines) : annexNodes(c.lines), raw: c.lines, notes: c.notes });
+      articles.push({ annex: num ? annex : name, id: num ? normNum(num) : annexKey(name), label: '', nodes: num ? buildTree(c.lines) : annexNodes(c.lines), raw: c.lines, notes: c.notes, ...(find(main, 'table') ? { tables: true } : {}) });
     }
   }
   const concl = find(act, 'conclusions');

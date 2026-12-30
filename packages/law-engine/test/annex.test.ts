@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { annexKey, annexNodes, findAnnex, findArticle } from '../src/annex.ts';
+import { applyAll } from '../src/apply.ts';
+import { canon } from '../src/compare.ts';
+import { readEdits } from '../src/directives.ts';
+import { buildTree } from '../src/structure.ts';
+import type { Article } from '../src/model.ts';
+
+const annex = (name: string, raw: string[]): Article => ({ annex: name, id: annexKey(name), label: '', nodes: annexNodes(raw), raw, notes: [] });
+const article = (id: string, raw: string[], book = ''): Article => ({ annex: book, id, label: '', nodes: buildTree(raw), raw, notes: [] });
+function amend(before: Article, instruction: string[], own: Article[] = []) {
+  const edits = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [article('1', instruction), ...own] });
+  const r = applyAll(before, edits);
+  return { edits, text: canon(r.article), doubts: r.edits.flatMap(e => e.doubts) };
+}
+const LAW = 'della legge 1 marzo 2010, n. 99';
+const A2 = annex('Parte II - Allegato IV', ['ALLEGATO IV', '7) Mulini:', 'a) ad acqua;', 'b) a vento.', '8) Forni:', 'a) a legna;', 'b) a gas.', '8-bis) Fornaci.', '9) Altro.']);
+
+test('titles, the editors\' names and instructions give one name', () => {
+  assert.equal(annexKey('Parte II - Allegato IV bis'), 'parte-ii/allegato-iv-bis');
+  assert.equal(annexKey('parte-ii - allegato-iv-bis'), 'parte-ii/allegato-iv-bis');
+  assert.equal(annexKey('Allegati-Allegato 3'), 'allegato-3');
+  assert.equal(annexKey('Allegato n.1'), 'allegato-1');
+  assert.equal(annexKey('Tariffa Parte I Atti da registrare'), 'parte-i/tariffa');
+});
+test('an annex is found under a looser name only when one alone fits', () => {
+  const all = [annex('Allegato I', []), annex('Allegato II', []), annex('Parte II - Allegato III', []), annex('Parte III - Allegato III', [])];
+  assert.equal(findAnnex(all, 'allegato-2').article?.annex, 'Allegato II');
+  assert.match(findAnnex(all, 'allegato-iii').doubt!, /piu' allegati/);
+  assert.match(findAnnex(all, 'allegato-ix').doubt!, /non trovato/);
+});
+test('an article number shared by an act and its code is not guessed', () => {
+  const all = [article('2', ['Entra in vigore subito.']), article('2', ['Norma.'], 'CODICE DEI MULINI')];
+  assert.equal(findArticle(all, 'codice dei mulini', '2').article, all[1]);
+  assert.match(findArticle(all, '', '2').doubt!, /allegato/);
+});
+test('a point is added after the one named, not after its letters', () => {
+  const r = amend(A2, [`1. All'allegato IV alla parte seconda ${LAW}, dopo il punto 8) e' inserito il seguente: «8.1) Forni elettrici.».`]);
+  assert.equal(r.edits[0]!.article, 'parte-ii/allegato-iv');
+  assert.match(r.text, /b\) a gas\. 8\.1\) Forni elettrici\. 8-bis\) Fornaci\./);
+  assert.deepEqual(r.doubts, []);
+});
+test('letters are looked for inside the point that owns them', () => {
+  const r = amend(A2, [`1. Alla parte seconda ${LAW}, sono apportate le seguenti modificazioni:`, "a) al punto 8 dell'Allegato IV, dopo la lettera a), e' inserita la seguente: «a-bis) a carbone;»;", "b) all'Allegato IV, il punto 7) e' soppresso."]);
+  assert.match(r.text, /a\) a legna; a-bis\) a carbone; b\) a gas/);
+  assert.match(r.text, /7\) \[PUNTO ABROGATO\] 8\)/);
+});
+test('a letter that several points have is flagged when no point is named', () => {
+  const r = amend(A2, [`1. All'allegato IV alla parte seconda ${LAW}, la lettera b) e' soppressa.`]);
+  assert.match(r.doubts.join(), /piu' volte/);
+});
+test('parts inside a table limit the search', () => {
+  const t = annex('Tabella A', ['TABELLA A', 'PARTE I Beni', '1) pane;', '2) sale.', 'PARTE II Servizi', '1) trasporti;', '2) teatri.']);
+  const r = amend(t, [`1. Alla tabella A, parte II, allegata alla legge 1 marzo 2010, n. 99, il numero 1) e' sostituito dal seguente: «1) trasporti urbani;».`]);
+  assert.match(r.text, /1\) pane; 2\) sale\. PARTE II Servizi 1\) trasporti urbani; 2\) teatri/);
+  assert.deepEqual(r.doubts, []);
+});
+test('words split by a printed table are flagged', () => {
+  const t = annex('Tabella A', ['TABELLA A', '| Forni a | euro 10 | | legna | |']);
+  const r = amend(t, [`1. Alla tabella A allegata alla legge 1 marzo 2010, n. 99, le parole: «Forni a legna» sono sostituite dalle seguenti: «Forni».`]);
+  assert.match(r.doubts.join(), /tabella/);
+});
+test('a whole annex comes from the one the act prints', () => {
+  const own = annex('Allegato 1', ['Allegato 1 (articolo 1)', '«Allegato IV-bis', '1) Dighe.', '»']);
+  const r = amend(undefined as unknown as Article, [`1. Dopo l'allegato IV ${LAW} e' aggiunto l'allegato IV-bis, di cui all'allegato 1 al presente decreto.`], [own]);
+  assert.equal(r.edits[0]!.article, 'allegato-iv-bis');
+  assert.equal(r.text, 'Allegato IV-bis 1) Dighe.');
+  assert.deepEqual(r.doubts, []);
+});
+test('an annex published as a picture is left to a person', () => {
+  const own = annex('Allegato 1', ['Allegato 1', 'Parte di provvedimento in formato grafico']);
+  const r = amend(annex('Tabella A', ['TABELLA A', '1) pane.']), ["1. La tabella A allegata alla legge 1 marzo 2010, n. 99, e' sostituita dalla tabella di cui all'allegato 1 al presente decreto."], [own]);
+  assert.match(r.doubts.join(), /immagine/);
+});
+test('an act that drops its own annex later amends no other act', () => {
+  const r = amend(A2, ["1. In sede di prima applicazione, l'allegato IV e' abrogato a decorrere dalla data di entrata in vigore di un regolamento adottato ai sensi della legge 1 marzo 2010, n. 99."]);
+  assert.deepEqual(r.edits.filter(e => e.target), []);
+});
