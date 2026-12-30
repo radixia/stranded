@@ -29,6 +29,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/annex.ts`, `annex-read.ts`, `annex-rules.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
 | `src/dates.ts`, `refs.ts` | When an act, or one edit, takes effect, and the words it rests on |
+| `src/same-day.ts` | Several acts on one article and one day, applied in the order of publication |
 | `src/later.ts` | Dates moved by acts published later |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
@@ -62,7 +63,10 @@ Each was checked against later versions of the same law, not assumed. The repair
 - **`&` escaped over and over.** In 7 laws `&` is printed as `&amp;amp;...`, with a count that rises and falls (2 to 7) while nothing amends the text. It is read as `&`.
 - **Forgotten units.** A new letter or comma may stand only in the file's list of insertions. It is put back when its label fits one place only (about 40 confirmed by a later version, none refuted). When several places fit, every edit to that article carries a doubt.
 - **Glued labels.** "10.1.", "a-ter)" or a whole run of commas may sit inside the line of the unit before. They become units of their own; the words do not change.
-- **Quoted units.** Commas quoted inside an amending law are its words, not its own commas.
+- **Misprinted labels.** "((2)). Testo", "2 Testo", "7.((COMMA", "861. gli" and "1-bis.1 Testo" open a comma when the number is the next one after a full stop. A comma keeps the label as printed. Three numbers in a row also reopen a list whose earlier commas the export lost ("2-ter." then "7.", "8.", "9.").
+- **Unnumbered commas.** Older acts do not number them. The export opens each with a line break followed by a space; a break without the space is only a line.
+- **Points under a letter.** "i), ii)" after a letter that ends with a colon belong to that letter, and "aaa)" follows "zz)".
+- **Quoted units.** Commas quoted inside an amending law are its words, not its own commas. A quotation never closed ends where the law's own next comma begins.
 - **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
@@ -116,6 +120,8 @@ Each "(con l'art. ...)" of an editors' note is one edit, counted once:
 | Conversion law, "di conversione ... la modifica" | The conversion law, as an edit to the decree-law's own text |
 | Repeal of a whole act | One edit, exact only if every article is |
 | "che «...»", with no change ordered | Not counted; the number is in `left` |
+
+Two acts may change one article on the same day, and the official text of that day holds both. `tools/score.ts` first judges each act alone, then judges the wrong ones again on the text the acts of that day give together, in the order of publication (`src/same-day.ts`). Right together is right for each, with the doubts of all. In use, an act read alone does not know the other.
 
 `left` gives the number of notes not counted, by reason. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. `unseen` are edits not read, with no doubt naming that article, or the act without an article. Edits that only the engine reads are counted once (`unlisted`).
 Decree-laws never converted are checked on the day they lapse (`lapse`), without weight, since no list orders that change.
