@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canon } from '../src/compare.ts';
-import { conversionOf, convert, readConversion, replay, turns } from '../src/conversion.ts';
+import { carry, conversionOf, convert, eve, readConversion, replay, turns } from '../src/conversion.ts';
 import { entryIntoForce, lapseDay } from '../src/dates.ts';
 import { readEdits } from '../src/directives.ts';
+import { readAct } from '../src/intake.ts';
+import type { Entry } from '../src/gazzetta.ts';
 import { editorOnly } from '../src/editor.ts';
 import { datesOf } from '../src/later.ts';
 import type { Act, Article } from '../src/model.ts';
@@ -123,4 +125,54 @@ test('a conversion whose sentence was lost is known by its title; a mention of o
   assert.deepEqual([conversionOf(lost)?.urn, conversionOf(lost)?.amended], ['urn:nir:stato:decreto.legge:2019-03-03;900', true]);
   const other: Act = { ...act('decreto.legislativo', [art('1', ["1. Restano fermi i fari di cui al decreto-legge 3 marzo 2019, n. 900, che e' convertito in legge."])]), type: 'decreto.legislativo', published: '2019-05-01' };
   assert.equal(entryIntoForce(other).date, '2019-05-16');
+});
+
+const one = (raw: string[], ...annex: string[]) => { const r = convert(act('decreto.legge', [art('1', raw)]), readConversion(law(...annex), URN)); return { text: canon(r.act.articles[0]), doubts: r.log.flatMap(l => l.doubts), ids: r.act.articles.map(a => a.id) }; };
+const NEW = ["1. Alla legge 3 marzo 2010, n. 77, sono apportate le seguenti modificazioni:", "a) all'articolo 3, dopo il comma 2 e' inserito il seguente:", '«2-bis. Le boe sono rosse. Le reti sono blu.»;', 'b) l\'articolo 9 e\' abrogato.', '2. Le boe restano a mare.'];
+test('a place named later in the annex may be inside the law quoted, or outside it', () => {
+  const r = one(NEW, "All'articolo 1: al comma 1, lettera a), capoverso 2-bis, la parola: «rosse» e' sostituita dalla seguente: «gialle»; al secondo periodo, la parola: «blu» e' sostituita dalla seguente: «nere»; al comma 2, la parola: «mare» e' sostituita dalla seguente: «terra».");
+  assert.match(r.text, /boe sono gialle\. Le reti sono nere\./); assert.match(r.text, /2\. Le boe restano a terra/); assert.deepEqual(r.doubts, []);
+});
+test('letters put before the first one, and the comma that is suppressed', () => {
+  const r = one(NEW, "All'articolo 1: al comma 1, alla lettera a) e' premessa la seguente: «0a) all'articolo 2, la parola: "+'"molo" e\' soppressa'+"»; al comma 2, dopo le parole: «Le boe» e' inserito il seguente segno d'interpunzione: «,».");
+  assert.match(r.text, /modificazioni: 0a\) all'articolo 2/); assert.match(r.text, /2\. Le boe, restano/);
+  const c = one(['1. I fari, accesi, sono verdi, e alti.'], "All'articolo 1: al comma 1, dopo la parola: «verdi» e' soppressa la virgola.");
+  assert.match(c.text, /1\. I fari, accesi, sono verdi e alti\./);
+});
+test('new articles printed after a mark closed too soon are not lost', () => {
+  const r = one(['1. I fari sono accesi.'], "Dopo l'articolo 1 sono inseriti i seguenti: «Art. 1-bis (Boe). - 1. Le boe sono rosse». Art. 1-ter (Reti). - 1. Le reti sono blu».");
+  assert.deepEqual(r.ids, ['1', '1-bis', '1-ter']); assert.match(r.doubts.join(), /posto sbagliato/);
+  const p = one(['1. I fari sono accesi.'], "Dopo l'articolo 1 e' inserito il seguente: «Art. 1-bis (Boe). - 1. Le boe sono rosse, d'intesa con il porto». 2. Le reti sono blu».");
+  assert.deepEqual(p.ids, ['1', '1-bis']); assert.match(p.doubts.join(), /posto sbagliato/);
+});
+test('a whole article quoted inside a new one is not an article of the decree-law', () => {
+  const r = one(['1. I fari sono accesi.'], "Dopo l'articolo 1 e' inserito il seguente: «Art. 1-bis (Boe). - 1. Dopo l'articolo 5 della legge 3 marzo 2010, n. 77, e' inserito il seguente: "+'"Art. 5-bis (Reti). - 1. Le reti sono blu."'+"».");
+  assert.deepEqual(r.ids, ['1', '1-bis']); assert.deepEqual(r.doubts, []);
+});
+test('a straight mark left alone in the new text stands for the decree-law\'s own mark', () => {
+  const r = one(["1. All'articolo 3 della legge 3 marzo 2010, n. 77, le parole: «dieci navi» sono sostituite dalle seguenti: «venti navi»."], `All'articolo 1: al comma 1, le parole: «dieci navi" sono sostituite» sono sostituite dalle seguenti: «dieci grandi navi" sono sostituite».`);
+  assert.match(r.text, /«dieci grandi navi» sono sostituite/); assert.match(r.doubts.join(), /scritte come quelle/);
+});
+test('a paragraph without a number is not the unit that holds it', () => {
+  const r = one(["1. All'articolo 3 della legge 3 marzo 2010, n. 77, sono apportate le seguenti modificazioni:", "a) dopo il secondo comma sono aggiunti i seguenti:", '«Le boe sono rosse.', 'Le reti sono blu.»;', "b) il quarto comma e' abrogato."], "All'articolo 1: al comma 1, lettera a), il primo capoverso e' soppresso.");
+  assert.match(r.text, /a\) dopo il secondo comma/); assert.match(r.text, /Le reti sono blu/); assert.doesNotMatch(r.text, /Le boe sono rosse/);
+});
+test('the first text stands in for paragraphs the later export has lost', () => {
+  const first = act('decreto.legge', [art('1', ['1. Uno.', '2. Due.', '3. Tre.'])]), later = act('decreto.legge', [art('1', ['1. Uno.', '3. Tre.'])]);
+  assert.match(canon(eve(later, first).articles[0]), /2\. Due\./);
+  assert.equal(eve(undefined, first), first);
+});
+test('a change is carried into a paragraph that another act changed too, and a clash is told', () => {
+  const own = art('4', ['1. Le navi sono dieci e pagano un euro.', '2. Due.']), now = art('4', ['1. Le navi grandi sono dieci e pagano un euro.', '2. Due.']);
+  const a = carry(own, now, art('4', ['1. Le navi sono dieci e pagano due euro.', '2. Due.']));
+  assert.deepEqual([canon(a.article), a.clash], ['1. Le navi grandi sono dieci e pagano due euro. 2. Due.', []]);
+  const b = carry(own, art('4', ['1. Le navi sono dieci e pagano tre euro.', '2. Due.']), art('4', ['1. Le navi sono dieci e pagano due euro.', '2. Due.']));
+  assert.match(b.clash.join(), /^comma 1/);
+});
+test('intake: a conversion law gives its changes to the decree-law, from an annex printed line by line', () => {
+  const l = law("All'articolo 2:", 'al comma 1:', "alla lettera a), le parole: «venti navi» sono sostituite dalle seguenti: «trenta navi»;", "dopo l'articolo 2 e' inserito il seguente:", '«Art. 2-bis (Boe). - 1. Le boe sono rosse».');
+  const g = l.articles[1]!; g.raw = [g.raw[0]!, 'MODIFICAZIONI APPORTATE IN SEDE DI CONVERSIONE AL DECRETO-LEGGE 1', 'FEBBRAIO 2021, N. 9', ...g.raw.slice(2)];
+  const r = readAct({} as Entry, l, []);
+  assert.equal(r.converts, URN); assert.deepEqual(r.edits.filter(e => e.at).map(e => e.article), ['2', '2-bis']);
+  assert.match(r.doubts.join(), /da ricalcolare/); assert.doesNotMatch(r.doubts.join(), /non lette/);
 });

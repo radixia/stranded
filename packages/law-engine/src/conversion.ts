@@ -176,7 +176,7 @@ export function readConversion(law: Act, urn: string): DecreeEdit[] {
   // One quoted inside a change already read belongs to the law that change amends.
   const plain = (t: string) => squash(t.replaceAll('\u2060', '')), quoted = out.flatMap(d => { const o = d.edit.op, w = o && 'text' in o ? mask(o.text) : undefined; return w && !w.broken ? w.quotes.map(plain) : []; });
   for (const m of src.matchAll(new RegExp(`(?<![,;] |[a-z] )\\bArt\\. (\\d+-(?:${LATIN})|0\\d+)\\b\\.? ?[(-]`, 'g'))) {
-    const id = normNum(m[1]!); if (known.has(id) || quoted.some(q => q.includes(squash(src.slice(m.index, m.index! + 50))))) continue;
+    const id = normNum(m[1]!); if (known.has(id) || quoted.some(q => q.includes(squash(src.slice(m.index, m.index! + 50).split(/[»"”]/)[0]!)))) continue;
     known.add(id);
     out.push({ at: [{ path: [] }], edit: { id: `conv:${out.length + 1}`, from: { article: 'Allegato', path: '' }, clause: src.slice(m.index, m.index! + 160), target: { urn, annex: '' }, article: id, path: [], doubts: ['articolo nuovo stampato in allegato, istruzione non letta'] } });
   }

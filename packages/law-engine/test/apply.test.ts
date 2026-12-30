@@ -27,6 +27,11 @@ test('a letter that stands only in the list of insertions is put back where its 
   assert.match(flat(a), /b\) la data; b-bis\) l'ora; c\) il solo luogo\./);
   assert.equal(a.lost, undefined);
 });
+test('an article left with its heading alone gets its first paragraph back', () => {
+  const x = akn('<article eId="art_1"><num>Art. 1-bis.</num><heading><ins eId="ins_1">((Boe))</ins></heading><paragraph eId="c0"><content><p></p></content></paragraph></article>', ['((Boe))', '((1. Le boe sono rosse.))']);
+  const a = parseAkn(x).articles[0]!;
+  assert.match(flat(a), /1\. Le boe sono rosse\./); assert.equal(a.lost, undefined);
+});
 test('sentences: abbreviations, named units and doubtful stops', () => {
   assert.equal(periods("Si applica l'art. 5 del d.lgs. n. 3. Il resto e' fermo.").length, 2);
   assert.equal(periods("Come nell'allegato I. Il resto e' fermo.").length, 2);
