@@ -50,6 +50,8 @@ async function outcome(a: Edit[], b: Edit[], act: Act, published: string) {
   return n;
 }
 
+const annexText = (a: Act) => a.articles.filter(x => x.annex).map(x => x.raw.join('')).join('').replace(/\s+/g, '');
+
 const rows: { urn: string; gu: string; code: string }[] = [];
 for (const a of args) {
   const [year, num] = a.split(';') as [string, string?];
@@ -68,9 +70,9 @@ for (const r of rows) {
     const applied = await outcome(a, b, official, r.gu);
     const ta = bodyText(act), tb = bodyText(official), same = [...tb].filter(([id, t]) => ta.get(id) === t).length;
     const x = { urn: official.urn, listed: true, urnRight: entry.urn === official.urn, pages, gazzetta: a.length, normattiva: b.length,
-      agree: a.length - onlyG.length, sameWords, ...applied, onlyG: onlyG.length, onlyN: onlyN.length, articles: tb.size, articlesG: ta.size, sameText: same, doubts };
+      agree: a.length - onlyG.length, sameWords, ...applied, onlyG: onlyG.length, onlyN: onlyN.length, articles: tb.size, articlesG: ta.size, sameText: same, annex: annexText(official) ? 1 : 0, annexSame: annexText(official) && annexText(act) === annexText(official) ? 1 : 0, doubts };
     res.push(x);
-    console.log(`${x.urn}\turn ${x.urnRight ? 'ok' : `WRONG ${entry.urn}`}\tedits G${x.gazzetta} N${x.normattiva} agree ${x.agree} words ${x.sameWords}\tapplied ${x.appliedSame}/${x.applied}\tarticles G${ta.size} N${tb.size} same text ${same}\t${doubts.join('; ')}`);
+    console.log(`${x.urn}\turn ${x.urnRight ? 'ok' : `WRONG ${entry.urn}`}\tedits G${x.gazzetta} N${x.normattiva} agree ${x.agree} words ${x.sameWords}\tapplied ${x.appliedSame}/${x.applied}\tarticles G${ta.size} N${tb.size} same text ${same}${x.annex ? ` annex ${x.annexSame ? 'same' : 'differs'}` : ''}\t${doubts.join('; ')}`);
     const print = (tag: string, e: Edit) => { if (show-- > 0) console.log(`   ${tag} ${e.from.article} ${e.from.path} ${where(e)}\n      ${JSON.stringify(e.op)?.slice(0, 600)} ${e.effective ?? ''} ${e.doubts}\n      ${e.clause.slice(0, 300)}`); };
     for (const e of onlyG) {
       const j = onlyN.findIndex(o => where(o) === where(e) && o.op?.t === e.op?.t), o = j < 0 ? undefined : onlyN.splice(j, 1)[0];
@@ -82,10 +84,10 @@ for (const r of rows) {
     if (process.env.TEXT) for (const [id, t] of tb) if (ta.get(id) !== t) { const g = ta.get(id) ?? ''; let i = 0; while (i < t.length && g[i] === t[i]) i++; console.log(`   text art. ${id} @${i}\n      G ${g.slice(Math.max(0, i - 40), i + 80)}\n      N ${t.slice(Math.max(0, i - 40), i + 80)}`); }
   } catch (e) { if (e instanceof NotCachedError || e instanceof MissingError) console.log(`${r.urn}\tskipped, not at Normattiva or not downloaded: ${e.message}`); else { console.log(`${r.urn}\tFAILED ${e}`); } }
 }
-const done = res.filter(x => 'agree' in x) as { agree: number; sameWords: number; applied: number; appliedSame: number; exactG: number; exactN: number; onlyG: number; onlyN: number; urnRight: boolean; articles: number; sameText: number; normattiva: number }[];
+const done = res.filter(x => 'agree' in x) as { agree: number; sameWords: number; applied: number; appliedSame: number; exactG: number; exactN: number; onlyG: number; onlyN: number; urnRight: boolean; articles: number; sameText: number; annex: number; annexSame: number; normattiva: number }[];
 const sum = (f: (x: (typeof done)[0]) => number) => done.reduce((s, x) => s + f(x), 0);
 console.log(JSON.stringify({ acts: done.length, actsWithEdits: done.filter(x => x.normattiva).length, notListed: res.filter(x => !x.listed).length, urnRight: done.filter(x => x.urnRight).length,
   actsIdentical: done.filter(x => !x.onlyG && !x.onlyN).length, edits: sum(x => x.normattiva), agree: sum(x => x.agree), sameWords: sum(x => x.sameWords), appliedArticles: sum(x => x.applied), appliedSame: sum(x => x.appliedSame),
   exactFromGazzetta: sum(x => x.exactG), exactFromNormattiva: sum(x => x.exactN), onlyGazzetta: sum(x => x.onlyG), onlyNormattiva: sum(x => x.onlyN),
-  articles: sum(x => x.articles), sameText: sum(x => x.sameText) }));
+  articles: sum(x => x.articles), sameText: sum(x => x.sameText), actsWithAnnex: sum(x => x.annex), annexSame: sum(x => x.annexSame) }));
 if (out) writeFileSync(out, JSON.stringify(res, null, 1));

@@ -184,7 +184,10 @@ export function undrawTables(ls: string[]): { lines: string[]; tables: number } 
 export function readPart(annex: string, text: string): { article?: Article; closing: string; tables: number } {
   const drawn = undrawTables(toNormattiva(text).split('\n').map(l => l.replace(/\u00a0/g, ' ').trimEnd())), { tables } = drawn;
   let ls = drawn.lines;
-  const at = ls.findIndex(l => ART_LINE.test(l) && (indent(l) >= 8 || annex));
+  // In the body, what stands before "Art. 1" is the preamble. An annex is an article only if it opens
+  // with that line: further down, "Art. 7" is part of its text and nothing before it may be lost.
+  const start = ls.findIndex(l => l.trim());
+  const at = annex ? (ART_LINE.test(ls[start] ?? '') ? start : -1) : ls.findIndex(l => ART_LINE.test(l) && indent(l) >= 8);
   if (at < 0) {
     const c = stripEditorial(paragraphs(ls));
     return { closing: '', tables, article: { annex: annex || 'testo', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: [] } };
@@ -218,6 +221,7 @@ export function buildAct(e: Entry, parts: { annex: string; text: string }[]): { 
     if (!p.text.trim()) { doubts.push(`testo vuoto: ${p.annex || 'articolo'}`); continue; }
     const r = readPart(p.annex, p.text);
     if (r.article) articles.push(r.article);
+    if (!p.annex && !r.article?.id) doubts.push(`testo senza numero di articolo: ${p.text.trim().slice(0, 60)}`);
     if (r.tables) doubts.push(`tabella da controllare: ${p.annex || `articolo ${r.article?.id}`}`);
     closing ||= r.closing;
   }

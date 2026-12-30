@@ -103,6 +103,11 @@ test('a drawn table is read cell by cell and flagged', () => {
   assert.deepEqual(r.act.articles[0]!.raw, ['1. Le quote sono: Pozzo Quota Pozzo molto grande 10 per cento', '2. Fine.']);
   assert.deepEqual(r.doubts, ['tabella da controllare: articolo 1']);
 });
+test('an annex that quotes an article keeps what comes before it', () => {
+  const r = readPart('Allegato', [centre('Allegato'), '  All\'articolo 1, le parole: «x» sono soppresse. ', '  Dopo l\'articolo 6 e\' inserito il seguente: ', '      Art. 7 (Pozzi). - 1. Testo. '].join('\n'));
+  assert.match(flat(r.article!), /^Allegato All'articolo 1, .*Art\. 7 \(Pozzi\)\. - 1\. Testo\.$/);
+  assert.equal(readPart('Allegato 1-art. 2', [centre('Articolo 2'), '1. Testo.'].join('\n')).article!.id, '2');
+});
 test('an empty page is a doubt, not a silent gap', () => {
   assert.match(buildAct(ENTRY, [{ annex: '', text: ' ' }]).doubts.join(), /testo vuoto.*nessun articolo/);
 });
