@@ -196,9 +196,11 @@ function heading1(t: string): string {
   if (n(')') === n('(') + 1 && /^[^(].*\)\.?$/.test(t)) t = `(${t}`;
   return t.replace(/^(\(.*\))\.$/, '$1');
 }
+/** Each article as the export prints it, with none of the repairs listed in the README. Used only to report how much they matter. */
+export const asPrinted = new WeakMap<Article, () => Article | undefined>();
 /** One article from its lines, the first of which opens with "Art. N". */
-export function article(annex: string, ls: string[], heading = ''): Article | undefined {
-  const { lines: clean, notes } = stripEditorial(ls);
+export function article(annex: string, ls: string[], heading = '', bare = false): Article | undefined {
+  const { lines: clean, notes } = stripEditorial(ls, bare);
   const m = ART.exec(clean[0] ?? '');
   if (!m) return undefined;
   const first = clean[0]!.slice(m[0].length);
@@ -217,7 +219,7 @@ export function article(annex: string, ls: string[], heading = ''): Article | un
     else if (nodes.length > 1 && (annex || nodes[1]!.num === '1' && !/[.;:]$/.test(nodes[0]!.text)) && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
       && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
     // "(Titolo)." while the article is marked as new, "(Titolo)" once it is not: the full stop is layout.
-    for (const n of nodes) if (n.kind === 'rubric') n.text = heading1(n.text);
+    for (const n of nodes) if (n.kind === 'rubric' && !bare) n.text = heading1(n.text);
     return nodes;
   };
   // An act has hundreds of articles and an edit needs one: the tree is built when first read.
@@ -247,17 +249,20 @@ export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
     if (main) docs.push({ name: squash(d.attrs.name ?? ''), host: { head: '', lines: lines(main) } });
   }
   const mods = find(act, 'passiveModifications');
+  const printed = new Map([...hosts, ...docs.map(d => d.host)].map(h => [h, [...h.lines]]));
   if (mods) restoreLost([...hosts, ...docs.map(d => d.host)], [...all(mods, 'textualMod')].filter(m => m.attrs.type === 'insertion' && kid(m, 'destination')?.attrs.href?.startsWith('#ins'))
     .map(m => text(kid(m, 'new') ?? m)));
   const skip = (first: string) => { const m = only && ART.exec(first.replace(/^[(\s]+/, '')); return !!m && !only.has(normNum(m[1]!)); };
   for (const h of hosts) {
     if (skip(h.lines[0] ?? '')) continue;
     const art = article('', h.lines, h.head);
-    if (art) { if (h.lost) art.lost = h.lost; articles.push(art); }
+    if (art) { if (h.lost) art.lost = h.lost; asPrinted.set(art, () => article('', printed.get(h)!, h.head, true)); articles.push(art); }
   }
   for (const { name, host } of docs) {
     if (skip(host.lines[0] ?? '')) continue;
-    let art = article(name.replace(/-art\..*$/i, ''), host.lines);
+    const annex = name.replace(/-art\..*$/i, '');
+    let art = article(annex, host.lines);
+    if (art) asPrinted.set(art, () => article(annex, printed.get(host)!, '', true));
     if (!art) {
       const c = stripEditorial(host.lines);
       art = { annex: name || 'allegato', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: c.notes };

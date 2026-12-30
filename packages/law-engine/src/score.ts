@@ -1,4 +1,4 @@
-import { officialEdits, parseAkn } from './akn.ts';
+import { asPrinted, officialEdits, parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
 import { addDays, entryIntoForce, type Start } from './dates.ts';
@@ -14,6 +14,8 @@ export interface Unit {
   flagged: boolean; reasons: string[]; diff?: Diff;
   /** The engine changed nothing and only asks a person to look. Such a unit is "exact" when the official text did not change either. */
   onlyDoubt?: boolean;
+  /** Exact also against the official text as the export prints it, before the repairs in the README. */
+  printed?: boolean;
 }
 export interface ActScore { act: string; start: Start; units: Unit[] }
 
@@ -106,7 +108,11 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
     // The official text of the day before already had the edit: matching it proves nothing, and our date is in doubt.
     if (mine && mine === off && canon(old) === off) u.status = 'unproven';
-    else if (mine && mine === off) u.status = 'exact';
+    else if (mine && mine === off) {
+      u.status = 'exact';
+      const o = pickArt(after, g.annex, g.id), bare = o && asPrinted.get(o)?.();
+      u.printed = !bare || canon(bare) === mine;
+    }
     else { u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(mine, off); }
   }
   return { act: act.urn, start, units };
@@ -118,7 +124,7 @@ export function totals(scores: ActScore[]) {
   const all = sum(() => true);
   return {
     acts: scores.length, articles: us.length, articlesExact: us.filter(u => u.status === 'exact').length,
-    edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
+    edits: all, exact: sum(u => u.status === 'exact'), exactAsPrinted: sum(u => u.status === 'exact' && !!u.printed), flagged: sum(u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
     /** Never read, and nothing told a person to look: only the editors' list reveals them. */
     unseen: sum(u => u.status === 'missed' && !u.flagged),
     silent: sum(u => u.status === 'wrong-silent'), unproven: sum(u => u.status === 'unproven'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
