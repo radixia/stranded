@@ -2,6 +2,7 @@ import { applyAll } from './apply.ts';
 import { canon } from './compare.ts';
 import type { Edit } from './directives.ts';
 import type { Article } from './model.ts';
+import type { Quoted } from './shown.ts';
 import { judge, type Unit } from './score.ts';
 
 /** What one act does to one article on one day. */
@@ -18,10 +19,10 @@ export const share = (days: Days, s: Share) => { const k = [s.unit.target, s.uni
 export function settleDays(days: Days) {
   for (const all of days.values()) {
     if (new Set(all.map(s => s.unit.act)).size < 2 || !all.some(s => /^wrong/.test(s.unit.status))) continue;
-    const doubts: string[] = [];
+    const doubts: string[] = [], done: Quoted[] = [];
     let text = all[0]!.from;
-    for (const s of [...all].sort((a, b) => a.order < b.order ? -1 : 1)) { const r = applyAll(text, s.edits); text = r.article; doubts.push(...r.edits.flatMap(e => e.doubts)); }
+    for (const s of [...all].sort((a, b) => a.order < b.order ? -1 : 1)) { const r = applyAll(text, s.edits); text = r.article; done.push(...r.edits); doubts.push(...r.edits.flatMap(e => e.doubts)); }
     if (!text || canon(text) !== canon(all[0]!.official)) continue;
-    for (const s of all) if (/^wrong/.test(s.unit.status)) { delete s.unit.diff; delete s.unit.editorOnly; judge(s.unit, s.before, text, s.official, [...s.unit.reasons, ...doubts]); }
+    for (const s of all) if (/^wrong/.test(s.unit.status)) { delete s.unit.diff; delete s.unit.editorOnly; judge(s.unit, s.before, text, s.official, [...s.unit.reasons, ...doubts], done, all[0]!.from); }
   }
 }

@@ -251,8 +251,17 @@ function heading1(t: string): string {
   if (n(')') === n('(') + 1 && /^[^(].*\)\.?$/.test(t)) t = `(${t}`;
   return t.replace(/^(\(.*\))\.$/, '$1');
 }
-/** Each article as the export prints it, with none of the repairs listed in the README. Used only to report how much they matter. */
-export const asPrinted = new WeakMap<Article, () => Article | undefined>();
+/**
+ * Each article as Normattiva shows it: with the units that only the export forgets, which the site's page has,
+ * and with none of the full stops and brackets levelled above. `newHead`: its heading is marked as new, in the
+ * place Normattiva keeps for headings. Older codes hold theirs in the text, where the full stop outlives the marks.
+ */
+export const asPrinted = new WeakMap<Article, () => { article: Article; newHead: boolean; forgotten: string[] } | undefined>();
+const keepPrinted = (art: Article, h: Host, annex: string) => asPrinted.set(art, () => {
+  const p = article(annex, h.lines, h.head, true);
+  if (p) p.id = art.id;
+  return p && { article: p, newHead: /^\s*\(\(/.test(h.head), forgotten: h.forgotten ?? [] };
+});
 /** One article from its lines, the first of which opens with "Art. N". */
 export function article(annex: string, ls: string[], heading = '', bare = false): Article | undefined {
   const { lines: clean, notes } = stripEditorial(ls, bare);
@@ -267,7 +276,7 @@ export function article(annex: string, ls: string[], heading = '', bare = false)
   if (again && again[0].length === body[0]!.length && normNum(again[1]!) === normNum(m[1]!)) body.shift();
   // Codes print heading and first comma on one line: "(Titolo). 1. Testo".
   const one = annex && !heading && /^(\((?:[^()]|\([^()]*\))*\))\.?\s*(?=(?:\d+\.\s*)?["«]?\p{Lu})/u.exec(body[0] ?? '');
-  if (one && one[0].length < body[0]!.length) body.splice(0, 1, one[1]!, body[0]!.slice(one[0].length));
+  if (one && one[0].length < body[0]!.length) body.splice(0, 1, bare ? one[0].trim() : one[1]!, body[0]!.slice(one[0].length));
   const h = stripEditorial([heading], true).lines.join(' ');
   let made: Article['nodes'] | undefined;
   const tree = () => {
@@ -322,14 +331,13 @@ export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
     docs.push({ name, num, table: !!find(main, 'table'), host: { head: '', lines: ls } });
   }
   const mods = find(act, 'passiveModifications');
-  const printed = new Map([...hosts, ...docs.map(d => d.host)].map(h => [h, [...h.lines]]));
   if (mods) restoreLost([...hosts, ...docs.map(d => d.host)], [...all(mods, 'textualMod')].filter(m => m.attrs.type === 'insertion' && kid(m, 'destination')?.attrs.href?.startsWith('#ins'))
     .map(m => text(kid(m, 'new') ?? m)));
   const skip = (first: string) => { const m = only && ART.exec(first.replace(/^[(\s]+/, '')); return !!m && !only.has(normNum(m[1]!)); };
   for (const h of hosts) {
     if (skip(h.lines[0] ?? '')) continue;
     const art = article('', h.lines, h.head);
-    if (art) { if (h.lost) art.lost = h.lost; if (cutList(art.raw)) art.incomplete = true; asPrinted.set(art, () => article('', printed.get(h)!, h.head, true)); articles.push(art); }
+    if (art) { if (h.lost) art.lost = h.lost; if (cutList(art.raw)) art.incomplete = true; keepPrinted(art, h, ''); articles.push(art); }
   }
   for (const { name, num, table, host } of docs) {
     if (num ? only && !only.has(normNum(num)) : skip(host.lines[0] ?? '')) continue;
@@ -338,11 +346,14 @@ export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
     if (art) {
       // The document's name says which article it is, whatever its first line looks like.
       if (num) art.id = normNum(num);
-      const id = art.id; asPrinted.set(art, () => { const p = article(annex, printed.get(host)!, '', true); if (p) p.id = id; return p; });
+      keepPrinted(art, host, annex);
     }
     if (!art) {
-      const c = stripEditorial(host.lines);
-      art = { annex: num ? annex : name, id: num ? normNum(num) : annexKey(name), label: '', nodes: num ? buildTree(c.lines) : annexNodes(c.lines), raw: c.lines, notes: c.notes, ...(table ? { tables: true } : {}) };
+      const read = (bare: boolean): Article => {
+        const c = stripEditorial(host.lines, bare);
+        return { annex: num ? annex : name, id: num ? normNum(num) : annexKey(name), label: '', nodes: num ? buildTree(c.lines) : annexNodes(c.lines), raw: c.lines, notes: c.notes, ...(table ? { tables: true } : {}) };
+      };
+      art = read(false); asPrinted.set(art, () => ({ article: read(true), newHead: false, forgotten: host.forgotten ?? [] }));
     }
     if (host.lost) art.lost = host.lost;
     articles.push(art);

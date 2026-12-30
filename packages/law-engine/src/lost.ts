@@ -9,7 +9,7 @@ import { normNum } from './structure.ts';
  * unit is known to lie between two marks, and its label says where it fits.
  */
 /** One article: its number, its heading, then its lines. */
-export interface Host { head: string; lines: string[]; lost?: string[] }
+export interface Host { head: string; lines: string[]; lost?: string[]; /** Units put back. */ forgotten?: string[] }
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** What an insertion says, up to its closing mark. */
 const key = (s: string) => { const e = s.indexOf('))', 2); return (e < 0 ? s : s.slice(0, e)).replace(/[\s()]+/g, '').slice(0, 40); };
@@ -150,7 +150,7 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
   const insert = (host: number, at: number, own: string[]) => {
     const h = hosts[host]!;
     lostLog.push({ id: normNum(/\d+(?:[ -]\w+)?(?:\.\d+)?/.exec(h.lines[0] ?? '')?.[0] ?? ''), text: own[0]! });
-    h.lines.splice(at, 0, ...own); origin[host]!.splice(at, 0, ...own.map(() => -1));
+    h.lines.splice(at, 0, ...own); (h.forgotten ??= []).push(...own); origin[host]!.splice(at, 0, ...own.map(() => -1));
   };
   for (const p of pending) {
     const end = marks[p.next] ?? { host: hosts.length - 1, line: Infinity };

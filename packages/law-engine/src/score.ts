@@ -8,6 +8,7 @@ import { addDays, dayAt, lapseDay, type EditDate, type Start, type Turned } from
 import type { Edit } from './directives.ts';
 import { datesOf, lastDayWritten, laterActs } from './later.ts';
 import { editorOnly } from './editor.ts';
+import { asShown, type Quoted } from './shown.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
 import { share, type Days } from './same-day.ts';
@@ -31,12 +32,12 @@ export interface Unit {
   editorOnly?: boolean;
   /** The engine changed nothing and only asks a person to look. */
   onlyDoubt?: boolean;
-  /** Exact also against the official text as the export prints it, before the repairs in the README. */
-  printed?: boolean;
+  /** Right once the marks that Normattiva drops or adds around new text are levelled on both sides. Alone, it does not make a unit exact. */
+  level?: boolean;
   /** The texts compared, only when asked for: they are long. */
   trace?: Trace;
 }
-export interface Trace { title: string; before: string; mine: string; official: string; edits: { edit: Edit; ok: boolean; doubts: string[] }[] }
+export interface Trace { title: string; before: string; /** Clean text, for people to read. */ mine: string; /** The same as Normattiva would show it. */ shown: string; official: string; edits: { edit: Edit; ok: boolean; doubts: string[] }[] }
 export interface ActScore {
   act: string; start: Start; units: Unit[];
   /** Entries of the editors' lists for this act that are not counted here, by reason. */
@@ -231,29 +232,30 @@ export function loader(n: Normattiva, only?: Map<string, Set<string>>): Load {
 }
 const LATER = 'non ancora scaricato', NONE = 'testo ufficiale non disponibile', PAST = 'in vigore dopo la data limite', HOLE = 'testo ufficiale incompleto nell\'esportazione XML';
 const off = (u: Unit, why: string) => { u.status = 'unscorable'; u.reasons = [why]; return u; };
-/** Compare the engine's article with the official one. */
-export function judge(u: Unit, before: Article | undefined, mine: Article | undefined, official: Article | undefined, doubts: string[]) {
+/** The official article as Normattiva shows it, with nothing levelled. */
+const printed = (a: Article | undefined): Article | undefined => a && (asPrinted.get(a)?.()?.article ?? a);
+/** The engine's article as Normattiva would show it. An article that comes out unchanged has no new version, and keeps its marks. */
+const render = (before: Article | undefined, mine: Article | undefined, edits: Quoted[]) => canon(before && canon(mine) === canon(before) ? printed(before) : asShown(before, mine, edits));
+/** Compare the engine's article with the official one, both as Normattiva shows them. `start` is the text the edits begin from. */
+export function judge(u: Unit, before: Article | undefined, mine: Article | undefined, official: Article | undefined, doubts: string[], edits: Quoted[] = [], start = before) {
   // Decided before looking at the result, so that it cannot favour either side.
   if (official?.incomplete) return off(u, HOLE);
   u.reasons = [...new Set(doubts)]; u.flagged = u.reasons.length > 0;
-  const m = canon(mine), o = canon(official);
-  if (m && m === o) {
-    u.status = canon(before) === o ? 'unproven' : 'exact';
-    const bare = official && asPrinted.get(official)?.();
-    u.printed = !bare || canon(bare) === m;
-  }
+  const m = canon(mine), o = canon(official), was = canon(before), shown = render(start, mine, edits), seen = canon(printed(official));
+  if (m && m === o && was !== o) u.level = true;
+  if (m && shown === seen) u.status = was === o ? 'unproven' : 'exact';
   else {
-    u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(m, o);
-    if (editorOnly(canon(before), m, o)) u.editorOnly = true;
+    u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(shown, seen);
+    if (editorOnly(was, m, o)) u.editorOnly = true;
   }
   return u;
 }
 
 /** Keep the texts behind a unit, in place of a second reading elsewhere. */
-type Keep = (u: Unit, after: Text, before: Article | undefined, mine: Article | undefined, edits: Trace['edits']) => void;
+type Keep = (u: Unit, after: Text, before: Article | undefined, mine: Article | undefined, edits: Trace['edits'], quoted?: Quoted[]) => void;
 export async function scoreAct(n: Normattiva, key: ActKey, texts = false, days?: Days): Promise<ActScore> {
-  const keep: Keep = (u, after, before, mine, edits) => {
-    if (texts && typeof after !== 'string') u.trace = { title: after.title, before: canon(before), mine: canon(mine), official: canon(pickArt(after, u.annex, u.article)), edits };
+  const keep: Keep = (u, after, before, mine, edits, quoted = edits) => {
+    if (texts && typeof after !== 'string') u.trace = { title: after.title, before: canon(before), mine: canon(mine), shown: render(before, mine, quoted), official: canon(printed(pickArt(after, u.annex, u.article))), edits };
   };
   const { act, start, groups, left, doubted } = await planned(n, key);
   const law = conversionOf(act), units: Unit[] = [], ids = new Map<string, Set<string>>();
@@ -292,7 +294,7 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false, days?:
     if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
     const from = source(before, g.book, g.id), r = applyAll(from.article, g.edits); keep(u, after, from.article, r.article, r.edits);
     const official = pickArt(after, g.annex, g.id);
-    judge(u, b, r.article, official, [...from.doubts, ...r.edits.flatMap(x => x.doubts)]);
+    judge(u, b, r.article, official, [...from.doubts, ...r.edits.flatMap(x => x.doubts)], r.edits, from.article);
     if (days && !whole && g.first === g.last) share(days, { unit: u, order: `${key.gu} ${key.code}`, from: from.article, before: b, official, edits: g.edits });
   }
   // An edit may have to be carried into an act whose units were already looked at.
@@ -340,6 +342,12 @@ async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: S
   return { day, dl, dlXml, base, prev, next, done, map, doubted: doubtsBy(now?.raw ?? []) };
 }
 
+/** What a conversion writes into another law: edits the decree-law had not made in the same words, and units the conversion law adds to its quotations. */
+function quotedBy(log: Trace['edits'], t: Turn, decree: Quoted[]): Quoted[] {
+  const key = (e: Edit) => JSON.stringify([e.path, e.op]), was = new Set(t.was.map(key)), from = new Set(t.now.map(e => e.from.article));
+  return [...log.filter(l => !was.has(key(l.edit))).map(l => ({ ...l, again: t.was.length > 0 })),
+    ...decree.filter(l => from.has((l.edit as Edit).article ?? '') && (l.edit.op?.t === 'insertUnit' && l.edit.op.kind !== 'article' || l.edit.op?.t === 'replaceUnit' && l.edit.op.units[0]!.kind !== 'article'))];
+}
 type Tried = Trace['edits'];
 /** The article after the conversion, from the text in force the day before, with what is not certain. */
 function onEve(t: Turn & { undo: { e: Edit; day: string }[] }, undone: Tried, made: Tried, alone: Article | undefined, now: Article | undefined, mine: Article | undefined, seen: Article | undefined): { article?: Article; doubts: string[] } {
@@ -388,7 +396,7 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     const was = pickArt(prev as Act, '', id);
     trace(u, next, was, mine.length ? pickArt(done.act, '', id) : was, mine);
     if (!mine.length) { unread(u, doubt); u.moved = canon(pickArt(prev as Act, '', id)) !== canon(pickArt(next, '', id)); continue; }
-    judge(u, pickArt(prev as Act, '', id), pickArt(done.act, '', id), pickArt(next, '', id), mine.flatMap(l => l.doubts));
+    judge(u, pickArt(prev as Act, '', id), pickArt(done.act, '', id), pickArt(next, '', id), mine.flatMap(l => l.doubts), mine);
   }
   // 2. Other laws. The decree-law's own list says what came with the conversion.
   const third = new Map<string, { urn: string; annex: string; id: string; count: number }>();
@@ -443,8 +451,9 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     const o = pickArt(after, g.annex, g.id);
     // Nothing listed, nothing changed, nothing expected: not an edit.
     if (!g.count && canon(mine) === canon(o) && canon(o) === canon(was)) continue;
-    trace(u, after, now, mine, log);
-    judge(u, was, mine, o, doubts); keep();
+    const quoted = quotedBy(log, t, done?.log ?? []);
+    trace(u, after, now, mine, log, quoted);
+    judge(u, was, mine, o, doubts, quoted, now); keep();
   }
   recheck(units.filter(u => u.kind === 'conversion'), doubted);
 }
@@ -502,18 +511,18 @@ export async function needs(n: Normattiva, key: ActKey): Promise<{ urn: string; 
 }
 
 /** One line for each thing that counts: an article's edits, or the repeal of a whole act. */
-function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['status']; flagged: boolean; editorOnly: boolean; printed: boolean; kind: Unit['kind'] }[] {
+function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['status']; flagged: boolean; editorOnly: boolean; level: boolean; kind: Unit['kind'] }[] {
   const out: ReturnType<typeof weigh> = [], acts = new Map<string, Unit[]>();
   for (const s of scores) for (const u of s.units) {
     if (u.kind === 'lapse') continue;
     if (u.whole) { const k = `${u.act}|${u.target}`; acts.set(k, [...(acts.get(k) ?? []), u]); if (!u.ordered) continue; }
-    out.push({ w: u.ordered, listed: u.listed, status: u.status, flagged: u.flagged, editorOnly: !!u.editorOnly, printed: !!u.printed, kind: u.kind });
+    out.push({ w: u.ordered, listed: u.listed, status: u.status, flagged: u.flagged, editorOnly: !!u.editorOnly, level: !!u.level, kind: u.kind });
   }
   for (const us of acts.values()) {
     const seen = us.filter(u => u.status !== 'unscorable'), has = (s: Unit['status']) => seen.some(u => u.status === s);
     // Exact only if every article is; one silent error makes the whole repeal a silent error.
     const status = !seen.length ? 'unscorable' : has('wrong-silent') ? 'wrong-silent' : has('missed') ? 'missed' : has('wrong-flagged') ? 'wrong-flagged' : has('unproven') ? 'unproven' : 'exact';
-    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.length > 0 && !seen.some(u => (u.status === 'missed' || u.status === 'wrong-silent') && !u.flagged) && seen.some(u => u.flagged), editorOnly: false, printed: seen.every(u => !!u.printed), kind: 'edit' });
+    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.length > 0 && !seen.some(u => (u.status === 'missed' || u.status === 'wrong-silent') && !u.flagged) && seen.some(u => u.flagged), editorOnly: false, level: seen.some(u => u.level) && seen.every(u => u.level || u.status === 'unproven'), kind: 'edit' });
   }
   return out;
 }
@@ -530,7 +539,11 @@ export function totals(scores: ActScore[]) {
   const part = (k: Unit['kind']) => ({ edits: sum(in_, u => u.kind === k), exact: sum(in_, u => u.kind === k && u.status === 'exact'), silent: sum(in_, u => u.kind === k && u.status === 'wrong-silent') });
   return {
     acts: scores.length, articles: arts.length, articlesExact: arts.filter(u => u.status === 'exact').length,
-    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), exactAsPrinted: sum(in_, u => u.status === 'exact' && u.printed), flagged: sum(in_, u => u.flagged && u.status !== 'exact'),
+    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.flagged && u.status !== 'exact'),
+    /** Right once Normattiva's marks around new text are levelled on both sides. A secondary figure. */
+    level: sum(in_, u => u.level),
+    /** Wrong, silent, and only in such marks. Inside `silent`. */
+    silentMarks: sum(in_, u => u.level && u.status === 'wrong-silent'),
     /** Never read, and nothing told a person to look: only the editors' list reveals them. */
     unseen: sum(in_, u => u.status === 'missed' && !u.flagged),
     silent: sum(in_, u => u.status === 'wrong-silent'), exactButFlagged: sum(in_, u => u.status === 'exact' && u.flagged),
