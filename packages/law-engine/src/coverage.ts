@@ -202,7 +202,7 @@ export function secondLook(act: Act, edits: Edit[]): Finding[] {
   cites.learn(act.title);
   for (const a of act.articles) if (!a.annex) look(act, a, edits.filter(e => e.from.article === a.id), cites, out);
   // What the reader itself already doubts needs no second doubt.
-  return out.filter(f => !edits.some(e => e.doubts.length && e.from.article === f.from.article && e.target?.urn === f.target?.urn && e.article === f.article));
+  return out.filter(f => !edits.some(e => e.doubts.length && e.from.article === f.from.article && e.target?.urn === f.target?.urn && (e.article === f.article || !e.op && e.clause.includes(f.text.slice(-50).trim()))));
 }
 
 function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Finding[]) {

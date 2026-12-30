@@ -533,6 +533,8 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
           put(path, full, c0, { t: 'replaceUnit', units: [{ kind: 'article', num: named[0]! }], text: `Art. ${named[0]}. ${text}`, untitled: true }, [...doubts, 'il testo nuovo non riporta la rubrica'], named[0]);
           return { used, next: [{ ...c0, article: named[0] }] };
         }
+        // "all'articolo 18 e' premessa la seguente partizione: «Capo III. ...»": no article changes, those after it move.
+        if (how === 'insert' && !block && BLOCK.test(raw)) { put(path, full, { ...c0, article: undefined }, undefined, [...doubts, 'nuova partizione: gli articoli che seguono vi rientrano']); return { used, next: where.map(x => x.c) }; }
         for (const x of where) put(path, full, { ...x.c, path: [] }, undefined, [...doubts, ...(block ? outside(block.p) : ['articoli nuovi non leggibili'])], how === 'insert' ? undefined : x.c.article);
         return { used, next: where.map(x => x.c) };
       }

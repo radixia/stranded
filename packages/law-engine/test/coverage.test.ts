@@ -64,3 +64,7 @@ test('edits that follow a quotation never closed are doubted', () => {
   const all = readAll(act("1. Alla legge 5 marzo 1999, n. 901, sono apportate le seguenti modificazioni:\na) all'articolo 3, dopo il comma 1 e' inserito il seguente: «1-bis. Il comune provvede.\nb) all'articolo 5, comma 1, le parole «dieci» sono sostituite dalle seguenti: «venti»."));
   assert.ok(all.length > 1 && all.every(e => e.doubts.length > 0), JSON.stringify(all));
 });
+test('a new chapter heading alone concerns the articles after it, not the text of the one named', () => {
+  const all = readAll(act("1. Alla legge 5 marzo 1999, n. 901, sono apportate le seguenti modificazioni:\na) all'articolo 3 e' premessa la seguente partizione: «Capo II. Disposizioni finali».\nb) all'articolo 5, comma 1, le parole «dieci» sono sostituite dalle seguenti: «venti»."));
+  assert.deepEqual(all.map(e => [e.article, e.op?.t, e.doubts[0]]), [[undefined, undefined, 'nuova partizione: gli articoli che seguono vi rientrano'], ['5', 'replaceWords', undefined]]);
+});
