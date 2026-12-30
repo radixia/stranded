@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { configure, roadmapSettings } from '../config.js'
 import { git, head } from '../git.js'
-import { discard, environment, temp } from '../process.js'
+import { discard, environment, StepError, temp } from '../process.js'
 import { Engine, type Worker } from '../roadmap/engine.js'
 import { readRoadmap, specFile } from '../roadmap/model.js'
 import type { Change } from './history.js'
@@ -61,7 +61,7 @@ export async function rehearse(source: string, folder: string, out: string, feat
     await git(source, 'diff', '--binary', '--full-index', '-M', '--output=' + patch, change.commit + '^1', change.commit, '--', ...product(s))
     // The versions a three-way patch refers to are in the source repository only.
     await raw(cwd, ['apply', '--3way', '--whitespace=nowarn', patch], { GIT_ALTERNATE_OBJECT_DIRECTORIES: objects }).catch((error: Error) => {
-      if (/^error: /m.test(error.message)) throw Error('Agent stopped: ' + error.message.slice(-1000))
+      if (/^error: /m.test(error.message)) throw new StepError('Agent stopped: ' + error.message.slice(-1000), { kind: 'stopped' })
     })
     await settle(cwd, id)
     return { output: '', usage }

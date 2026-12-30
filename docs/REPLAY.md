@@ -56,6 +56,8 @@ npm --prefix .harness run replay -- prepare --repo ../product --from 2026-01-01 
 
 The specifications are **drafts**. They hold the original message, without links and references, the public names and the files a change adds or moves. Lines that quote a hidden test are left out. A person completes each draft without copying from the tests, removes the draft line and commits. `replay -- check ../builders` lists the remaining drafts. A person still approves every specification when the roadmap starts.
 
+The builders' folder has no PRD or ADRs, so the builders start the run with `--skip-planning`. The report of the run says so.
+
 ## 3. Optional: rehearse the joining
 
 ```sh
