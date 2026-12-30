@@ -70,7 +70,7 @@ const N1 = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
 const PREP = `(?:al |alla |allo |all'|ai |agli |alle |nel |nella |nello |nell'|nei |nelle |negli )`;
 const OF = `(?:del |della |dello |dell')`;
 const ITEM = [
-  `(?<cap>capovers[oi])(?: (?<capn>(?:(?:comma|lettera|numero|articolo|art\\.) )?(?:${LET}\\)|${N1}\\)?)))?`,
+  `(?<ocap>${O}) capoverso`, `(?<cap>capovers[oi])(?: (?<capn>(?:(?:comma|lettera|numero|articolo|art\\.) )?(?:${LET}\\)|${N1}\\)?)))?`,
   `articolo (?<art>${NUM})`, `comma (?<com>${NUM})`, `(?<como>${O}) comma`, `lettera (?<let>${LET})\\)`,
   `numero (?<num>${N1})\\)`, `(?<per>${O}) periodo`, `(?<ali>alinea|parte introduttiva)`, `(?<rub>rubrica)`,
 ].join('|');
@@ -103,7 +103,9 @@ function head(t: string): { steps: Step[]; quoted?: Step[]; article?: string; re
   for (let re = FIRST; ; re = NEXT) {
     const m = re.exec(rest); if (!m) break;
     const g = m.groups!;
-    if (g.cap) quoted = g.capn ? [label(g.capn)] : [];
+    // "al secondo capoverso": a paragraph without a number, inside the text quoted.
+    if (g.ocap) quoted = [{ kind: 'comma', num: ordinal(g.ocap) }];
+    else if (g.cap) quoted = g.capn ? [label(g.capn)] : [];
     else if (g.art && !quoted) article = normNum(g.art);
     else {
       const s: Step = g.art ? { kind: 'article', num: normNum(g.art) } : g.com ? { kind: 'comma', num: normNum(g.com) } : g.como ? { kind: 'comma', num: ordinal(g.como) }
@@ -251,7 +253,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
       spots = spots.filter((w, i) => spots.findIndex(x => JSON.stringify(x) === JSON.stringify(w)) === i).slice(0, 3);
       let at = h.steps.length || h.quoted ? spots : spots.flatMap(w => w.inner ? [w, { path: w.path }] : [w]);
       if (cap) {
-        rest = rest.replace(new RegExp(`(?:l'|il |i )?capovers[oi] ((?:(?:comma|lettera|numero) )?(?:${LET}\\)|${N1}\\)?))(?: e (${LET}\\)|${N1}\\)?))?`, 'gi'), (_, a: string, b?: string) => {
+        rest = rest.replace(new RegExp(`^(\\s*(?:il |l'|dopo (?:il |l'))?${O}) capoverso(?! \\d)`, 'i'), '$1 comma').replace(new RegExp(`(?:l'|il |i )?capovers[oi] ((?:(?:comma|lettera|numero) )?(?:${LET}\\)|${N1}\\)?))(?: e (${LET}\\)|${N1}\\)?))?`, 'gi'), (_, a: string, b?: string) => {
           const x = label(a), y = b ? label(b) : undefined, two = !!y;
           const w = x.kind === 'letter' ? two ? 'le lettere' : 'la lettera' : x.kind === 'number' ? two ? 'i numeri' : 'il numero' : two ? 'i commi' : 'il comma';
           const p = x.kind === 'comma' ? '' : ')';
@@ -429,6 +431,21 @@ export interface Converted {
   log: { edit: Edit; ok: boolean; doubts: string[] }[];
   before: Map<string, Article>;
 }
+/** Quotation marks that do not match up. */
+const unpaired = (x: Article | undefined) => { const t = x ? linesOf(x.nodes).join(' ') : '', c = (r: RegExp) => t.match(r)?.length ?? 0; return c(/"/g) % 2 > 0 || c(/«/g) !== c(/»/g); };
+/**
+ * Between «...» the annex prints the decree-law's own « and » as straight marks.
+ * One without its fellow in the new text is the other half of a mark that stays.
+ */
+function decreeMarks(text: string): string {
+  const open: number[] = [], lone = new Map<number, string>();
+  for (const { index: i } of text.matchAll(/"/g)) {
+    const opens = i + 1 < text.length && !/[\s;:,.)]/.test(text[i + 1]!) && (!i || /[\s(:'\u2060]/.test(text[i - 1]!));
+    if (opens) open.push(i); else if (open.length) open.pop(); else lone.set(i, '»');
+  }
+  for (const i of open) lone.set(i, '«');
+  return text.replace(/"/g, (c, i: number) => lone.get(i) ?? c);
+}
 /** Apply a conversion to the decree-law as first published. */
 export function convert(decree: Act, edits: DecreeEdit[]): Converted {
   const act = clone(decree), log: Converted['log'] = [], before = new Map<string, Article>(), touched = new Set<string>();
@@ -465,7 +482,12 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
       act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
     const a = get(id)!;
     // Try each reading of the place on a copy. Two that both work are a doubt.
-    const tries = at.map(p => { const { op: o, w } = placed(op, p), c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, o) : alinea(o) ? newAlinea(c, w.path, o.text) : applyOp(c, w.path, o) }; });
+    const tried = (op: Op, p: DecreeEdit['at'][number]) => { const { op: o, w } = placed(op, p), c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, o) : alinea(o) ? newAlinea(c, w.path, o.text) : applyOp(c, w.path, o) }; };
+    const other = 'text' in op && !unpaired(a) ? { ...op, text: decreeMarks(op.text) } as Op : op;
+    const tries = at.map(p => {
+      const x = tried(op, p); if (!x.r.ok || other === op || !unpaired(x.c)) return x;
+      const y = tried(other, p); return y.r.ok && !unpaired(y.c) ? { ...y, r: { ok: true, doubts: [...y.r.doubts, 'virgolette del testo nuovo scritte come quelle del decreto-legge'] } } : x;
+    });
     const good = tries.filter(x => x.r.ok);
     // Words that occur once need no finer place: look in the units around the one named.
     if (!good.length && op && (op.t === 'replaceWords' || op.t === 'insertWords')) {
@@ -481,8 +503,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     put(best ? { ok: true, doubts: [...best.r.doubts, ...(texts.size > 1 ? ['posizione letta in due modi'] : [])] } : tries[0]!.r);
   }
   // Marks left open by a change would cut the law quoted after them.
-  const open = (x: Article | undefined) => { const t = x ? linesOf(x.nodes).join(' ') : '', c = (r: RegExp) => t.match(r)?.length ?? 0; return c(/"/g) % 2 > 0 || c(/«/g) !== c(/»/g); };
-  for (const id of touched) if (before.has(id) && open(get(id)) && !open(before.get(id))) log.push({ edit: { id: 'conv:marks', from: { article: 'Allegato', path: '' }, clause: '', article: id, path: [], doubts: [] }, ok: true, doubts: ['virgolette non bilanciate nel testo convertito'] });
+  for (const id of touched) if (before.has(id) && unpaired(get(id)) && !unpaired(before.get(id))) log.push({ edit: { id: 'conv:marks', from: { article: 'Allegato', path: '' }, clause: '', article: id, path: [], doubts: [] }, ok: true, doubts: ['virgolette non bilanciate nel testo convertito'] });
   for (const id of touched) { const a = get(id); if (a) { settle(a.nodes); a.raw = linesOf(a.nodes).filter(l => !/^(?:\S+ )?\[\w+ ABROGATO\]$/.test(l)); } }
   return { act, log, before };
 }

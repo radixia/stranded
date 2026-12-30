@@ -1,7 +1,8 @@
 /**
  * Three versions of one text: `base`, what one hand made of it (`a`) and what
  * another did (`b`). Both sets of changes are kept, word by word. Where the two
- * touch the same words `a` wins, and `clash` holds what `b` had there.
+ * touch the same words `a` wins, and `clash` holds what `b` had there. Words both
+ * add at one place are all kept, and told in `clash` too.
  */
 export interface Merged { text: string; clash: string[] }
 interface Hunk { i0: number; i1: number; j0: number; j1: number }
@@ -35,7 +36,14 @@ export function merge(base: string, a: string, b: string): Merged {
   if (base === b) return { text: a, clash: [] };
   const o = words(base), x = words(a), y = words(b), ha = hunks(o, x), hb = hunks(o, y), clash: string[] = [];
   const out: string[] = []; let at = 0, p = 0, q = 0;
-  const copy = (to: number) => { for (; at < to; at++) out.push(o[at]!); };
+  // What nobody changed is taken as `b` spaces it.
+  const same = [...o]; let d = 0, h = 0;
+  for (let i = 0; i < o.length; i++) {
+    while (h < hb.length && hb[h]!.i1 <= i) { d = hb[h]!.j1 - hb[h]!.i1; h++; }
+    if (h < hb.length && hb[h]!.i0 <= i) continue;
+    same[i] = y[i + d]!;
+  }
+  const copy = (to: number) => { for (; at < to; at++) out.push(same[at]!); };
   const put = (h: Hunk, w: string[]) => { copy(h.i0); out.push(...w.slice(h.j0, h.j1)); at = Math.max(at, h.i1); };
   while (p < ha.length || q < hb.length) {
     const f = ha[p], g = hb[q];
@@ -57,10 +65,12 @@ export function merge(base: string, a: string, b: string): Merged {
     if (bare(ta) === bare(tb)) out.push(...tb);
     else if (small) out.push(...ta);
     else if (apart) { const [u, uw, v, vw] = f.i1 <= g.i0 && !(f.i0 === g.i0 && g.i1 === g.i0) ? [f, x, g, y] as const : [g, y, f, x] as const; out.push(...uw.slice(u.j0, u.j1), ...vw.slice(v.j0, v.j1)); }
+    // Both add words at one place: nothing is lost, only the order is unsure. At the end of the text the later words go last.
+    else if (lo === hi) { clash.push(tb.join('').trim()); out.push(...(/\p{L}/u.test(o.slice(hi).join('')) ? [...ta, ...tb] : [...tb, ...ta])); }
     else { clash.push(tb.join('').trim()); out.push(...ta); }
   }
   copy(o.length);
-  // A word taken from the end of a text brings no space with it.
-  const text = out.reduce((s, w) => s && /[\p{L}\p{N}]$/u.test(s) && /^[\p{L}\p{N}]/u.test(w) ? `${s} ${w}` : s + w, '');
+  // A word taken from the end of a text brings no space with it, and two full stops that meet are one.
+  const text = out.filter((w, i) => !(i && key(w) === '.' && key(out[i - 1]!) === '.' && !/\.\s*\./.test(x.join('') + y.join('')))).reduce((s, w) => s && /[\p{L}\p{N}]$/u.test(s) && /^[\p{L}\p{N}]/u.test(w) ? `${s} ${w}` : s + w, '');
   return { text: text.trim(), clash };
 }
