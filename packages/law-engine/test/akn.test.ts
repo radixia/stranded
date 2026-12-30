@@ -66,3 +66,8 @@ test('a reference to be understood otherwise changes no text, and says so', () =
   const edits = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [article('1', ["1. Ogni riferimento al Ministero dei ponti contenuto nella legge 1 marzo 2010, n. 99, deve intendersi riferito al Ministero delle strade."])] });
   assert.ok(edits.every(e => e.doubts.length > 0), JSON.stringify(edits));
 });
+test('a mark printed twice in the text in force is a doubt, an abbreviation before a stop is not', () => {
+  const by = (law: string) => amend([law], [`1. ${ON} al comma 1, la parola: «dieci» e' sostituita dalla seguente: «venti».`]).doubts.join();
+  assert.match(by("1. Il gestore,, sentito il comune, versa dieci euro."), /punteggiatura doppia nel testo: «Il gestore,,»/);
+  assert.equal(by("1. Il gestore versa dieci euro alla Alfa S.p.A.. Il comune controlla."), '');
+});

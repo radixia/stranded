@@ -74,10 +74,23 @@ function disorder(a: Article): Set<string> {
   return out;
 }
 
-/** Is the numbering that comes out still in order where it was before? */
+/** Marks printed twice, ".." or ",,": the site mends them, or adds words lost between them, when it prints the next version. */
+const TWICE = /(?<!\.)(?<!\p{L}\.\p{L}{1,3})\.\.(?!\.)|,\s?,|;\s?;|;\.(?!\S)/u;
+function twice(ns: Node[]): string | undefined {
+  for (const n of ns) {
+    for (const t of [n.text, n.tail ?? '']) { const m = TWICE.exec(t); if (m) return t.slice(Math.max(0, m.index - 40), m.index + 2).trim(); }
+    // The label's own stop printed again: "14.. Ferma restando".
+    if (n.num && /^\.\s/.test(n.text)) return `${n.num}..`;
+    const below = twice(n.kids); if (below) return below;
+  }
+  return undefined;
+}
+
+/** Is the numbering that comes out still in order where it was before, and the text without marks printed twice? */
 export function resultDoubts(before: Article | undefined, after: Article | undefined): string[] {
   if (!before || !after) return [];
   const out: string[] = [], was = disorder(before);
   for (const d of disorder(after)) if (!was.has(d)) out.push(`numerazione dopo la modifica: ${d}`);
+  const odd = twice(after.nodes); if (odd) out.push(`punteggiatura doppia nel testo: «${odd}»`);
   return out;
 }
