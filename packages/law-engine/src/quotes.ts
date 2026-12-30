@@ -20,6 +20,7 @@ const AFTER_CLOSE = /^\s*(?:[;.,]?\s*(?:\n|$)|(?:,? ?(?:e'|è|sono) (?:sostituit
  * never closed, ends where the instruction plainly goes on, and is reported in `bad`.
  */
 export function mask(src: string): Masked {
+  src = src.replace(/‹‹/g, '«').replace(/››/g, '»'); // printed as two single marks
   const quotes: string[] = [], bad = new Set<number>();
   let text = '', i = 0, ended = -1, printed = 0;
   const take = (from: number, to: number, ok: boolean) => {

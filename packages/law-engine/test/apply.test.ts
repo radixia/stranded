@@ -46,6 +46,7 @@ test('headings of new articles, as drafters print them', () => {
   assert.equal(canon(readArticles('Art. 5-bis. (Registro. - 1. Testo.', '')[0]), '(Registro 1. Testo.');
 });
 test('quotes of different kinds do not swallow each other', () => {
+  assert.deepEqual(mask('il comma e\' sostituito: ‹‹uno››; la parola: «due»').quotes, ['uno', 'due']);
   assert.deepEqual(mask('le parole: "uno" sono sostituite da: \u00abdue "tre"\u00bb').quotes, ['uno', 'due "tre"']);
 });
 test('an item of a list keeps the mark of the item it replaces', () => {
