@@ -2,8 +2,8 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 const out = '.data/page'; mkdirSync(`${out}/engine`, { recursive: true });
-for (const f of ['directives', 'apply', 'structure', 'compare', 'cite', 'quotes', 'model', 'dates', 'novella', 'places', 'checks', 'impact/approval'])
-  writeFileSync(`${out}/engine/${f.replace('impact/', '')}.js`, stripTypeScriptTypes(readFileSync(`src/${f}.ts`, 'utf8')).replace(/from '\.\/(\w+)\.ts'/g, "from './$1.js'"));
+for (const f of ['directives', 'apply', 'structure', 'compare', 'cite', 'quotes', 'model', 'dates', 'novella', 'places', 'checks', 'annex', 'annex-read', 'annex-rules', 'impact/approval'])
+  writeFileSync(`${out}/engine/${f.replace('impact/', '')}.js`, stripTypeScriptTypes(readFileSync(`src/${f}.ts`, 'utf8')).replace(/from '\.\/([\w-]+)\.ts'/g, "from './$1.js'"));
 copyFileSync('page/index.html', `${out}/index.html`);
 const t: Record<string, number> = {}, why: Record<string, number> = {}, acts: { id: string; pack?: number }[] = [];
 for (const f of readdirSync(out)) if (/^part-\d+\.json$/.test(f)) {

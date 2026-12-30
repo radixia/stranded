@@ -175,7 +175,7 @@ export async function changesOf(act: Act, before: (urn: string, annex: string, a
     const days = [...new Set(edits.map(e => e.effective && e.effective > day ? e.effective : info.start))].sort(), start = days[0]!;
     const doubts: string[] = [];
     if (days.length > 1) doubts.push(`decorrenze diverse nello stesso articolo: ${days.join(', ')}`);
-    const old = await before(urn, annex, article!, day < start ? day : start, start);
+    const old = await before(urn, annex || target!.book || '', article!, day < start ? day : start, start);
     let touches: Touch[] = [], after: Article | undefined, log: LawChange['edits'], kind: LawChange['kind'] = 'modifica';
     if (old === 'unknown') {
       doubts.push('testo precedente non disponibile: la modifica è descritta dalla sola istruzione');

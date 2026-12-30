@@ -1,3 +1,4 @@
+import { findAnnex, findArticle, isAnnexKey, looseKey } from './annex.ts';
 import { asPrinted, officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
@@ -41,9 +42,15 @@ export interface ActScore {
 
 export const pickArt = (a: Act | undefined, annex: string, id: string): Article | undefined => {
   if (!a) return undefined;
-  const c = a.articles.filter(x => x.id === id);
-  return c.find(x => annex ? x.annex.toUpperCase().startsWith(annex.toUpperCase()) : !x.annex) ?? (c.length === 1 ? c[0] : undefined);
+  return isAnnexKey(id) ? findAnnex(a.articles, id).article : findArticle(a.articles, annex, id).article;
 };
+
+/** The text an edit starts from, chosen from the instruction alone: the editors' list only says what to compare it with. */
+function source(a: Act | string, book: string, id: string): { article?: Article; doubts: string[] } {
+  if (typeof a === 'string') return { doubts: [] };
+  const f = isAnnexKey(id) ? findAnnex(a.articles, id) : findArticle(a.articles, book, id);
+  return { ...(f.article ? { article: f.article } : {}), doubts: f.doubt && !f.doubt.startsWith('allegato non trovato') ? [f.doubt] : [] };
+}
 
 /** The edits in one editors' note: one for each "(con l'art. ...)", sorted by what it says. */
 export interface Note { edits: number; whole: boolean; pointer: number; provision: number; sameRepeal: number; converted: boolean; onDecree: boolean }
@@ -100,6 +107,8 @@ export interface Group {
   whole?: boolean;
   /** First day any of these edits applies, and the first day all do. */
   first: string; last: string;
+  /** The code or annex the instruction itself names, whatever the editors say. */
+  book: string;
 }
 export interface Plan { act: Act; start: Start; groups: Group[]; left: Left; /** First doubt the engine raised about each act it could name. */ doubted: Map<string, string> }
 /** On publication day there is no editors' list, so a miss is flagged only if the engine itself doubted something about that act. */
@@ -117,7 +126,7 @@ export function plan(xml: string, published: string): Plan {
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
     const k = `${sameAct(urn)}|${id}`;
-    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base });
+    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base, book: '' });
     g.annex ||= annex;
     return g;
   };
@@ -132,14 +141,17 @@ export function plan(xml: string, published: string): Plan {
     g.ordered += o.n.edits; g.whole ||= o.n.whole;
   }
   const edits = readEdits(act);
-  for (const e of edits) if (e.op?.t === 'repealAct' || e.everywhere) {
+  for (const e of edits) if (e.op?.t === 'repealAct' && !e.article || e.everywhere) {
     const hit = [...groups.values()].filter(g => e.target && sameAct(g.urn) === sameAct(e.target.urn));
     for (const g of hit) g.edits.push({ ...e, article: g.id });
   }
   for (const e of edits) if (e.target && e.article && !(law && sameAct(e.target.urn) === sameAct(law.urn))) {
     // A mere doubt on an article nobody lists is no edit: counting it would add easy "exact" units.
-    if (!e.op && !groups.has(`${sameAct(e.target.urn)}|${e.article}`)) continue;
-    at(e.target.urn, e.target.annex, e.article).edits.push(e);
+    // An annex can be named more or less fully: "tabella A, parte III" for a document called "Tabella A".
+    const id = e.place ? looseKey(e.article, e.place, [...groups.values()].filter(g => sameAct(g.urn) === sameAct(e.target!.urn)).map(g => g.id)) : e.article;
+    if (!e.op && !groups.has(`${sameAct(e.target.urn)}|${id}`)) continue;
+    const g = at(e.target.urn, e.target.annex, id);
+    g.edits.push(e); g.book ||= e.target.annex || e.target.book || '';
   }
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
@@ -216,8 +228,8 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
     const b = before === 'missing' ? undefined : pickArt(before, g.annex, g.id);
     if (!g.edits.length) { keep(u, after, b, b, []); unread(u, doubted.get(sameAct(g.urn))); u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
     if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
-    const r = applyAll(b, g.edits); keep(u, after, b, r.article, r.edits);
-    judge(u, b, r.article, pickArt(after, g.annex, g.id), r.edits.flatMap(x => x.doubts));
+    const from = source(before, g.book, g.id), r = applyAll(from.article, g.edits); keep(u, after, from.article, r.article, r.edits);
+    judge(u, b, r.article, pickArt(after, g.annex, g.id), [...from.doubts, ...r.edits.flatMap(x => x.doubts)]);
   }
   if (law) await scoreConversion(n, act, law, start, await n.original(key), load, units, left, keep);
   else if (decree && !turned) await scoreLapse(n, act, load, units);
@@ -310,7 +322,9 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     if (yesterday === 'later' || after === 'later') { off(u, LATER); keep(); continue; }
     if (after === 'missing') { off(u, NONE); keep(); continue; }
     if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; const w = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id); trace(u, after, w, w, []); unread(u, doubted.get(sameAct(g.urn))); u.moved = yesterday === 'missing' || canon(pickArt(yesterday, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); keep(); continue; }
-    const now = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id), doubts = [...t.doubts];
+    const named = [...t.now, ...t.undo.map(x => x.e)].map(e => e.target?.annex || e.target?.book || '').find(Boolean) ?? '';
+    const begin = source(yesterday, named, g.id), now = begin.article, doubts = [...t.doubts, ...begin.doubts];
+    const was = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id);
     let mine = now, log: Trace['edits'] = [];
     if (t.now.length && t.now.every(e => !e.op)) u.onlyDoubt = true;
     if (t.altered) {
@@ -319,7 +333,7 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
       if (days.length) {
         const b = await load(g.urn, addDays(days[0]!, -1)), o = await load(g.urn, days[days.length - 1]!);
         if (b === 'later' || o === 'later') { off(u, LATER); keep(); continue; }
-        from = b === 'missing' ? undefined : pickArt(b, g.annex, g.id);
+        from = source(b, named, g.id).article;
         const r = applyAll(from, t.now); log = r.edits; doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article;
         // Did another act change the article in between?
         // Compare with what the undone edits alone would have left, then with the official text of their day.
@@ -333,9 +347,9 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     }
     const o = pickArt(after, g.annex, g.id);
     // Nothing listed, nothing changed, nothing expected: not an edit.
-    if (!g.count && canon(mine) === canon(o) && canon(o) === canon(now)) continue;
+    if (!g.count && canon(mine) === canon(o) && canon(o) === canon(was)) continue;
     trace(u, after, now, mine, log);
-    judge(u, now, mine, o, doubts); keep();
+    judge(u, was, mine, o, doubts); keep();
   }
 }
 

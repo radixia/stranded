@@ -1,4 +1,6 @@
-import { Citations, type ActRef } from './cite.ts';
+import { mergeAnnex } from './annex-read.ts';
+import type { Slot } from './annex.ts';
+import { Citations, refOf, type ActRef } from './cite.ts';
 import { clauseDate, readDate } from './dates.ts';
 import type { Act, Article, Node } from './model.ts';
 import { articleIds, withHeads } from './novella.ts';
@@ -8,7 +10,7 @@ import { buildTree, labelOf } from './structure.ts';
 
 export type UnitKind = 'article' | 'rubric' | 'alinea' | 'comma' | 'letter' | 'number' | 'sub' | 'period';
 /** One step of a location. `num` is a label, or an ordinal "#1", "#-1" (last). */
-export interface Step { kind: UnitKind; num: string }
+export interface Step { kind: UnitKind; num: string; /** The same unit as an annex names it. */ place?: Slot }
 export type Op =
   | { t: 'replaceWords'; old: string; to?: string; toEnd?: 'period' | 'unit'; text: string; every: boolean }
   | { t: 'insertWords'; anchor: string; where: 'after' | 'before'; text: string; every: boolean }
@@ -18,7 +20,9 @@ export type Op =
   | { t: 'insertUnit'; kind: UnitKind; anchor?: Step; where: 'after' | 'before' | 'end' | 'start'; text: string }
   | { t: 'repealUnit'; units: Step[]; how: 'abrogato' | 'soppresso' }
   /** The whole act is repealed: the edit holds for each of its articles. */
-  | { t: 'repealAct' };
+  | { t: 'repealAct' }
+  /** A whole annex, new or replaced, line by line. */
+  | { t: 'setAnnex'; raw: string[] };
 export interface Edit {
   id: string;
   from: { article: string; path: string };
@@ -27,6 +31,8 @@ export interface Edit {
   target?: ActRef;
   article?: string;
   path: Step[];
+  /** Set when the edit is to an annex: the place inside it, outer to inner. `article` then holds the annex's name. */
+  place?: Slot[];
   op?: Op;
   /** Start date written in the instruction itself. */
   effective?: string;
@@ -126,7 +132,7 @@ export function readEdits(act: Act): Edit[] {
   const out: Edit[] = [];
   cites.learn(act.title);
   for (const art of act.articles) if (!art.annex) readArticle(art, cites, out);
-  return out;
+  return mergeAnnex(act, out);
 }
 
 const ALPHA = 'abcdefghilmnopqrstuvz';
@@ -206,7 +212,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
   const heading = (t: string) => {
     if (!/(?:modific|integrazion|abrogazion|introduzion|inseriment|soppression|sostituzion|novell)/i.test(t)) return;
     const acts = cites.all(t).filter(a => a.urn && !a.back);
-    if (new Set(acts.map(a => a.urn)).size === 1) titled = { urn: acts[0]!.urn, annex: acts[0]!.annex };
+    if (new Set(acts.map(a => a.urn)).size === 1) titled = refOf(acts[0]!);
   };
 
   const visit = (n: Node, ctx: Ctx, path: string) => {
@@ -252,7 +258,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     if (!ps.length || ps.every(p => !p.act)) {
       // "Le norme stabilite dal decreto X si applicano con le seguenti modificazioni:"
       const acts = /modific/i.test(text) && cur.every(c => !c.target) ? cites.all(text).filter(a => a.urn) : [];
-      const only = new Set(acts.map(a => a.urn)).size === 1 ? { urn: acts[0]!.urn, annex: acts[0]!.annex } : undefined;
+      const only = new Set(acts.map(a => a.urn)).size === 1 ? refOf(acts[0]!) : undefined;
       ps = (ps.length ? ps : [{ path: [] }]).map(p => only ? { ...p, act: only } : p);
     }
     const effective = clauseDate(text);
@@ -266,7 +272,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       if (!base.target && !p.act && p.article) {
         const again = new RegExp(`(?:medesim|stess|predett|citat)[oa] articolo ${p.article}(?![\\d-])`, 'i').exec(text);
         const a = again && cites.all(text.slice(0, again.index)).find(x => x.urn && new RegExp(`articol[oi] ${p.article}(?:,[^;]*)?,? del(?:la|l'|lo)? ?$`, 'i').test(text.slice(0, x.at)));
-        if (a) base = { ...base, target: { urn: a.urn, annex: a.annex } };
+        if (a) base = { ...base, target: refOf(a) };
       }
       const c = over(base, p);
       if (!c.target && !p.act && p.article && titled) c.target = titled;
@@ -521,7 +527,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       const acts = cites.all((after || left).split(/ (?:di cui|come|recante|convertit[oa]|fatt[oa] salv|ad eccezione|salvo|tranne)(?![\p{L}])/iu)[0]!).filter(a => a.urn && !a.back);
       if (!acts.length || where.some(x => x.p.other)) { if (listed) put(path, full, { ...cur[0]!, target: undefined, article: undefined, path: [] }, undefined, [...doubts, ...where.flatMap(x => outside(x.p))]); return listed ? cur : undefined; }
       const effective = clauseDate(text) ?? cur[0]!.effective;
-      for (const a of acts) put(path, full, { target: { urn: a.urn, annex: a.annex }, path: [], effective }, { t: 'repealAct' }, doubts);
+      for (const a of acts) put(path, full, { target: refOf(a), path: [], effective }, { t: 'repealAct' }, doubts);
       return cur;
     }
     if (!pick.length) return undefined;

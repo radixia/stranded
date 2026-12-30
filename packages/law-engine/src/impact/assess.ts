@@ -1,4 +1,5 @@
 /** Does a change of law matter for a clause? Every "no" on a real link is kept with its rule and reason. */
+import { isAnnexKey, unitName } from '../annex.ts';
 import { sameAct } from './client-cite.ts';
 import { pathLabel } from './changes.ts';
 import { sameAnnex, type ReadClause } from './basis.ts';
@@ -38,13 +39,13 @@ export const ORDER: Record<Weight, number> = { alta: 0, media: 1, bassa: 2 };
 function judge(doc: ClientDocument, read: ReadClause, basis: LegalBasis, change: LawChange): Finding {
   const { clause } = read;
   const base = { id: `${clause.id}>${change.id}`, clauseId: clause.id, documentId: doc.id, changeId: change.id, basis };
-  const place = `art. ${change.article} ${change.targetName}`;
+  const place = `${unitName(change.article)} ${change.targetName}`;
   const no = (rule: SuppressionRule, why: string, touches: Touch[] = change.touches): Finding =>
     ({ ok: false, suppressed: { ...base, touches, weight: 'bassa', why, rule } });
 
   if (doc.date && doc.date >= change.start)
     return no('documento-successivo', `il documento è del ${doc.date}, la modifica è in vigore dal ${change.start}: il testo dovrebbe già tenerne conto`);
-  if (!basis.article) return no('solo-atto', `la clausola richiama ${change.targetName} nel suo insieme; la modifica riguarda solo l'art. ${change.article}`);
+  if (!basis.article) return no('solo-atto', `la clausola richiama ${change.targetName} nel suo insieme; la modifica riguarda solo ${isAnnexKey(change.article) ? '' : 'l\''}${unitName(change.article)}`);
   const touches = change.touches.filter(t => reaches(basis.path, t.path));
   if (!change.touches.length && basis.source === 'dedotta') return no('differenza-non-visibile', `il collegamento è dedotto dal tema e il motore non sa mostrare che cosa è cambiato nell'${place}`);
   if (!change.touches.length) return { ok: true, impact: { ...base, touches: [], weight: 'bassa', why: `l'${place} è tra gli articoli modificati, ma il motore non sa mostrare che cosa è cambiato` } };

@@ -1,4 +1,5 @@
 /** Writes an alert in Italian. It stays a proposal until `approval.ts` records a person's decision. */
+import { unitName } from '../annex.ts';
 import { createHash } from 'node:crypto';
 import { ORDER } from './assess.ts';
 import type { ActInfo, Alert, AlertItem, Clause, ClientDocument, DocumentKind, Weight } from './domain.ts';
@@ -21,7 +22,7 @@ export function propose(doc: ClientDocument, act: ActInfo, items: AlertItem[], c
   const weight: Weight = sorted[0]!.impacts[0]!.weight, start = sorted.map(i => i.change.start).sort()[0]!;
   const byDoubt = new Map<string, Set<string>>();
   for (const m of sorted.flatMap(i => i.impacts)) for (const d of m.basis.doubts) byDoubt.set(d, (byDoubt.get(d) ?? new Set()).add(m.clauseId.split('#')[1]!));
-  const doubts = [...new Set([...act.doubts, ...sorted.flatMap(i => i.change.doubts.map(d => `art. ${i.change.article}: ${d}`))]), ...[...byDoubt].map(([d, cs]) => `clausole ${[...cs].join(', ')}: ${d}`)];
+  const doubts = [...new Set([...act.doubts, ...sorted.flatMap(i => i.change.doubts.map(d => `${unitName(i.change.article)}: ${d}`))]), ...[...byDoubt].map(([d, cs]) => `clausole ${[...cs].join(', ')}: ${d}`)];
   const text = write(doc, act, sorted, clauses, weight, doubts);
   const id = sha(`${doc.id}|${act.urn}`);
   return { id, content: sha(JSON.stringify([text, sorted])), documentId: doc.id, client: doc.client, act, start, weight, items: sorted, doubts, text };

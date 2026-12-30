@@ -27,6 +27,8 @@ export interface Article {
   notes: string[];
   /** The text itself shows a hole: a heading with nothing under it, or a list that starts at b). It cannot be compared. */
   incomplete?: boolean;
+  /** An annex whose source has tables: their layout is not the same in every printing. */
+  tables?: boolean;
   /** Units that Normattiva's export left out and whose place is not certain. */
   lost?: string[];
 }

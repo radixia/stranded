@@ -14,10 +14,14 @@ const TYPES: [RegExp, string][] = [
 ];
 const T = '((?:decreto del )?Presidente della Repubblica(?= \\d)|decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto legislativo luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio[- ]decreto|decreto[- ]legge|legge costituzionale|legge)';
 /** `urn` is empty for an act that is named but is not on Normattiva, or is not to be edited. */
-export interface ActRef { urn: string; annex: string; }
+export interface ActRef {
+  urn: string; annex: string;
+  /** What the text calls the act ("testo unico", "regolamento"), when its articles may be those of a text it approves. */
+  book?: string;
+}
 const ATT = "(?:disposizioni|norme) (?:di attuazione|per l'attuazione|di coordinamento|transitorie)(?:,? (?:e )?(?:di attuazione|di coordinamento|transitorie|regolamentari))*,? (?:del|per il)";
 const CODES: [RegExp, ActRef][] = [
-  [new RegExp(`${ATT} codice di procedura penale`, 'i'), { urn: 'urn:nir:stato:decreto.legislativo:1989-07-28;271', annex: '' }],
+  [new RegExp(`${ATT} codice di procedura penale`, 'i'), { urn: 'urn:nir:stato:decreto.legislativo:1989-07-28;271', annex: '', book: 'NORME' }],
   [new RegExp(`${ATT} codice di procedura civile`, 'i'), { urn: 'urn:nir:stato:regio.decreto:1941-12-18;1368', annex: 'DISPOSIZIONI PER L\'ATTUAZIONE' }],
   [new RegExp(`${ATT} codice civile`, 'i'), { urn: 'urn:nir:stato:regio.decreto:1942-03-30;318', annex: 'DISPOSIZIONI PER L\'ATTUAZIONE' }],
   [new RegExp(`${ATT} codice penale(?! militare)`, 'i'), { urn: 'urn:nir:stato:regio.decreto:1931-05-28;601', annex: '' }],
@@ -28,6 +32,9 @@ const CODES: [RegExp, ActRef][] = [
   [/codice penale/i, { urn: 'urn:nir:stato:regio.decreto:1930-10-19;1398', annex: 'CODICE PENALE' }],
   [/codice della navigazione/i, { urn: 'urn:nir:stato:regio.decreto:1942-03-30;327', annex: 'CODICE DELLA NAVIGAZIONE' }],
 ];
+/** "del testo unico di cui al regio decreto ...": the articles meant are those of the text the act approves. */
+const BOOK = /(testo unico|regolamento|ordinamento|codice|statuto|disposizioni|norme)\b(?:(?!\b(?:articol|decreto|legge|allegat[oi] )\w*)[^.;:]){0,220}?(?:di cui al|di cui alla|approvat[oaie] con|emanat[oaie] con|allegat[oaie] al|anness[oaie] al|approvat[oaie] dal)(?: (?:citat|medesim|predett|stess)[oa])? $/i;
+const book = (before: string) => { const b = BOOK.exec(before.slice(-300))?.[1]?.toUpperCase(); return b ? { book: b } : {}; };
 const FULL = new RegExp(`${T},? (?:del(?:l')? ?)?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\.? ?(\\d+)`, 'gi');
 /** "i decreti legislativi 24 febbraio 1997, n. 46, e 14 dicembre 1992, n. 507": one noun for several acts. */
 const DATED = `(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\.? ?(\\d+)`;
@@ -60,6 +67,7 @@ const ALIAS = new RegExp(`(${NAMED}(?: (?!${NAMED})[^\\s,;:.()\\d]+){1,25}),? (?
 /** "il medesimo decreto": the act named last, of that type. */
 const BACK = new RegExp(`(?:medesim|stess|predett|suddett|citat|richiamat)[oa] (decreto legislativo|decreto-legge|decreto del Presidente della Repubblica|regio decreto|decreto|legge|codice|testo unico)(?! (?:\\d|n\\.|(?:del|di|della) ))`, 'gi');
 
+export const refOf = (a: ActRef): ActRef => ({ urn: a.urn, annex: a.annex, ...(a.book ? { book: a.book } : {}) });
 export interface Cited extends ActRef { at: number; end: number; back?: boolean }
 /**
  * Finds the acts named in a piece of text. It remembers what it has seen, so
@@ -73,7 +81,7 @@ export class Citations {
   private seen: { name: string; ref: ActRef }[] = [];
   learn(t: string) {
     for (const a of this.all(t)) if (a.urn && !a.back) {
-      const x = ALIAS.exec(t.slice(0, a.at)), ref = { urn: a.urn, annex: a.annex };
+      const x = ALIAS.exec(t.slice(0, a.at)), ref = refOf(a);
       if (x) this.alias.set(x[1]!.toLowerCase(), ref);
       this.seen.push({ name: `${t.slice(a.at, a.end)} ${x?.[1] ?? ''}`.toLowerCase(), ref });
     }
@@ -81,7 +89,7 @@ export class Citations {
   /** "«TUF»: il testo unico ... di cui al decreto legislativo ...": a short name the act gives. */
   define(name: string, t: string) {
     const a = this.all(t).find(x => x.urn && !x.back);
-    if (a && /^\p{Lu}[\p{L} ]{1,60}$/u.test(name)) this.named.set(name, { urn: a.urn, annex: a.annex });
+    if (a && /^\p{Lu}[\p{L} ]{1,60}$/u.test(name)) this.named.set(name, refOf(a));
   }
   private urn(m: ArrayLike<string>) {
     const mm = String(MONTHS.indexOf(m[3]!.toLowerCase()) + 1).padStart(2, '0');
@@ -96,7 +104,7 @@ export class Citations {
     for (const m of t.matchAll(FULL)) {
       const urn = this.urn(m);
       this.short.set(`${type(m[1]!)}:${m[4]};${m[5]}`, urn);
-      add({ urn, annex: '' }, m.index, m[0].length);
+      add({ urn, annex: '', ...book(t.slice(0, m.index)) }, m.index, m[0].length);
     }
     for (const m of t.matchAll(SEVERAL)) {
       const one = SINGULAR.find(([re]) => re.test(m[1]!))![1], from = m.index + m[0].length - m[2]!.length;
@@ -109,7 +117,7 @@ export class Citations {
     for (const m of t.matchAll(TURNED)) add({ urn: this.urn([m[0], m[1]!, m[3]!, m[4]!, m[5]!, m[2]!]), annex: '' }, m.index, m[0].length);
     for (const m of t.matchAll(SHORT)) {
       const k = `${type(m[1]!)}:${m[3]};${m[2]}`;
-      add({ urn: this.short.get(k) ?? `urn:nir:stato:${k}`, annex: '' }, m.index, m[0].length);
+      add({ urn: this.short.get(k) ?? `urn:nir:stato:${k}`, annex: '', ...book(t.slice(0, m.index)) }, m.index, m[0].length);
     }
     for (const [re, r] of CODES) for (const m of t.matchAll(new RegExp(re.source, 'gi'))) add(r, m.index, m[0].length);
     for (const re of FOREIGN) for (const m of t.matchAll(re)) {

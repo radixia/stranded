@@ -1,3 +1,4 @@
+import { annexKey, annexNodes } from './annex.ts';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -191,7 +192,7 @@ export function readPart(annex: string, text: string): { article?: Article; clos
   const at = annex ? (ART_LINE.test(ls[start] ?? '') ? start : -1) : ls.findIndex(l => ART_LINE.test(l) && indent(l) >= 8);
   if (at < 0) {
     const c = stripEditorial(paragraphs(ls));
-    return { closing: '', tables, article: { annex: annex || 'testo', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: [] } };
+    return { closing: '', tables, article: { annex: annex || 'testo', id: annexKey(annex), label: '', nodes: annex ? annexNodes(c.lines) : buildTree(c.lines), raw: c.lines, notes: [], ...(tables ? { tables: true } : {}) } };
   }
   // Words after the number are the start of the heading, or of the text itself.
   const [, label = '', rest = ''] = HEAD.exec(ls[at]!.trim()) ?? [];

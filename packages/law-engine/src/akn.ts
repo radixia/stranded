@@ -1,3 +1,4 @@
+import { annexKey, annexNodes } from './annex.ts';
 import { restoreLost, type Host } from './lost.ts';
 import { normNum, buildTree } from './structure.ts';
 import { elide, LATIN, NUM, node, type Act, type Article } from './model.ts';
@@ -33,7 +34,7 @@ function plainCommas(p: string): string[] {
 }
 
 /** Lines of an element. Labels held in <num> are put back in front of their text. */
-export function lines(e: El): string[] {
+export function lines(e: El, points = false): string[] {
   const out: string[] = [];
   const walk = (x: El, label: string) => {
     let pending = label;
@@ -44,7 +45,8 @@ export function lines(e: El): string[] {
         // unless the next line opens with a label.
         const seen = { last: +(/^\W*(\d+)/.exec(pending)?.[1] ?? NaN) };
         const parts = text(k).replace(/\r/g, '')
-          .split(/\n[ \t\u00a0]*\n+|(?<!\b(?:letter[ae]|numer[oi]|punt[oi]|articol[oi]|n\.|nn\.|e|ed|o)\s*)\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/).flatMap(l => commaLines(l, seen)).flatMap(l => pending ? [l] : plainCommas(l));
+          .replace(points ? /(?<!\bArt(?:icolo|t)?\.?[ \t\u00a0]*)\n(?=[ \t\u00a0]*(?:\d+(?:\.\d+)+(?:-\w+)?\.?|\d+(?:-\w+)?\.)[ \t\u00a0]+\S)/g : /$^/, '\n\n')
+          .split(/\n[ \t\u00a0]*\n+|(?<!\b(?:letter[ae]|numer[oi]|punt[oi]|articol[oi]|n\.|nn\.|e|ed|o)\s*)\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/).flatMap(l => points ? [l] : commaLines(l, seen).flatMap(x => pending ? [x] : plainCommas(x)));
         for (const p of parts) {
           const q = squash(p);
           if (!q && !pending) continue;
@@ -242,11 +244,23 @@ export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
     const rest: El = { ...a, kids: a.kids.filter(k => !isEl(k) || (k.name !== 'num' && k.name !== 'heading')) };
     hosts.push({ head: head ? text(head) : '', lines: [num, ...lines(rest)] });
   }
-  const docs: { name: string; host: Host }[] = [];
+  const docs: { name: string; num?: string; table: boolean; host: Host }[] = [];
   const att = find(act, 'attachments');
   if (att) for (const d of all(att, 'doc')) {
     const main = kid(d, 'mainBody');
-    if (main) docs.push({ name: squash(d.attrs.name ?? ''), host: { head: '', lines: lines(main) } });
+    if (!main) continue;
+    const name = squash(d.attrs.name ?? '') || 'allegato', num = /-\s*art\. ?(.+)$/i.exec(name)?.[1];
+    // Attachments often start a point on a new line with no blank line before.
+    let ls = lines(main, !num);
+    if (num) {
+      ls = ls.flatMap((l, i) => /^\W*Art(?:icolo|t)?\.?$/i.test(ls[i - 1] ?? '') ? [] : /^\W*Art(?:icolo|t)?\.?$/i.test(l) ? [`${l} ${ls[i + 1] ?? ''}`] : [l]);
+      // Titles of the code or annex stand above its first article; a repealed article has only its document's name.
+      const own = new RegExp(`(?:^|\\s)(?=\\(*Art(?:icolo|t)?\\.? ?${num.replace(/[ -]+/g, '[ -]')}(?![\\w-]|\\.\\d|, ))`, 'i');
+      const first = ls.slice(0, 8).findIndex(l => own.test(l));
+      if (first >= 0) ls = [ls[first]!.slice(own.exec(ls[first]!)!.index).trim(), ...ls.slice(first + 1)];
+      else if (squash(ls[0] ?? '') === name) ls = ls.slice(1);
+    }
+    docs.push({ name, num, table: !!find(main, 'table'), host: { head: '', lines: ls } });
   }
   const mods = find(act, 'passiveModifications');
   const printed = new Map([...hosts, ...docs.map(d => d.host)].map(h => [h, [...h.lines]]));
@@ -258,14 +272,18 @@ export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
     const art = article('', h.lines, h.head);
     if (art) { if (h.lost) art.lost = h.lost; if (cutList(art.raw)) art.incomplete = true; asPrinted.set(art, () => article('', printed.get(h)!, h.head, true)); articles.push(art); }
   }
-  for (const { name, host } of docs) {
-    if (skip(host.lines[0] ?? '')) continue;
+  for (const { name, num, table, host } of docs) {
+    if (num ? only && !only.has(normNum(num)) : skip(host.lines[0] ?? '')) continue;
     const annex = name.replace(/-art\..*$/i, '');
     let art = article(annex, host.lines);
-    if (art) asPrinted.set(art, () => article(annex, printed.get(host)!, '', true));
+    if (art) {
+      // The document's name says which article it is, whatever its first line looks like.
+      if (num) art.id = normNum(num);
+      const id = art.id; asPrinted.set(art, () => { const p = article(annex, printed.get(host)!, '', true); if (p) p.id = id; return p; });
+    }
     if (!art) {
       const c = stripEditorial(host.lines);
-      art = { annex: name || 'allegato', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: c.notes };
+      art = { annex: num ? annex : name, id: num ? normNum(num) : annexKey(name), label: '', nodes: num ? buildTree(c.lines) : annexNodes(c.lines), raw: c.lines, notes: c.notes, ...(table ? { tables: true } : {}) };
     }
     if (host.lost) art.lost = host.lost;
     articles.push(art);
@@ -300,8 +318,10 @@ export function officialEdits(xml: string): OfficialEdit[] {
     const note = squash(text(kid(m, 'new') ?? m));
     // Budget laws: the article is only named in the note.
     const named = /dell'art\.? ?([\d]+(?:-\w+)?)/.exec(note)?.[1] ?? '';
+    // "parte-ii---allegato-iv": a whole annex, under the name the engine uses.
+    const whole = !cut && frag && !/^\d/.test(frag) ? annexKey(frag.replace(/---?/g, ' - ')) : '';
     return { fromArticle: src.split('#')[1] ?? '', toUrn: urn, toAnnex: (cut?.[1] ?? '').trim(),
-      toArticle: normNum((cut?.[2] ?? frag).trim()) || named, note };
+      toArticle: whole || normNum((cut?.[2] ?? frag).trim()) || named, note };
   });
 }
 

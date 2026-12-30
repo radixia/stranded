@@ -115,10 +115,22 @@ doubts('a start that gives no date', ['1. Dalla data in cui il codice acquista e
 // What is not read is said
 doubts('an instruction that is not understood names its article', [`1. All'articolo 5, comma 1, ${L}, le parole «A» si leggono come aggiunte alle parole «B» sostituite in «C».`], /./, '5');
 doubts('an amount changed outside the text', [`1. In attuazione dell'articolo 2 della legge 2 aprile 2011, n. 100, il fondo di cui all'articolo 5 ${L}, e' incrementato di 10 milioni di euro.`], /senza modificare il testo/, '5');
-doubts('an annex is not an article', [`1. All'allegato II ${L}, la parola: «A» e' soppressa.`], /allegato II/);
+test('an annex is not an article', () => {
+  const [e, ...more] = edits(`1. All'allegato II ${L}, la parola: «A» e' soppressa.`);
+  assert.equal(more.length, 0); assert.equal(e!.article, 'allegato-ii'); assert.deepEqual(e!.place, []);
+});
 
 // Quotation marks
 test('mixed and missing quotation marks', () => {
   const m = mask('la parola: «A" e\' sostituita dalla seguente: “B”;');
   assert.deepEqual(m.quotes, ['A', 'B']);
+});
+
+reads('a paragraph and the heading named together', [`1. All'articolo 5, al comma 1 e nella rubrica, ${L}, le parole «e B» sono soppresse.`],
+  ['99 art. 5 comma 1: e B > ', '99 art. 5 rubric: e B > ']);
+reads('a list printed without a space', [`1. Gli articoli 4, 5,6-bis, commi 2 e 3, e 7 ${L}, sono abrogati.`],
+  ['99 art. 4: via article 4', '99 art. 5: via article 5', '99 art. 6-bis: via comma 2+comma 3', '99 art. 7: via article 7']);
+test('a full stop printed for a bracket does not end the list', () => {
+  const t = buildTree(['Il ricorso contiene:', '1) le parti;', '2) i motivi;', '3. le prove.', 'Il ricorso si deposita.']);
+  assert.deepEqual(t.map(n => n.kids.length), [3, 0]);
 });

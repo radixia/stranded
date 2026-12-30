@@ -1,6 +1,7 @@
 import { clauseDoubts, resultDoubts } from './checks.ts';
+import { applyAnnex, isAnnexKey } from './annex.ts';
 import type { Edit, Op, Step } from './directives.ts';
-import { clone, elide, node, type Article, type Node } from './model.ts';
+import { clone, elide, flat, node, type Article, type Kind, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT, artId } from './novella.ts';
 import { closed } from './quotes.ts';
 import { ABBR, buildTree, unitLines } from './structure.ts';
@@ -263,7 +264,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
   };
 
   switch (op.t) {
-    case 'repealAct': return fail('riguarda l\'intero atto');
+    case 'repealAct': case 'setAnnex': return fail('riguarda l\'intero atto');
     case 'replaceWords': {
       const old = squash(op.old), text = squash(op.text);
       const spans = (r: Applied): Applied => r.ok || !across(spot, old, op.to === undefined ? undefined : squash(op.to), !!op.toEnd, text) ? r : { ok: true, doubts: ['parole a cavallo di piu\' unita\''] };
@@ -388,6 +389,9 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       }
       const fresh = closeUnits(op.text, undefined, at < list.length);
       if (!fresh.length) return fail('testo da inserire vuoto');
+      // A text dated before the edit may already show it; adding it again would print it twice.
+      const added = squash(flat(fresh));
+      if (added.length > 40 && squash(flat(a.nodes)).includes(added)) doubts.push('il testo da aggiungere e\' gia\' presente: possibile doppia applicazione');
       for (const n of fresh) n.fresh = true;
       list.splice(at, 0, ...fresh);
       return { ok: true, doubts };
@@ -441,6 +445,10 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     let r: Applied;
     const op = e.op;
     if (!op) r = fail(e.doubts[0] ?? 'istruzione non compresa');
+    else if (e.place || op.t === 'repealAct' && cur && isAnnexKey(cur.id)) {
+      if (!cur && op.t === 'setAnnex' && op.raw.length) cur = { annex: e.article!, id: e.article!, label: '', nodes: [], raw: op.raw, notes: [] };
+      r = cur ? applyAnnex(cur, e.place ?? [], op, e.article, !e.place) : fail(`allegato da modificare non trovato: ${e.article}`);
+    }
     else if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
       const arts = readArticles(closed(op.text), e.target?.annex ?? '');
       const mine = arts.find(x => x.id === e.article);

@@ -49,6 +49,9 @@ export function buildTree(lines: string[], nested?: Set<number>): Node[] {
     if (!line) continue;
     let l = labelOf(line);
     if (l && nested?.has(i)) l = { ...l, kind: 'sub' };
+    // "3) ...; 4. ...": in a text without numbered paragraphs, a full stop printed for a bracket.
+    const open = stack[stack.length - 1];
+    if (l?.kind === 'comma' && !sawNumbered && open?.kind === 'number' && +l.num === +open.num + 1) l = { ...l, kind: 'number' };
     if (l) {
       if (l.kind === 'comma') sawNumbered = true;
       const n = node(l.kind, l.num, l.label, l.rest);

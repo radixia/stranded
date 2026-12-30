@@ -37,7 +37,7 @@ export function readAct(e: Entry, act: Act, doubts: string[]): Pick<ReadAct, 'st
     g.edits++; if (x.article && !g.articles.includes(x.article)) g.articles.push(x.article);
   }
   // The reader of instructions looks at the articles only.
-  for (const a of act.articles) if (a.annex && CHANGES.test(a.raw.join(' '))) d.push(`allegato con possibili modifiche non lette: ${a.annex}${a.id ? ` art. ${a.id}` : ''}`);
+  for (const a of act.articles) if (a.annex && CHANGES.test(a.raw.join(' '))) d.push(`allegato con possibili modifiche non lette: ${a.annex}${/^\d/.test(a.id) ? ` art. ${a.id}` : ''}`);
   if (!edits.length && act.articles.some(a => !a.annex && /[«"].*[»"]/s.test(a.raw.join(' ')) && /(?:sono|e') (?:sostituit|soppress|inserit|aggiunt)[aeio]/i.test(a.raw.join(' ')))) d.push('possibili modifiche non lette');
   const { doubts: _, ...start } = s;
   return { start, targets: [...t.values()], edits, doubts: [...new Set(d)] };

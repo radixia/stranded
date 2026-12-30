@@ -25,6 +25,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/editor.ts` | Tells an editor's comma or space from a wrong edit (counted apart, still wrong) |
 | `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
 | `src/apply.ts` | Edits to a new article, with doubts |
+| `src/annex.ts`, `annex-read.ts`, `annex-rules.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |

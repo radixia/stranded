@@ -1,4 +1,4 @@
-import type { ActRef, Citations } from './cite.ts';
+import { refOf, type ActRef, type Citations } from './cite.ts';
 import type { Step, UnitKind } from './directives.ts';
 import { LATIN, NUM, TRIPLE } from './model.ts';
 import { normNum } from './structure.ts';
@@ -47,10 +47,10 @@ const O = Object.keys(ORD).join('|');
 const L = `(?:[a-z]{1,2}|${TRIPLE})(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
 const N1 = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
 const DET = `(?:il |lo |la |i |gli |le |l'|al |allo |alla |ai |agli |alle |all'|del |dello |della |dei |degli |delle |dell'|nel |nella |nell')`;
-const SEP = `(?:,? (?:nonche'|e|ed|o|ovvero) |, )${DET}?`;
+const SEP = `(?:,? (?:nonche'|e|ed|o|ovvero) |, |,(?=\\d))${DET}?`;
 const AND = `,? (?:nonche'|e|ed|o|ovvero) ${DET}?`;
 /** "1, 3 e da 5 a 7": after "e" the list is closed, so "commi 4 e 5, 6-bis" goes back to the articles. */
-const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:, ${DET}?${y})*(?:${AND}${y})${/\\\)$/.test(x) ? '*' : '?'}`; };
+const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:, ?${DET}?${y})*(?:${AND}${y})${/\\\)$/.test(x) ? '*' : '?'}`; };
 /** After a singular noun only "e" can add another. */
 const ONE = (x: string) => `${x}(?:${AND}${x}(?!\\s*(?:${O})))?`;
 const OL = `(?:${O})(?:${SEP}(?:${O}))*`;
@@ -127,7 +127,7 @@ function tieOf(before: string): { tie: Tie; cut: number; cui?: boolean } {
 export function atoms(t: string, cites: Citations): Atom[] {
   const raw: Omit<Atom, 'tie' | 'gap'>[] = [];
   const acts = cites.all(t);
-  for (const a of acts) raw.push({ kind: 'act', nums: [], at: a.at, end: a.end, act: { urn: a.urn, annex: a.annex }, back: a.back });
+  for (const a of acts) raw.push({ kind: 'act', nums: [], at: a.at, end: a.end, act: refOf(a), back: a.back });
   for (const m of t.matchAll(UNIT)) {
     const g = m.groups!, at = m.index, end = at + m[0].length;
     if (acts.some(a => at < a.end && end > a.at)) continue;
