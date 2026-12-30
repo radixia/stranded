@@ -5,7 +5,7 @@ import { plan } from '../src/score.ts';
 import { applyAll } from '../src/apply.ts';
 import { addDays } from '../src/dates.ts';
 import { canon } from '../src/compare.ts';
-const n = new Normattiva({ dir: '.data/build', offline: true });
+const n = new Normattiva({ dir: process.env.DATA ?? '.data/build', offline: true });
 const [act, num, art] = process.argv.slice(2);
 const k = await n.resolve(act!); const p = plan(await n.original(k), k.gu);
 for (const g of p.groups.filter(g => (!num || g.urn.endsWith(`;${num}`)) && (!art || g.id === art))) {

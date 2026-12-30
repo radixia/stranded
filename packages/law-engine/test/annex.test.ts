@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { annexKey, annexNodes, findAnnex, findArticle } from '../src/annex.ts';
+import { parseAkn } from '../src/akn.ts';
 import { applyAll } from '../src/apply.ts';
 import { canon } from '../src/compare.ts';
 import { readEdits } from '../src/directives.ts';
@@ -120,4 +121,11 @@ test('an annex repealed with its act is flagged when its printed heading differs
     return applyAll(annex('Allegato I', [first, '1) Dighe.']), [{ ...e!, article: 'allegato-i' }]).edits.flatMap(x => x.doubts).join(); };
   assert.equal(gone('Allegato I'), '');
   assert.match(gone('ALLEGATO I'), /intestazione/);
+});
+test('an article of an approved text is known by its document name, spaced or not', () => {
+  const doc = (name: string) => `<akomaNtoso><act><meta/><body/><attachments><attachment><doc name="${name}"><mainBody><paragraph><content><p> Art. 2. \n Organi del registro \n ((1. Il gestore nomina: \n a) il custode; \n b) il revisore.)) </p></content></paragraph></mainBody></doc></attachment></attachments></act></akomaNtoso>`;
+  for (const name of ['Regolamento del registro-art. 2', 'Regolamento del registro - Art. 2']) {
+    const [a] = parseAkn(doc(name)).articles;
+    assert.deepEqual([a!.id, a!.nodes.map(n => n.kind)], ['2', ['rubric', 'comma']]);
+  }
 });

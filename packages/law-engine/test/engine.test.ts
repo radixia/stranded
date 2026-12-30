@@ -1,18 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyAll } from '../src/apply.ts';
-import { canon } from '../src/compare.ts';
-import { readEdits } from '../src/directives.ts';
 import { BUILD_CUTOFF, CutoffError, Normattiva } from '../src/fetcher.ts';
-import { buildTree } from '../src/structure.ts';
-import type { Article } from '../src/model.ts';
+import { amend } from './amend.ts';
 
-const article = (id: string, raw: string[]): Article => ({ annex: '', id, label: '', nodes: buildTree(raw), raw, notes: [] });
-export function amend(before: string[], instruction: string[]) {
-  const edits = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [article('1', instruction)] });
-  const r = applyAll(article(edits[0]?.article ?? '', before), edits);
-  return { edits, text: canon(r.article), doubts: r.edits.flatMap(e => e.doubts) };
-}
 const LAW = ['1. Il gestore tiene il registro.', '2. Il registro contiene:', 'a) il nome;', 'b) la data.', '3. Restano ferme le altre norme.'];
 const ON = "All'articolo 5 della legge 1 marzo 2010, n. 99,";
 

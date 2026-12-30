@@ -21,8 +21,10 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/fetcher.ts` | Normattiva access: cutoff, cache, log |
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `places.ts`, `directives.ts` | Amending text to a list of edits: acts named, quotations, where each instruction acts, what it orders. `node tools/reading.ts --show miss 2023` lists what is not read |
+| `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
 | `src/apply.ts` | Edits to a new article, with doubts |
-| `src/annex.ts`, `annex-read.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
+| `src/annex.ts`, `annex-read.ts`, `annex-rules.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
+| `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
@@ -42,6 +44,20 @@ SHOW=20 node tools/score.ts 2023 2022 2021
 ```bash
 TEXT=1 node tools/explain.ts 'urn:nir:stato:decreto.legge:2023-01-05;2' 231 15
 ```
+
+`DATA=<folder>` points both tools at another cache, for example a frozen copy to compare two versions of the code.
+
+## Defects of Normattiva's export that the reader repairs
+
+Each was checked against later versions of the same law, not assumed. The repairs apply equally to the text before an edit and to the official text it is scored against.
+
+- **Lost full stop.** After text marked as new, `((...))`, the export drops the closing stop. In the next version it was there in 87 of 87 commas.
+- **Headings.** "(Titolo)." of an article marked as new is printed "(Titolo)" once the mark goes: 122 of 135 times, in 57 laws; 6 times the stop stayed. In 5 the opening bracket went with the mark, and it is put back. A heading that lost both brackets is left as a difference.
+- **`&` escaped over and over.** In 7 laws `&` is printed as `&amp;amp;...`, with a count that rises and falls (2 to 7) while nothing amends the text. It is read as `&`.
+- **Forgotten units.** A new letter or comma may stand only in the file's list of insertions. It is put back when its label fits one place only (about 40 confirmed by a later version, none refuted). When several places fit, every edit to that article carries a doubt.
+- **Glued labels.** "10.1.", "a-ter)" or a whole run of commas may sit inside the line of the unit before. They become units of their own; the words do not change.
+- **Quoted units.** Commas quoted inside an amending law are its words, not its own commas.
+- **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
 

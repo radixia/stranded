@@ -27,6 +27,8 @@ export interface Article {
   notes: string[];
   /** An annex whose source has tables: their layout is not the same in every printing. */
   tables?: boolean;
+  /** Units that Normattiva's export left out and whose place is not certain. */
+  lost?: string[];
 }
 export interface Act {
   urn: string;
@@ -52,4 +54,6 @@ export function flat(a: Article | Node[]): string {
   (Array.isArray(a) ? a : a.nodes).forEach(walk);
   return out.join(' ').replace(/\s+/g, ' ').trim();
 }
+/** "dell' articolo" is "dell'articolo": how a line was typed, not what it says. "societa' e" is left alone. */
+export const elide = (s: string) => s.replace(/(\p{L})' (?=\p{Lu})/gu, "$1'").replace(/\b(dell|all|dall|nell|sull|coll|un|quest|quell|l|d) ?' (?=\p{L})/giu, "$1'");
 export const clone = <T>(x: T): T => structuredClone(x);
