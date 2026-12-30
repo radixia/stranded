@@ -59,8 +59,6 @@ TEXT=1 node tools/explain.ts 'urn:nir:stato:decreto.legge:2023-01-05;2' 231 15
 Each was checked against later versions of the same law, not assumed. The repairs apply equally to the text before an edit and to the official text it is scored against.
 
 - **Lost full stop.** After text marked as new, `((...))`, the export drops the closing stop. In the next version it was there in 87 of 87 commas.
-- **Conversion and other changes.** A law amended by a decree-law may be amended by others before the conversion. The converted edits are made on the text before the decree-law, and the difference is carried into the text in force the day before, paragraph by paragraph and word by word. If both changed the same words, the conversion's stay and a doubt names the others.
-- **Marks in the annex.** Between «...» the annex prints the decree-law's own « and » as straight marks. One left without its fellow in the new text is written as the decree-law writes it, with a doubt.
 - **Headings.** "(Titolo)." of an article marked as new is printed "(Titolo)" once the mark goes: 122 of 135 times, in 57 laws; 6 times the stop stayed. In 5 the opening bracket went with the mark, and it is put back. A heading that lost both brackets is left as a difference.
 - **`&` escaped over and over.** In 7 laws `&` is printed as `&amp;amp;...`, with a count that rises and falls (2 to 7) while nothing amends the text. It is read as `&`.
 - **Forgotten units.** A new letter or comma may stand only in the file's list of insertions. It is put back when its label fits one place only (about 40 confirmed by a later version, none refuted). When several places fit, every edit to that article carries a doubt.
@@ -69,6 +67,11 @@ Each was checked against later versions of the same law, not assumed. The repair
 - **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
+
+## Conversion laws
+
+- **Conversion and other changes.** A law amended by a decree-law may be amended by others before the conversion. The converted edits are made on the text before the decree-law, and the difference is carried into the text in force the day before, paragraph by paragraph and word by word. If both changed the same words, the conversion's stay and a doubt names the others.
+- **Marks in the annex.** Between «...» the annex prints the decree-law's own « and » as straight marks. One left without its fellow in the new text is written as the decree-law writes it, with a doubt.
 
 ## From a change of law to a client's clause
 
