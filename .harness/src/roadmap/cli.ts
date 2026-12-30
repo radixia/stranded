@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface, type Interface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { configure, dir, roadmapSettings, type Config, type Settings } from '../config.js'
+import { configure, dir, roadmap, roadmapSettings, type Config, type Settings } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
 import { approvedRecords, skip } from '../planning.js'
@@ -69,6 +69,9 @@ export function render(s: Summary) {
       : []),
     ...(s.idleForDependenciesMs ? ['Free agents while features waited for others to land: ' + time(s.idleForDependenciesMs) + ' of agent time'] : []),
     chainLine(s.longestChain, s.total),
+    ...(Object.keys(s.testFiles).length ? ['Test files written by separate agents: ' + Object.entries(s.testFiles).map(([role, n]) => role + ' ' + n).join(', ')] : []),
+    ...s.evaluations.map((e) => 'Evaluation ' + e.name + ': ' + plain(e.detail).split('\n')[0]),
+    ...(s.evaluationRuns ? [s.evaluationRuns + ' runs of the product with its models' + (s.refusedVersions ? '. ' + s.refusedVersions + ' versions were not good enough' : '')] : []),
     ...(s.records ? [s.records.length ? 'Approved records: ' + s.records.map((path) => path.match(/(?:PRD|ADR)-\d+/)?.[0] ?? path).join(', ')
       : 'Built without approved PRDs or ADRs, because planning was skipped'] : []),
     'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
@@ -81,6 +84,8 @@ export function render(s: Summary) {
     lines.push('Unreliable checks, which failed and then passed on the same commit:', ...flaky.map(([command, n]) => '  ' + n + ' × ' + plain(command).split('\n')[0].slice(0, 160)))
   const patches = s.features.filter((f) => f.patch)
   if (patches.length) lines.push('Refused changes to protected files, for you to decide on:', ...patches.map((f) => '  ' + f.patch))
+  if (s.unclearScreens.length)
+    lines.push('Pages that may differ from their mockups, for you to decide on:', ...s.unclearScreens.flatMap((u) => ['  ' + plain(u.text).split('\n')[0].slice(0, 300), '    ' + u.names.join(', ') + ', in screens/' + u.commit + ' in the folder of the run']))
   return lines.join('\n')
 }
 
@@ -123,6 +128,9 @@ function progress(log: (text: string) => void) {
     const landed = [...state.features.values()].filter((f) => f.status === 'landed').length
     if (event.type === 'run.started') log('Run ' + event.run + ' on branch ' + event.branch)
     if (event.type === 'base.checked') log('Checks pass on the starting commit (' + time(event.ms) + ')')
+    if (event.type === 'tests.sealed') log('· ' + event.feature + ': ' + event.role + ' wrote ' + Object.keys(event.files).length + ' files that its developer does not see')
+    if (event.type === 'evaluation.decided') log((event.pass ? '· ' : '↻ ') + 'evaluation ' + event.evaluation + ': ' + plain(event.detail).split('\n')[0])
+    if (event.type === 'judge.measured') log('· the judge ' + event.judge + ' agrees with ' + event.agreed + ' of ' + event.total + ' verdicts of a person')
     if (event.type === 'work.failed') log('↻ ' + event.feature + ': ' + event.kind + ' failed on ' + event.route)
     if (event.type === 'feature.queued') log('· ' + event.feature + ' is ready to land')
     if (event.type === 'landing.split') log('÷ ' + event.features.length + ' features fail together (' + event.kind + '). Trying them in halves')
@@ -194,7 +202,7 @@ export async function roadmapMain(args: string[], worker: (config: Config, setti
       const count = Number(given[0] ?? 8)
       if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error('Give a number of features from 1 to 1000')
       const config = { ...configure(['--repo', repo]), setup: [] }
-      const sample = roadmapSettings(config)
+      const sample = roadmapSettings({ ...config, roadmap: roadmap.parse({ testCheck: false }) })
       const settings = {
         ...sample, roles: Object.fromEntries(Object.entries(sample.roles).filter(([id]) => isCore(id)).map(([id, r]) => [id, { ...r, agents: undefined, writes: undefined }])), agents: agents || count, openFeatures: open || undefined, checks: 4,
         developer: [['npm', 'test']], landing: [['npm', 'test']],
@@ -225,6 +233,8 @@ export async function roadmapMain(args: string[], worker: (config: Config, setti
     const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)
     const plan = readRoadmap(readFileSync(path, 'utf8'))
     console.log(chainLine(longestChain(plan.features), plan.features.length))
+    if (!Object.values(settings.roles).some((r) => r.steps[0] === 'test'))
+      console.log('Every developer writes the tests of their own feature, because testCheck is false or no role that writes tests is turned on')
     await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config, settings),
       async (base) => (skipped ? [] : approvedRecords(config.repo, base, plan))), screen)
   } else if (command === 'resume') {

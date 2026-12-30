@@ -262,9 +262,11 @@ function doors() {
 
 // Run untrusted tools, external CLIs and build scripts under a write fence.
 // Only the controller can write Git metadata. Never silently run unsandboxed.
-export function fenced(cwd: string, scratch: string, argv: string[], writable = true): Job {
+// It cannot read the folders in `hide` either, apart from its own checkout.
+export function fenced(cwd: string, scratch: string, argv: string[], writable = true, hide: string[] = []): Job {
   cwd = realpathSync(cwd)
   scratch = realpathSync(scratch)
+  hide = hide.filter((path) => existsSync(path)).map((path) => realpathSync(path))
   const env = {
     ...environment(),
     HOME: scratch,
@@ -286,6 +288,9 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
       '(allow file-write* (subpath ' + quote(scratch) + '))',
       writable ? '(allow file-write* (subpath ' + quote(cwd) + '))' : '',
       '(deny file-write* (subpath ' + quote(git) + '))',
+      // Tools look up the folders above their own, so they may still see that these exist.
+      ...hide.map((path) => '(deny file-read-data (subpath ' + quote(path) + '))'),
+      ...(hide.length ? [cwd, scratch] : []).map((path) => '(allow file-read-data (subpath ' + quote(path) + '))'),
     ].join('\n')
     return { argv: ['/usr/bin/sandbox-exec', '-p', policy, ...argv], cwd, env }
   }
@@ -331,6 +336,11 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
     const inside = (list: string[], path: string) => list.some((entry) => path === entry || path.startsWith(entry + '/'))
     for (const path of files)
       if (!inside(covered, path) || inside(shown, path)) args.push('--ro-bind', '/dev/null', path)
+    for (const path of hide) {
+      if (statSync(path).isDirectory()) { if (!covered.includes(path)) args.push('--tmpfs', path) }
+      else if (!inside(covered, path) || inside(shown, path)) args.push('--ro-bind', '/dev/null', path)
+    }
+    if (inside(hide, cwd)) args.push('--ro-bind', cwd, cwd)
     args.push('--bind', scratch, scratch)
     if (writable) {
       args.push('--bind', cwd, cwd)
@@ -341,10 +351,14 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
   throw Error('A write sandbox is required. Use macOS sandbox-exec or Linux bubblewrap.')
 }
 
-export async function isolated(cwd: string, argv: string[], writable = true) {
+// Where this machine keeps logins and keys. Code under test has no business there.
+export const logins = () =>
+  ['.aws', '.claude', '.claude.json', '.codex', '.gemini', '.config/anthropic', '.config/gcloud', '.config/gh', '.netrc', '.ssh'].map((path) => join(homedir(), path))
+
+export async function isolated(cwd: string, argv: string[], writable = true, hide: string[] = []) {
   const scratch = temp()
   try {
-    return await run(fenced(cwd, scratch, argv, writable))
+    return await run(fenced(cwd, scratch, argv, writable, hide))
   } finally {
     discard(scratch)
   }

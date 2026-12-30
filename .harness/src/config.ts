@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
 import { z } from 'zod'
-import { isCore, loadRoles } from './roles.js'
+import { isCore, loadRoles, testCommand } from './roles.js'
 
 // Config, hooks and tools stay relative to the installed harness, even with --repo.
 export const dir = resolve(import.meta.dirname, '..')
@@ -57,6 +57,8 @@ const route = spec.extend({
 })
 export type Route = z.infer<typeof route> & { name: string }
 const places = z.number().int().min(1).max(1000)
+const testArgv = z.array(z.string().min(1)).min(1)
+const folder = z.string().regex(/^(?!\/)(?!(?:.*\/)?\.\.?(?:\/|$)).*[^/]$/, 'give a path inside the project')
 export const roadmap = z.strictObject({
   // One number is shared by every role. With one for each role, none can take the places of another.
   agents: z.union([places, z.record(z.string(), places)]).default(4),
@@ -74,14 +76,37 @@ export const roadmap = z.strictObject({
     .record(z.string(), z.array(route).min(1))
     .default({}),
   developer: commands.min(1).optional(),
+  // Runs the test files that separate agents write. With false, every developer writes the tests of their own feature.
+  testCheck: z.union([z.literal(false), testCommand]).optional(),
   landing: commands.min(1).optional(),
+  // For a product with web pages. Each combined commit is built and started, and looked at in a browser.
+  browser: z.strictObject({
+    build: testArgv.optional(),
+    // With {port} where the port goes. It is also in the variable PORT.
+    start: testArgv,
+    // Runs browser test files, with {files} where their paths go. The address is in BASE_URL.
+    check: testCommand.default(['npx', 'playwright', 'test', '{files}']),
+    // A folder with mockups, and a file with the colours of the design system.
+    mockups: folder.optional(),
+    tokens: folder.optional(),
+  }).optional(),
+  // For a product made of agents. Each combined commit runs scenarios many times, with models behind a relay.
+  evaluations: z.strictObject({
+    folder,
+    // The only models that the product and the judge can use. USD per million tokens.
+    models: z.record(z.string().min(1), z.strictObject({
+      provider: z.enum(['anthropic', 'openai']),
+      price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }),
+    })),
+    parallel: z.number().int().min(1).max(256).default(4),
+  }).optional(),
   // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
   // Git keeps the lines of both sides there, and the combined commit is checked like any other.
   additive: z.array(z.string().regex(/^[^\s#!"][^\s"]*$/)).default([]),
   // Globs from the repository root that workers must leave alone.
   protect: z
     .array(z.string().min(1))
-    .default(['docs/architecture/specs/**', '.project/prds/**', '.project/adrs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
+    .default(['docs/architecture/specs/**', '.project/prds/**', '.project/adrs/**', '.project/roadmaps/**', '.project/guardrails*', '.project/guardrails/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
       // Instructions that the reviewing agent would load from the checkout.
       '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
       // The folders, and a link that takes the place of one.
@@ -258,7 +283,11 @@ export type Config = ReturnType<typeof configure>
 // Without a roadmap section, use the active profile and the existing gates.
 export function roadmapSettings(config: Config) {
   const settings = config.roadmap ?? roadmap.parse({})
-  const roles = loadRoles(config.roleFolders, route)
+  const found = loadRoles(config.roleFolders, route)
+  const { testCheck } = settings
+  const { browser, evaluations } = settings
+  const roles = Object.fromEntries(Object.entries(found).filter(([, r]) => r.steps[0] !== 'test' || (testCheck !== false && (!r.browser || browser) && (!r.scenarios || evaluations)))
+    .map(([id, r]) => [id, r.scenarios ? { ...r, writes: [evaluations!.folder + '/**'] } : r.steps[0] === 'test' ? { ...r, check: r.check ?? (r.browser ? browser!.check : testCheck || undefined) } : r])) as typeof found
   for (const id of Object.keys(settings.routes)) if (!roles[id]) throw Error('routes: ' + id + ' is not a role that is turned on')
   // The settings file decides, then the role's own file, then the role that usually takes this step.
   const routes = (role: string, fallback: Role): Route[] => {
@@ -279,13 +308,15 @@ export function roadmapSettings(config: Config) {
   }
   const checked = {
     ...settings,
+    // Approved like a specification.
+    protect: [...settings.protect, ...(browser?.mockups ? [browser.mockups + '/**'] : []), ...(browser?.tokens ? [browser.tokens] : []), ...(evaluations ? [evaluations.folder + '/**'] : [])],
     roles,
     routes: {
-      ...Object.fromEntries(Object.values(roles).filter((r) => !isCore(r.id))
-        .map((r) => [r.id, routes(r.id, r.steps[0] === 'advise' ? 'architect' : 'verifier')])),
       architect: routes('architect', 'architect'),
       developer: routes('developer', 'backend'),
       reviewer: routes('reviewer', 'verifier'),
+      ...Object.fromEntries(Object.values(roles).filter((r) => !isCore(r.id))
+        .map((r) => [r.id, routes(r.id, r.steps[0] === 'advise' ? 'architect' : 'verifier')])),
     } as Record<string, Route[]>,
     developer: settings.developer ?? config.gates.backend.commands,
     landing: settings.landing ?? config.gates.verifier.commands,

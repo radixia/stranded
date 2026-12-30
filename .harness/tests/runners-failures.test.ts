@@ -93,6 +93,18 @@ test('a failed command line agent reports its usage and why it ended, without a 
       writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "$@"\n')
       assert.match((await step('claude', 0.5)).output, / --max-budget-usd 0\.5 x$/)
       assert.doesNotMatch((await step('claude')).output, /max-budget/)
+      // Pictures are copied to where the agent may read, even from a folder that is hidden from it.
+      const album = join(bin, 'album')
+      mkdirSync(album)
+      writeFileSync(join(album, 'a.png'), 'first')
+      const looking = '#!/bin/sh\necho "$@"\nfor arg in "$@"; do last=$arg; done\ncat $(echo "$last" | sed -n "s/.*before you answer: //p")\n'
+      for (const [cli, option] of [['claude', /^--add-dir=\S+\/pictures /], ['codex', / --image=\S+\/pictures\/1\.png /]] as const) {
+        writeFileSync(join(bin, cli), looking, { mode: 0o755 })
+        const { output } = await runStep(config, { label: 'a', spec: headless(cli), writable: false, images: [join(album, 'a.png')], hide: [album] }, cwd, 'x')
+        assert.match(output, option)
+        assert.match(output, /first$/)
+      }
+      writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "$@"\n')
       await assert.rejects(step('codex', 0.5), /maxCost works with/)
       // As printed by version 2.1.358 when a cap of $0.10 was reached.
       says('claude', JSON.stringify({

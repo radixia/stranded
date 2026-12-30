@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { configure, roadmapSettings, type Config, type Settings } from '../src/config.js'
+import { configure, roadmap, roadmapSettings, type Config, type Settings } from '../src/config.js'
 import { git, head } from '../src/git.js'
 import { discard, temp } from '../src/process.js'
 import { Engine, type Deps, type Worker } from '../src/roadmap/engine.js'
@@ -21,7 +21,7 @@ export async function product(action: (s: Setup) => Promise<void>) {
     const checks = [['node', '--test']]
     const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
     const settings: Settings = {
-      ...roadmapSettings(config), agents: 16, checks: 4, developer: checks, landing: checks,
+      ...roadmapSettings({ ...config, roadmap: roadmap.parse({ testCheck: false }) }), agents: 16, checks: 4, developer: checks, landing: checks,
       routes: {
         architect: [{ ...cheap, name: 'cheap', cost: 1 }],
         developer: [{ ...cheap, name: 'cheap', cost: 1 }, { ...cheap, name: 'strong', cost: 10 }],
@@ -56,7 +56,8 @@ export async function everyTipPassed(repo: string, branch: string, journal: Reco
   return tips.slice(1)
 }
 // Behaves normally except where the test overrides one role.
-export const but = (role: string, change: (...args: [...Parameters<Worker>, Worker]) => ReturnType<Worker>): Worker => {
+type Args = Parameters<Worker>
+export const but = (role: string, change: (...args: [Args[0], Args[1], Args[2], Args[3], Args[4], Worker]) => ReturnType<Worker>): Worker => {
   const normal = simulatedWorker({ poor: 0 })
-  return (...args) => (args[0] === role ? change(...args, normal) : normal(...args))
+  return (...args) => (args[0] === role ? change(args[0], args[1], args[2], args[3], args[4], normal) : normal(...args))
 }

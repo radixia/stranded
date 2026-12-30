@@ -8,23 +8,46 @@ import { pipeline } from './src/pipeline.js'
 import { isolated } from './src/process.js'
 import { fsTool } from './src/strands-coder.js'
 import { runStep } from './src/runner.js'
+import { planMain } from './src/plan/plan.js'
 import { roadmapMain } from './src/roadmap/cli.js'
+import type { Config, Settings } from './src/config.js'
+import type { Worker } from './src/roadmap/engine.js'
 
 export { pipeline, verdict } from './src/pipeline.js'
+
+const templates = () => (existsSync(join(dir, 'records')) ? join(dir, 'records') : join(dir, '../.project/templates'))
+const worker = (config: Config, { roles }: Settings): Worker => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features, hide, images) =>
+  runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: ['develop', 'test'].includes(roles[role].steps[0]), instructions: roles[role].instructions, maxCost, price, hide, images }, cwd, prompt)
+
+async function plan(args: string[]) {
+  // An agent can pipe answers. Only a person sits at a terminal.
+  if (args.length && !args.includes('--help') && !process.stdin.isTTY) throw Error('Planning needs a terminal, because a person approves each step')
+  // One reader for each question. Between them, Ctrl+C reaches the process and stops the agents.
+  const ask = async (question: string) => {
+    const screen = createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      return await Promise.race([screen.question(question), new Promise<undefined>((done) => screen.once('close', () => done(undefined)))])
+    } finally {
+      screen.close()
+    }
+  }
+  await planMain(args, (config, settings) => ({
+    worker: worker(config, settings), templates: templates(), owner: { ask, show: (text) => console.log(text) },
+  }))
+}
 
 async function main() {
   const args = process.argv.slice(2)
   const roadmap = args[0] === '--roadmap'
-  if (!roadmap && args.includes('--help')) return console.log(usage)
+  if (!roadmap && args[0] !== '--plan' && args.includes('--help')) return console.log(usage)
   const envFile = join(dir, '.env')
   if (existsSync(envFile)) process.loadEnvFile(envFile)
   if (roadmap)
-    return roadmapMain(args.slice(1), (config, { roles }) => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features) =>
-        runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: role === 'developer', instructions: roles[role].instructions, maxCost, price }, cwd, prompt))
+    return roadmapMain(args.slice(1), worker)
+  if (args[0] === '--plan') return plan(args.slice(1))
   if (args[0] === '--record') {
     const repo = process.env.INIT_CWD || process.cwd()
-    const templates = join(dir, 'records')
-    return recordMain(repo, existsSync(templates) ? templates : join(dir, '../.project/templates'), args.slice(1), async (question) => {
+    return recordMain(repo, templates(), args.slice(1), async (question) => {
       // An agent can pipe an answer. Only a person sits at a terminal.
       if (!process.stdin.isTTY) throw Error('Approving a record needs a terminal')
       const screen = createInterface({ input: process.stdin, output: process.stdout })

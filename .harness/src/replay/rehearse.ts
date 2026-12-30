@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { configure, roadmapSettings } from '../config.js'
+import { configure, roadmap, roadmapSettings } from '../config.js'
 import { git, head } from '../git.js'
 import { discard, environment, StepError, temp } from '../process.js'
 import { Engine, type Worker } from '../roadmap/engine.js'
@@ -70,7 +70,8 @@ export async function rehearse(source: string, folder: string, out: string, feat
     const config = { ...configure(['--repo', out]), setup: [] as string[][], mainBranch: 'main' }
     const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'scripted', name: 'scripted', cost: 0 }
     const settings = {
-      ...roadmapSettings(config), agents, checks: 4, budgetUsd: undefined, developer: s.rehearsal, landing: s.rehearsal,
+      // The original changes bring their own tests.
+      ...roadmapSettings({ ...config, roadmap: roadmap.parse({ testCheck: false }) }), agents, checks: 4, budgetUsd: undefined, developer: s.rehearsal, landing: s.rehearsal,
       routes: { architect: [cheap], developer: [cheap], reviewer: [cheap] },
     }
     const plan = readRoadmap(readFileSync(join(out, 'docs/replay/roadmap.yaml'), 'utf8'))

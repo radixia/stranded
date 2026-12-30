@@ -24,6 +24,7 @@ class Scripted extends Model {
   async *stream(messages: Message[]): AsyncIterable<ModelStreamEvent> {
     const text = messages[0].content.map((block) => (block.type === 'textBlock' ? block.text : '')).join('')
     const { actions, answer, hang } = script(text)
+    const pictures = messages[0].content.flatMap((block) => (block.type === 'imageBlock' && block.source.type === 'imageSourceBytes' ? [Buffer.from(block.source.bytes).toString()] : []))
     const turn = messages.filter((message) => message.role === 'assistant').length
     if (hang) await sleep(600_000, undefined, { ref: false })
     const results = messages.flatMap((message) => message.content).filter((block) => block.type === 'toolResultBlock')
@@ -41,7 +42,7 @@ class Scripted extends Model {
       yield { type: 'modelContentBlockStartEvent' }
       yield {
         type: 'modelContentBlockDeltaEvent',
-        delta: { type: 'textDelta', text: answer ?? JSON.stringify(results.map((result) => result.status)) },
+        delta: { type: 'textDelta', text: pictures.length ? pictures.join() : answer ?? JSON.stringify(results.map((result) => result.status)) },
       }
     }
     yield { type: 'modelContentBlockStopEvent' }

@@ -10,14 +10,14 @@ const { parse, stringify } = createRequire(join(harness, 'package.json'))('yaml'
 const files = {}
 for (const file of [
   'pipeline.ts', 'tsconfig.json', 'package-lock.json', '.env.example', 'start-herdr.sh',
-  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts', 'src/planning.ts', 'src/roles.ts',
+  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts', 'src/planning.ts', 'src/plan/guardrails.ts', 'src/plan/plan.ts', 'src/roles.ts',
   'src/strands-coder.ts', 'src/agentcore/protocol.ts', 'src/agentcore/checkout.ts',
   'src/agentcore/client.ts', 'src/agentcore/worker.ts', 'agentcore/Dockerfile',
   'agentcore/Dockerfile.dockerignore', 'agentcore/README.md', 'agentcore/execution-policy.json',
   'agentcore/trust-policy.json', 'agentcore/controller-policy.json',
-  ...['model', 'journal', 'state', 'checkout', 'engine', 'simulate', 'compare', 'cli'].map((name) => `src/roadmap/${name}.ts`),
+  ...['model', 'journal', 'state', 'checkout', 'sealed', 'mockups', 'relay', 'evaluations', 'evaluate', 'engine', 'simulate', 'compare', 'cli'].map((name) => `src/roadmap/${name}.ts`),
   ...readdirSync(join(harness, 'roles')).map((name) => 'roles/' + name),
-  'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs',
+  'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs', 'tools/browser.mjs',
 ]) files[file] = read(file)
 
 const manifest = JSON.parse(read('package.json'))

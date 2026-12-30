@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { checkCap, checkSpec, dir, ollamaUrl, type Cap, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
-import { clip, environment, fenced, interruptible, redact, run, StepError, type Job } from './process.js'
+import { clip, environment, fenced, interruptible, isolated, redact, run, StepError, type Job } from './process.js'
 import { discardOwn, ownTemp, sweep } from './scratch.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
@@ -254,7 +254,9 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
 }
 
 // `instructions` say who the agent is. They are its system prompt where the runner has one.
-export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string } & Cap
+// `images` are pictures that belong to the prompt, in this order.
+// `hide` are folders of this machine that it must not read. A worker in AWS never has them.
+export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string; hide?: string[]; images?: string[] } & Cap
 // `paneStart` is how long a Herdr pane may take to run its first command.
 type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore' | 'ollama'> & { paneStart?: number }
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
@@ -269,22 +271,24 @@ export async function runStep(config: StepConfig, step: Step, cwd: string, promp
 }
 
 async function perform(
-  config: StepConfig, { label, spec, writable, instructions, maxCost, price }: Step, cwd: string, prompt: string,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, price, hide = [], images = [] }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
   checkCap(label, { ...spec, maxCost, price })
   const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
   if (spec.runner === 'strands')
-    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, ollama: ollamaUrl(config.ollama), cap, instructions })
+    return runStrands(spec, cwd, prompt, writable, {
+      region: config.agentcore?.region, ollama: ollamaUrl(config.ollama), cap, instructions, images: images.map((path) => readFileSync(path)), execute: (at, argv, write) => isolated(at, argv, write, hide),
+    })
   if (spec.runner === 'agentcore') {
     checkSpec(label, spec, config.agentcore)
-    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap, instructions }, cwd)
+    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap, instructions, images: images.map((path) => readFileSync(path)) }, cwd)
   }
-  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost }, cwd, prompt, interrupt))
+  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost, hide, images }, cwd, prompt, interrupt))
 }
 
 let swept = false
 async function external(
-  config: StepConfig, { label, spec, writable, instructions, maxCost }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, hide, images = [] }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
 ): Promise<StepResult> {
   if (!swept) {
     swept = true
@@ -307,9 +311,18 @@ async function external(
         ' before exiting. Ask the user to approve leaving plan mode if needed.'
       console.log('Save the final response to', answer)
     }
+    // Copies where the agent can read them, whatever is hidden from it.
+    const pictures = images.map((path, i) => join(scratch, 'pictures', i + 1 + '.png'))
+    if (pictures.length) {
+      mkdirSync(join(scratch, 'pictures'))
+      images.forEach((path, i) => copyFileSync(path, pictures[i]))
+      prompt += '\nThe pictures, in order. Open every one before you answer: ' + pictures.join(', ')
+    }
     const argv = cliArgs(spec, prompt, writable || isPane, maxCost, instructions)
+    if (pictures.length && spec.cli === 'claude') argv.splice(1, 0, '--add-dir=' + join(scratch, 'pictures'))
+    if (pictures.length && spec.cli === 'codex') argv.splice(-1, 0, ...pictures.map((path) => '--image=' + path))
     if (isPane && !writable && spec.cli !== 'pi') argv.splice(1, 0, '--add-dir', responseDir)
-    const job = fenced(cwd, scratch, argv, writable)
+    const job = fenced(cwd, scratch, argv, writable, hide)
     if (isPane && !writable) job.env.HARNESS_RESPONSE = answer
     if (isPane) delete job.env.CI
     if (spec.cli === 'claude') {

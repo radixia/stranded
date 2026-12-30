@@ -210,6 +210,36 @@ With `--merge`, a complete run then moves `mainBranch` under the same lock as `s
 
 Each role takes its places from one shared limit, or from its own if `agents` or the role's file gives it a number. [Role files](../../.harness/src/roles.ts) are validated when a run starts, and the journal records the hash of each. Advisers run side by side before the architect. Reviewers run side by side on the same commit, and one refusal is enough to send it back. A review of something about to land goes before the review of a single feature. `openFeatures` is a separate limit. A feature takes its place when its build starts and keeps it until it lands or fails, so this also bounds the landing queue. After a restart, features that were open take their places first, even above a lowered limit: a new one could otherwise wait for a conflict that only an old one can resolve.
 
+### Tests by other agents
+
+Roles with the step `test` write the tests of a feature. Those without `sealed` start from the developer's commit, each in its own worktree, and the controller merges their commits into the feature. The event `tests.written` names the commit that has them, so a resumed run does not ask again. Before the merge, the controller runs each new file on the commit without the feature and sends back those that pass.
+
+Tests of a `sealed` role must not reach the developers. Git objects are shared by all worktrees, so these tests never enter the project's repository during the build. [sealed.ts](../../.harness/src/roadmap/sealed.ts) gives their author, and each check that uses them, a repository of its own with a single commit. The files are kept by content hash in the folder of the run, and `tests.sealed` records paths and hashes. A file that no longer has its hash stops the check. The sandbox hides these repositories, the folder of the run and the temporary folder of the machine from every agent and check. From the author it also hides the project's Git data and the worktrees of the developers.
+
+`test` in the engine runs the hidden tests of every feature that a commit contains, after its other checks, so they also guard landings. The failure that goes to the developer has no line that contains a line of a hidden test. The author gets the full text. The last commit of a complete roadmap adds the files, through the same checks and compare-and-swap as a landing.
+
+### Pages in a browser
+
+[browser.mjs](../../.harness/tools/browser.mjs) runs as one sandboxed command. It builds the product, starts it on a free port, runs the browser tests with the project's own Playwright, and compares pages with their mockups in the same browser. `testApart` in the engine calls it once for each commit, with the hidden browser tests of the features in that commit and the mockups whose features are all there. [mockups.ts](../../.harness/src/roadmap/mockups.ts) reads the mockups from the starting commit of the run, and `protect` covers their folder and the tokens.
+
+The comparison takes elements by role and name from the accessibility tree, and colours from the computed styles. It reports to the developer in full, because mockups are no secret. A failed browser test is reported like any hidden test.
+
+Pictures go to `.harness/.runs/<run>/screens/<commit>`. The controller copies only regular PNG files there, because the product ran in the folder they come from. `screens.reviewed` records the hash of each pair that a reviewer accepted, so an unchanged page costs no second call. It also records what a reviewer left to the owner, which stops the merge into `main`. Pictures reach `strands` and `agentcore` as image blocks, Codex through `--image`, and other command line agents as files in the step's scratch folder.
+
+### Products made of agents
+
+`measure` in the engine runs scenarios in rounds until `conclude` in [evaluate.ts](../../.harness/src/roadmap/evaluate.ts) knows the answer. It never decides within a round, because quick runs would then count more often than slow ones. Each run works in a checkout from [sealed.ts](../../.harness/src/roadmap/sealed.ts), read-only.
+
+The rule in [evaluations.ts](../../.harness/src/roadmap/evaluations.ts) is a mixture likelihood ratio against the threshold. By Ville's inequality its error holds however often it is checked and whenever it stops, provided that scenarios are drawn independently. The version tried k-th since the last landing gets the share 1/(k(k+1)) of the allowed error, and these shares add up to one. The comparison with the version in place uses observed rates of the scenarios both had, after at least half of `runs`, and has no such guarantee.
+
+A version is the hash of the Git tree, the evaluation with its hidden scenarios, and the names of the allowed models. `step.finished` carries the result of a run together with its cost, so a crash cannot keep one and lose the other. `evaluation.decided` is final for that version. Runs use the role `evaluation`, which is no agent: they count as cost, and not as agents at work. The journal format is 3 since then.
+
+[relay.ts](../../.harness/src/roadmap/relay.ts) listens on 127.0.0.1 in the controller. Each run gets its own random path, which also serves as its key and ends with it. The relay reserves the longest possible answer before it forwards a call, and only lets through request fields with a known price. A call without final usage in its answer is booked at its reservation. Cached input counts at Anthropic's usual factors, and at the full price for OpenAI. The relay reads each answer to the end before the product sees it, also a streamed one, so it can repeat a call that failed. A run is left out only if a request of the relay's own fails too, because a product must not be able to choose which of its runs count. A run that did something forbidden always counts. A run that sends more than 100 MB, more than 1,000 tool calls or data nested deeper than 100 levels is a bad run.
+
+Known limits. The product can reach the network, so nothing but the owner's `run` command keeps it from real tools. The size of a request is estimated at three bytes for each token, so requests with unusual text can cross `maxCost`. The share of the allowed error starts again after each landing, so the confidence holds for each landing and not for the whole roadmap. On macOS the sandbox does not hide the environment of other processes of the same user, and the controller holds the keys there. No real model has been evaluated yet.
+
+[plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
+
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
 
 ### Routes, faults and cost
