@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { configure, dir, roadmapSettings, type Config } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
+import { compare, renderComparison } from './compare.js'
 import { Engine, Halt, type Deps, type Worker } from './engine.js'
 import { readJournal } from './journal.js'
 import { plain, readRoadmap } from './model.js'
@@ -14,6 +15,7 @@ import { fold, longestChain, summary, type FeatureState, type Recorded, type Sta
 export const usage = `stranded roadmap run FILE [--merge] [--repo PATH] [--profile NAME]
 stranded roadmap resume [RUN] [--retry FEATURE]
 stranded roadmap status [RUN] [--json]
+stranded roadmap compare RUN BASELINE [--json]     Cost and landed share of two runs of the same roadmap
 stranded roadmap demo [FEATURES] [--agents N]     Simulated agents, no model calls`
 
 const runs = join(dir, '.runs')
@@ -168,6 +170,15 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
   if (command === 'status') {
     const state = summary(fold(readJournal(file(given[0] ?? latest(false))).events))
     return console.log(json ? JSON.stringify(state, null, 2) : render(state))
+  }
+  if (command === 'compare') {
+    if (given.length !== 2) throw Error('Usage: stranded roadmap compare RUN BASELINE [--json]')
+    const [run, baseline] = given.map((name) => {
+      if (!existsSync(file(name))) throw Error('Unknown run ' + name)
+      return readJournal(file(name)).events
+    })
+    const result = compare(run, baseline)
+    return console.log(json ? JSON.stringify(result, null, 2) : plain(renderComparison(result)))
   }
   if (command === 'demo') {
     const repo = temp('stranded-demo-')

@@ -152,6 +152,8 @@ stranded roadmap resume RUN --retry order-export
 
 The outcome is `complete`, `incomplete` when some features need a person or `mainBranch` could not move, or `paused` when the run stopped early. The report shows landed, failed, rejected and blocked features, time, time spent waiting for people, agent steps and cost. It also shows the longest chain of dependencies, which `run` prints before it starts too.
 
+`stranded roadmap compare RUN BASELINE` compares the cost per landed feature and the share of features that landed. To test whether your routes save money, run the same roadmap from the same commit twice, the second time with only the strongest model on every step. It gives no verdict if the features or the starting commit differ, a run is unfinished, or any cost is unknown or only your estimate. It does not measure quality beyond your own checks and review.
+
 Three figures help you tune a run:
 
 - **Time in the landing queue.** If something is waiting to land for most of the run, more agents will not help. Raise `batch`, then `lanes`.
