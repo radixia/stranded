@@ -196,12 +196,15 @@ function heading1(t: string): string {
   if (n(')') === n('(') + 1 && /^[^(].*\)\.?$/.test(t)) t = `(${t}`;
   return t.replace(/^(\(.*\))\.$/, '$1');
 }
-function article(annex: string, ls: string[], heading = ''): Article | undefined {
+/** One article from its lines, the first of which opens with "Art. N". */
+export function article(annex: string, ls: string[], heading = ''): Article | undefined {
   const { lines: clean, notes } = stripEditorial(ls);
   const m = ART.exec(clean[0] ?? '');
   if (!m) return undefined;
   const first = clean[0]!.slice(m[0].length);
   const body = splitLabels([first, ...clean.slice(1)].filter(l => l.trim()));
+  // A lone "((" and "." between heading and text belong to the marks, not to the law.
+  while (body.length && !/[\p{L}\d]/u.test(body[0]!)) body.shift();
   // Codes print heading and first comma on one line: "(Titolo). 1. Testo".
   const one = annex && !heading && /^(\((?:[^()]|\([^()]*\))*\))\.?\s*(?=(?:\d+\.\s*)?["«]?\p{Lu})/u.exec(body[0] ?? '');
   if (one && one[0].length < body[0]!.length) body.splice(0, 1, one[1]!, body[0]!.slice(one[0].length));
@@ -266,7 +269,9 @@ export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
   const pm = /eli\/id\/(\d{4})\/(\d\d)\/(\d\d)/.exec(eli);
   return {
     urn, type: /urn:nir:[^:]*:([^:]*)/.exec(urn)?.[1] ?? '',
-    title: squash([...all(act, 'p')].slice(0, 2).map(text).join(' ')),
+    title: squash([...all(act, 'p')].slice(0, 2).map(text).join(' '))
+      // The front matter goes on to name later laws, even in a text dated before them.
+      .replace(/(Entrata in vigore[^:]*:\s*\d+\/\d+\/\d{4}).*$/, '$1').replace(/\s*Decreto-Legge (?:convertito|decaduto|non convertito)\b.*$/i, ''),
     published: pub?.attrs.date ?? (pm ? `${pm[1]}-${pm[2]}-${pm[3]}` : ''),
     articles, closing: concl ? squash(text(concl)) : '',
   };
