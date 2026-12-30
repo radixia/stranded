@@ -22,7 +22,7 @@ for (const k of keys) {
 }
 let left = +(process.env.SHOW ?? 20);
 for (const s of all) for (const u of s.units) {
-  if (u.status === 'exact' || u.status === 'unscorable' || process.env.KIND && u.kind !== process.env.KIND || left-- <= 0) continue;
+  if (u.status === 'exact' || u.status === 'unproven' || u.status === 'unscorable' || process.env.KIND && u.kind !== process.env.KIND || left-- <= 0) continue;
   console.log(u.status, u.kind, u.editorOnly ? 'solo redazionale' : '', s.act.split(':').slice(-2).join(':'), '->', u.target.split(':').slice(-2).join(':'), 'art.', u.article, u.date, u.reasons.join(' / '),
     u.diff ? `\n     mio: ${u.diff.mine}\n     uff: ${u.diff.official}` : '');
 }

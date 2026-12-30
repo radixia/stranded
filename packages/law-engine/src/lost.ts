@@ -8,6 +8,8 @@ import { all, isEl, kid, kids, text, type El } from './xml.ts';
  * incomplete, so that nobody takes the export for the official text.
  */
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** The first `n` characters or so of an element's text. */
+const start = (e: El, n: number): string => { let s = ''; for (const k of e.kids) { if (s.length >= n) break; s += isEl(k) ? start(k, n - s.length) : k; } return s; };
 const p = (t: string): El => ({ name: 'p', attrs: {}, kids: [t] });
 
 /** "b" < "b-bis" < "c"; "2" < "2-bis" < "10". */
@@ -52,12 +54,17 @@ export function restoreLost(act: El): Set<El> {
   for (const b of bodies) walk(b, undefined);
   // Insertions that kept their text but lost their tag still tell where we are.
   const heads = new Map<string, Place | null>();
-  for (const r of rows) { const h = bare(text(r.e)).slice(0, 60); if (h.length > 20) heads.set(h, heads.has(h) ? null : r); }
-  for (const [id, t] of changes) if (!seen.has(id)) { const h = heads.get(bare(t).slice(0, 60)); if (h) seen.set(id, h); }
-  const whole = bare(bodies.map(text).join(' ')), order = [...seen.keys()].sort((a, b) => a - b);
+  for (const r of rows) { const h = bare(start(r.e, 200)).slice(0, 60); if (h.length > 20) heads.set(h, heads.has(h) ? null : r); }
+  for (const [id, t] of changes) if (!seen.has(id)) { const h = heads.get(bare(t.slice(0, 300)).slice(0, 60)); if (h) seen.set(id, h); }
+  // For each row, the one after it in the same list, and whether it opens the list.
+  const after = new Map<El, typeof rows[0]>(), opens = new Set<El>(), last = new Map<El, typeof rows[0]>();
+  for (const r of rows) { const l = last.get(r.parent); if (l) after.set(l.e, r); else opens.add(r.e); last.set(r.parent, r); }
+  const maybe = [...changes.keys()].some(id => !seen.has(id));
+  const whole = maybe ? bare(bodies.map(text).join(' ')) : '', order = [...seen.keys()].sort((a, b) => a - b);
   const lost = [...changes].filter(([id, t]) => {
     if (seen.has(id)) return false;
-    const n = bare(t); return n.length > 3 && !whole.includes(n.slice(0, 60)) && !whole.includes(n.slice(-60));
+    const a = bare(t.slice(0, 300)).slice(0, 60), z = bare(t.slice(-300)).slice(-60);
+    return a.length > 3 && !whole.includes(a) && !whole.includes(z);
   }).sort((a, b) => a[0] - b[0]);
   for (const [id, t] of lost) {
     const lo = seen.get(order.filter(o => o < id).pop() ?? -1), hi = seen.get(order.find(o => o > id) ?? -1);
@@ -65,9 +72,9 @@ export function restoreLost(act: El): Set<El> {
     const l = labelOf(t.replace(/^[\s(]*\(\(\s*/, '').trim());
     const spots: { list: El[]; after: El; article: El; gap: boolean; before?: boolean }[] = [];
     if (l && l.num !== '1' || l && l.kind !== 'comma') for (let i = 0; i < rows.length; i++) {
-      const r = rows[i]!, next = rows.slice(i + 1).find(x => x.parent === r.parent);
+      const r = rows[i]!, next = after.get(r.e);
       if (r.kind !== (l.kind === 'comma' ? 'paragraph' : 'point') || /^\d/.test(r.num) !== /^\d/.test(l.num)) continue;
-      const first = rows.find(x => x.parent === r.parent) === r;
+      const first = opens.has(r.e);
       if (next && r.article !== next.article) continue;
       if (less(r.num, l.num) && (!next || less(l.num, next.num)) && (!hi || r.at < hi.at) && (!lo || !next || next.at > lo.at))
         spots.push({ list: r.parent.kids as El[], after: r.e, article: r.article, gap: next ? !l.num.includes('-') : /;\s*$/.test(text(r.e).replace(/\)\)\s*$/, '')) });

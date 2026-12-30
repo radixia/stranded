@@ -2,7 +2,7 @@ import { applyOp, readArticles, resolve, settle } from './apply.ts';
 import { Citations } from './cite.ts';
 import { readEdits, type Edit, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
-import { mask, OPEN_END, Q, QRE } from './quotes.ts';
+import { mask, type Masked, OPEN_END, Q, QRE } from './quotes.ts';
 import { buildTree, normNum } from './structure.ts';
 
 /**
@@ -229,6 +229,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
 }
 
 const SPLIT = /(?<=[;:.»"])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/;
+const unmask = (s: string, m: Masked) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `${m.marks[+i]![0]}${m.quotes[+i]}${m.marks[+i]![1]}`);
 const linesOf = (ns: Node[]): string[] => ns.flatMap(n => [squash(`${n.label} ${n.text}`), ...linesOf(n.kids), ...(n.tail ? [n.tail] : [])]);
 
 /**
@@ -246,8 +247,7 @@ export function nested(a: Article): Article {
   if (plain) { rub = node('rubric', '', '', plain[1]!); body = [...body[0]!.slice(plain[0].length).split(/(?<=[.;:»])\s+(?=(?:\d+(?:-\w+)?\.|[a-z](?:-\w+)?\)) )/), ...body.slice(1)]; }
   const src = body.join('\n'), m = mask(src);
   if (m.broken) return clone(a);
-  const [o, c] = src.includes('«') ? ['«', '»'] : src.includes('“') ? ['“', '”'] : ['"', '"'];
-  const back = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `${o}${m.quotes[+i]}${c}`);
+  const back = (s: string) => unmask(s, m);
   const walk = (n: Node) => { n.text = back(n.text); n.tail = back(n.tail); n.kids.forEach(walk); };
   const nodes = buildTree(m.text.split('\n'));
   nodes.forEach(walk);
@@ -261,13 +261,12 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
   if (typeof spot === 'string') return { ok: false, doubts: [spot] };
   const want = inner[0]?.kind === 'article' ? inner[0] : undefined, steps = want ? inner.slice(1) : inner;
   const named = steps[0] && steps[0].num[0] !== '#' && RANK[steps[0].kind] <= 3 ? steps[0] : op.t === 'insertUnit' ? op.anchor : op.t === 'replaceUnit' || op.t === 'repealUnit' ? op.units[0] : undefined;
-  interface Hit { n: Node; field: 'text' | 'tail'; open: string; close: string; m: ReturnType<typeof mask>; i: number; lead: string; nodes: Node[] }
+  interface Hit { n: Node; field: 'text' | 'tail'; m: ReturnType<typeof mask>; i: number; lead: string; nodes: Node[] }
   const hits: Hit[] = [];
   const look = (n: Node) => {
     for (const field of ['text', 'tail'] as const) {
       const src = n[field]; if (!/[«“"]/.test(src)) continue;
       const m = mask(src); if (m.broken) continue;
-      const [open, close] = src.includes('«') ? ['«', '»'] : src.includes('“') ? ['“', '”'] : ['"', '"'];
       m.quotes.forEach((q, i) => {
         if (!/seguent[ei][^\u27e6]{0,40}$/i.test(m.text.slice(0, m.text.indexOf(Q(i))))) return;
         let body = q, lead = '';
@@ -278,7 +277,7 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
         const has = (ns: Node[]): boolean => ns.some(x => x.num === named!.num && (x.kind === named!.kind || x.kind === 'sub') || has(x.kids));
         if (named && named.num[0] !== '#' && !has(nodes)) return;
         if (!named && !steps.length && 'old' in op && !squash(q).includes(squash(op.old))) return;
-        hits.push({ n, field, open: open!, close: close!, m, i, lead, nodes });
+        hits.push({ n, field, m, i, lead, nodes });
       });
     }
     n.kids.forEach(look);
@@ -290,7 +289,7 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
   const r = applyOp(sub, steps, op);
   if (!r.ok) return r;
   h.m.quotes[h.i] = `${h.lead}${linesOf(sub.nodes).join('\n')}`;
-  h.n[h.field] = h.m.text.replace(new RegExp(QRE, 'g'), (_, i: string) => `${h.open}${h.m.quotes[+i]}${h.close}`);
+  h.n[h.field] = unmask(h.m.text, h.m);
   return r;
 }
 

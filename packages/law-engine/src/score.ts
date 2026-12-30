@@ -18,7 +18,8 @@ export interface Unit {
   listed: number;
   /** Part of the repeal of a whole act, which counts as one edit however many articles it has. */
   whole?: boolean;
-  status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
+  /** `unproven`: right, but the official text was already the same the day before, so it proves nothing. */
+  status: 'exact' | 'unproven' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
   /** Wrong only in punctuation or spacing that no edit of the act touches. */
   editorOnly?: boolean;
@@ -145,7 +146,7 @@ function judge(u: Unit, before: Article | undefined, mine: Article | undefined, 
   if (official?.incomplete) return off(u, HOLE);
   u.reasons = [...new Set(doubts)]; u.flagged = u.reasons.length > 0;
   const m = canon(mine), o = canon(official);
-  if (m && m === o) u.status = 'exact';
+  if (m && m === o) u.status = canon(before) === o ? 'unproven' : 'exact';
   else {
     u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(m, o);
     if (editorOnly(canon(before), m, o)) u.editorOnly = true;
@@ -271,9 +272,10 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
         from = b === 'missing' ? undefined : pickArt(b, g.annex, g.id);
         const r = applyAll(from, t.now); doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article;
         // Did another act change the article in between?
-        const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id);
-        if (canon(as) !== canon(now)) {
-          const again = as && now && mine && replay(as, now, mine);
+        // Compare with what the undone edits alone would have left, then with the official text of their day.
+        const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id), alone = applyAll(from, t.undo.map(x => x.e)).article;
+        if (canon(alone) !== canon(now)) {
+          const again = now && mine && (alone && replay(alone, now, mine) || as && replay(as, now, mine));
           if (again) mine = again; else doubts.push('articolo modificato da un altro atto prima della conversione');
         }
       } else { const r = applyAll(from, t.now); doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article; }
@@ -338,7 +340,7 @@ function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['s
   for (const us of acts.values()) {
     const seen = us.filter(u => u.status !== 'unscorable'), has = (s: Unit['status']) => seen.some(u => u.status === s);
     // Exact only if every article is; one silent error makes the whole repeal a silent error.
-    const status = !seen.length ? 'unscorable' : has('wrong-silent') ? 'wrong-silent' : has('missed') ? 'missed' : has('wrong-flagged') ? 'wrong-flagged' : 'exact';
+    const status = !seen.length ? 'unscorable' : has('wrong-silent') ? 'wrong-silent' : has('missed') ? 'missed' : has('wrong-flagged') ? 'wrong-flagged' : has('unproven') ? 'unproven' : 'exact';
     out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.some(u => u.flagged), editorOnly: false, kind: 'edit' });
   }
   return out;
@@ -358,6 +360,7 @@ export function totals(scores: ActScore[]) {
     acts: scores.length, articles: arts.length, articlesExact: arts.filter(u => u.status === 'exact').length,
     edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.status === 'wrong-flagged' || u.status === 'missed'),
     silent: sum(in_, u => u.status === 'wrong-silent'), exactButFlagged: sum(in_, u => u.status === 'exact' && u.flagged),
+    unproven: sum(in_, u => u.status === 'unproven'),
     /** Inside flagged and silent, not on top of them. */
     editorOnly: sum(in_, u => u.editorOnly),
     /** Counted edits that no editors' list has: the engine alone reads them. */
