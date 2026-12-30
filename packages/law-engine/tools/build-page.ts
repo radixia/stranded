@@ -11,11 +11,23 @@ for (const f of readdirSync(out)) if (/^part-\d+\.json$/.test(f)) {
   for (const [from, to] of [[p.totals, t], [p.why, why]]) for (const [k, v] of Object.entries(from as Record<string, number>)) to[k] = (to[k] ?? 0) + v;
   acts.push(...p.acts);
 }
-// Acts travel in sixteen packs, so a page update is always the same short list of files.
+// Acts travel in forty packs, so a page update is always the same short list of files.
 mkdirSync(`${out}/packs`, { recursive: true });
-const packs: [string, unknown][][] = Array.from({ length: 16 }, () => []), sizes = packs.map(() => 0);
+type Shown = { before: string; mine: string; official?: string; edits: { clause: string }[] };
+/** The page is for reading: clauses are cut where it cuts them, very long texts are shortened, and unread edits have no text to compare. */
+const LONG = 9000;
+const slim = (u: Shown): Shown => {
+  const first = (a: string, b: string) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
+  // Start a little before the first change, so that shortening never hides it.
+  const at = Math.max(0, Math.min(first(u.before, u.mine), u.official === undefined ? Infinity : first(u.mine, u.official)) - 800);
+  const cut = (t: string) => t.length > LONG ? `${at ? '[…] ' : ''}${t.slice(at, at + LONG)}${t.length > at + LONG ? ' [… shortened on this page]' : ''}` : t;
+  const edits = u.edits.map(e => ({ ...e, clause: e.clause.slice(0, 701) }));
+  if (!u.edits.length) { const { official: _, ...rest } = u; return { ...rest, before: '', mine: '', edits }; }
+  return { ...u, before: cut(u.before), mine: cut(u.mine), ...(u.official === undefined ? {} : { official: cut(u.official) }), edits };
+};
+const packs: [string, unknown][][] = Array.from({ length: 40 }, () => []), sizes = packs.map(() => 0);
 for (const a of acts) {
-  const body = readFileSync(`${out}/acts/${a.id}.json`, 'utf8'), k = sizes.indexOf(Math.min(...sizes));
+  const body = JSON.stringify((JSON.parse(readFileSync(`${out}/acts/${a.id}.json`, 'utf8')) as Shown[]).map(slim)), k = sizes.indexOf(Math.min(...sizes));
   a.pack = k; sizes[k]! += body.length + 1; packs[k]!.push([a.id, JSON.parse(body)]);
 }
 packs.forEach((p, k) => writeFileSync(`${out}/packs/${k}.json`, JSON.stringify(Object.fromEntries(p))));
