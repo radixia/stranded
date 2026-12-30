@@ -11,7 +11,7 @@ export const format = 3
 export const evaluation = 'evaluation'
 // One run of a scenario on one version, or the price of a question. Without `pass` it does not count.
 export type Sample = { key: string; scenario?: string; critical?: boolean; pass?: boolean; reason?: string; observed?: string }
-export type Tried = { evaluation: string; place: number; spent: number; scenarios: Record<string, { good: number; runs: number; critical: boolean }>; bad: { scenario: string; reason: string; observed?: string }[] }
+export type Tried = { evaluation: string; place: number; spent: number; lost: number; scenarios: Record<string, { good: number; runs: number; critical: boolean }>; bad: { scenario: string; reason: string; observed?: string }[] }
 export type Verdict = { evaluation: string; key: string; pass: boolean; good: number; runs: number; low: number; high: number; detail: string }
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 // All places for agents, those only a developer can take if each role has its own, and the most open features.
@@ -190,8 +190,10 @@ function pass(state: State, ms: number) {
 }
 
 function sampled(state: State, name: string, { key, scenario, critical = false, pass, reason, observed }: Sample, cost: number) {
-  const tried = (state.tried[key] ??= { evaluation: name, place: (state.places[name] = (state.places[name] ?? 0) + 1) - 1, spent: 0, scenarios: {}, bad: [] })
-  tried.spent += cost
+  const tried = (state.tried[key] ??= { evaluation: name, place: (state.places[name] = (state.places[name] ?? 0) + 1) - 1, spent: 0, lost: 0, scenarios: {}, bad: [] })
+  // Runs that the service spoiled cost money too, but say nothing about the version.
+  if (pass === undefined) tried.lost += cost
+  else tried.spent += cost
   if (scenario === undefined || pass === undefined) return
   const tally = (tried.scenarios[scenario] ??= { good: 0, runs: 0, critical })
   tally.runs++

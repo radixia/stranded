@@ -244,7 +244,7 @@ export class Engine {
       if (this.mockups.length || this.evaluations.length || this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
         this.sealed.clear()
         // Other steps keep the messages of their agents in temporary folders.
-        this.hide = [...this.sealed.hidden(), tmpdir()]
+        this.hide = [...this.sealed.hidden(), tmpdir(), ...(this.evaluations.length ? this.envFiles() : [])]
         this.hideCode = [
           ...this.hide, this.checkouts.root, await g(this.config.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
         ]
@@ -857,14 +857,19 @@ export class Engine {
     if (!this.evaluations.length) throw Error('There is no evaluation in ' + folder + ' yet')
     for (const provider of new Set(Object.values(models).map((m) => m.provider)))
       if (!process.env[keys[provider]]) throw Error('The evaluations use models of ' + provider + ', so put ' + keys[provider] + ' in .env')
-    this.relay = await Relay.open(models, this.deps.services)
+    this.relay = await Relay.open(models, this.deps.services, this.deps.backoffMs)
+  }
+  // With the keys for evaluations, which no agent may have.
+  private envFiles() {
+    const { repo } = this.config
+    return [join(dir, '.env'), join(repo, '.env'), join(repo, '.harness', '.env')]
   }
   // Where this machine keeps logins and keys, as far as Stranded knows.
   private secrets() {
-    const { accounts, repo } = this.config
+    const { accounts } = this.config
     const given = [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME, process.env.AWS_SHARED_CREDENTIALS_FILE, ...Object.values(accounts),
       ...Object.entries(process.env).filter(([name]) => /^CLAUDE_\w+_DIR$/.test(name)).map(([, path]) => path)]
-    return [...logins(), join(dir, '.env'), join(repo, '.env'), join(repo, '.harness', '.env'), ...given.filter((path) => path !== undefined && path !== '').map((path) => resolve(path!.replace(/^~(?=\/|$)/, homedir())))]
+    return [...logins(), ...given.filter((path) => path !== undefined && path !== '').map((path) => resolve(path!.replace(/^~(?=\/|$)/, homedir())))]
   }
   // Pays for one run of the product or one question to a judge, within the limits of the roadmap.
   private paid<T>(e: Evaluation, action: () => Promise<Paid<T>>, sample?: (result: Paid<T>) => Sample) {
@@ -918,7 +923,13 @@ export class Engine {
     const [f] = group
     if (!unfit || group.length !== 1 || !unfit.unseen.includes(f.id) || this.doubted.has(f) || !wanted()) return unfit
     this.doubted.add(f)
-    return (await this.seal(f, unfit.raw, true)) ? this.evaluate(commit, wanted) : unfit
+    const changed = await this.seal(f, unfit.raw, true).catch((error) => {
+      if (error instanceof Halt || error?.fatal || this.halted) throw error
+      this.outOfDisk(error, tmpdir())
+      // Without a better scenario, the first ones stand.
+      return false
+    })
+    return changed ? this.evaluate(commit, wanted) : unfit
   }
   private async evaluate(commit: string, wanted: () => boolean): Promise<Unfit | undefined> {
     if (!this.evaluations.length) return
@@ -949,7 +960,11 @@ export class Engine {
       return
     }
     return this.sealed.use('evaluate', commit, async (cwd) => {
-      await this.checks.run(() => this.install(cwd), Rank.landing)
+      await this.checks.run(() => this.install(cwd), Rank.landing).catch(async (error) => {
+        await this.pause()
+        this.outOfDisk(error, cwd)
+        throw new Halt('Setup failed for an evaluation, on a commit where it had just passed. Something outside may be down, such as a registry. ' + excerpt(error))
+      })
       for (const one of list) {
         const { e, key } = one
         await this.trust(e)
@@ -979,6 +994,9 @@ export class Engine {
       if (!wanted()) throw new Rejection('evaluation', 'Nobody needs this result any more')
       const known = conclude(e, state, key)
       const left = Math.floor((e.budgetUsd - (state.tried[key]?.spent ?? 0)) / e.maxCost + 1e-9)
+      const { lost = 0 } = state.tried[key] ?? {}
+      if (!('pass' in known) && lost > e.budgetUsd)
+        throw new Halt('Failures of the model service used up $' + lost.toFixed(2) + ' for evaluation ' + e.name + ', more than its budgetUsd. Nothing is decided about this version')
       if ('pass' in known || left < 1) {
         const pass = 'pass' in known && known.pass
         const { detail, ...numbers } = explain(e, state, key, pass)

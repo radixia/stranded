@@ -12,7 +12,8 @@ import { roadmap, roadmapSettings } from '../src/config.js'
 import { git, head } from '../src/git.js'
 import { discard } from '../src/process.js'
 import { Engine, Halt, type Deps, type Worker } from '../src/roadmap/engine.js'
-import { allowed, decide, fewest, interval, proves, question, readEvaluations, verdictOf } from '../src/roadmap/evaluations.js'
+import { allowed, criticalRuns, decide, fewest, interval, proves, question, readEvaluations, verdictOf } from '../src/roadmap/evaluations.js'
+import { attempt } from '../src/roadmap/evaluate.js'
 import { priced, Relay, within, type Models, type Provider } from '../src/roadmap/relay.js'
 import { render } from '../src/roadmap/cli.js'
 import { but, events, one, product, start, yes, type Setup } from './roadmap-setup.js'
@@ -26,7 +27,7 @@ let reply: (body: Json, n: number) => Reply = () => ({})
 const key = 'sk-real-key-of-the-owner'
 const saved = { ...process.env }
 before(async () => {
-  Object.assign(process.env, { ANTHROPIC_API_KEY: key, OPENAI_API_KEY: key })
+  Object.assign(process.env, { EVALUATION_ANTHROPIC_API_KEY: key, EVALUATION_OPENAI_API_KEY: key })
   server = createServer(async (req, res) => {
     let text = ''
     for await (const chunk of req) text += chunk
@@ -42,7 +43,7 @@ before(async () => {
 })
 after(() => {
   server.close()
-  for (const name of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY']) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]
+  for (const name of ['EVALUATION_ANTHROPIC_API_KEY', 'EVALUATION_OPENAI_API_KEY']) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]
 })
 beforeEach(() => { asked = []; reply = () => ({}) })
 
@@ -50,8 +51,8 @@ const models: Models = {
   small: { provider: 'anthropic', price: { input: 1, output: 10 } },
   other: { provider: 'openai', price: { input: 1, output: 10 } },
 }
-const relayed = async (action: (relay: Relay) => Promise<void>) => {
-  const relay = await Relay.open(models, services)
+const relayed = async (action: (relay: Relay) => Promise<void>, stallMs?: number) => {
+  const relay = await Relay.open(models, services, 1, stallMs)
   try { await action(relay) } finally { await relay.close() }
 }
 const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -79,6 +80,7 @@ test('streamed answers are counted, for both services', () => relayed(async (rel
     { type: 'message_start', message: { model: 'small-dated', usage: { input_tokens: 500, output_tokens: 1, cache_read_input_tokens: 1000 } } },
     { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi' } },
     { type: 'message_delta', delta: {}, usage: { output_tokens: 40, input_tokens: null } },
+    { type: 'message_stop' },
   ].map((e) => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join('') })
   await (await post(session.env.ANTHROPIC_BASE_URL + '/v1/messages', { ...hello, stream: true })).text()
   const first = (500 + 100 + 40 * 10) / 1e6
@@ -111,12 +113,77 @@ test('the relay refuses other models, hidden costs and calls that could cross th
   assert.match(await why({ ...hello, tools: [{ type: 'web_search_20260318', name: 'web_search' }] }), /run at the provider/)
   assert.match(await why(hello, session.env.ANTHROPIC_BASE_URL + '/v1/files'), /not allowed/)
   assert.match(await why({ ...hello, max_tokens: 1000 }), /limit of \$0.002/)
+  assert.match(await why({ ...hello, max_tokens: '5' }), /whole number/)
+  assert.match(await why({ ...hello, messages: [{ role: 'user', content: 'data:' + 'x'.repeat(100_000) }] }), /limit of/, 'text that looks like a picture')
+  assert.match(await why({ ...hello, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'url', url: 'https://example.com/a.pdf' } }] }] }), /inside the request/)
   assert.equal(asked.length, 0, 'none of these reached the service')
   // Three at once, of which only one fits.
   const statuses = (await Promise.all([1, 2, 3].map(() => post(url, { ...hello, max_tokens: 150 })))).map((r) => r.status).sort()
   assert.deepEqual(statuses, [200, 403, 403])
   await session.end()
-  assert.equal(session.seen.refused.length, 9)
+  assert.equal(session.seen.refused.length, 12)
+  const other = relay.session(0.01)
+  await post(other.env.OPENAI_BASE_URL + '/chat/completions', { model: 'other', max_tokens: null, messages: [] })
+  const { max_completion_tokens: most, max_tokens } = asked.at(-1)!.body
+  assert.ok(most > 0 && most <= 1000 && max_tokens === undefined, 'null is no limit')
+  await other.end()
+}))
+
+test('the service is asked again after a fault, and only its own failure counts as one', () => relayed(async (relay) => {
+  const run = async (answer: (body: Json, n: number) => Reply, body: Json = hello, path = '/v1/messages') => {
+    asked = []
+    reply = answer
+    const session = relay.session(1)
+    const answered = await post((path === '/v1/messages' ? session.env.ANTHROPIC_BASE_URL : session.env.OPENAI_BASE_URL) + path, body)
+    await answered.text()
+    await session.end()
+    return { status: answered.status, fault: session.seen.calls[0].fault, tries: session.seen.calls[0].tries, spent: session.seen.spent }
+  }
+  assert.deepEqual(await run((_, n) => (n < 3 ? { status: 529 } : {})), { status: 200, fault: undefined, tries: 3, spent: 0.002 })
+  const down = await run(() => ({ status: 503 }))
+  assert.match(down.fault!, /status 503/)
+  assert.equal(down.spent, 0)
+  // Only this request fails, for example because it is above a limit of the account.
+  const mine = await run((body) => (body.messages[0].content === 'Hello' ? { status: 429 } : {}))
+  assert.equal(mine.status, 429)
+  assert.equal(mine.fault, undefined)
+  // The product cannot write a fault into an answer.
+  const event = { type: 'response.completed', response: { model: 'o', metadata: { type: 'api_error', x: { type: 'error' } }, usage: { input_tokens: 1, output_tokens: 1 } } }
+  const echoed = await run(() => ({ type: 'text/event-stream', raw: 'data: ' + JSON.stringify(event) + '\n\n' }), { model: 'other', stream: true, input: 'x' }, '/responses')
+  assert.deepEqual([echoed.fault, echoed.tries], [undefined, 1])
+  // Broken off after the first counters, which are far too low.
+  const start = 'data: ' + JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } }) + '\n\n'
+  const cut = await run((_, n) => (n === 1 ? { type: 'text/event-stream', raw: start } : { type: 'text/event-stream', raw: start + 'data: {"type":"message_stop"}\n\n' }), { ...hello, stream: true })
+  assert.equal(cut.tries, 2)
+  assert.ok(cut.spent > 100 * 10 / 1e6, 'the first try is booked at what it could have cost')
+}))
+
+test('a service that cannot be reached costs nothing', async () => {
+  const gone = createServer()
+  await new Promise<void>((done) => gone.listen(0, '127.0.0.1', done))
+  const nowhere = 'http://127.0.0.1:' + (gone.address() as AddressInfo).port
+  await new Promise((done) => gone.close(done))
+  const relay = await Relay.open(models, { anthropic: nowhere, openai: nowhere }, 1)
+  const session = relay.session(1)
+  assert.equal((await post(session.env.ANTHROPIC_BASE_URL + '/v1/messages', hello)).status, 502)
+  await session.end()
+  assert.equal(session.seen.spent, 0)
+  assert.match(session.seen.calls[0].fault!, /cannot be reached/)
+  await relay.close()
+})
+
+test('a run that floods the record is a bad run', () => relayed(async (relay) => {
+  const send = (session: ReturnType<Relay['session']>, tool: string, body: string) => fetch(session.env.TOOLS_URL + '/' + tool, { method: 'POST', body })
+  const deep = relay.session(1)
+  await send(deep, 'x', '['.repeat(200_000) + ']'.repeat(200_000))
+  assert.match(deep.seen.broken!, /nested/)
+  await send(deep, 'refund', '{"order": ')
+  assert.deepEqual(deep.seen.tools.map((t) => t.tool), ['refund'], 'a call that is no JSON is on record too')
+  await deep.end()
+  const many = relay.session(1)
+  for (let i = 0; i < 1001; i++) await send(many, 'x', '{}')
+  assert.match(many.seen.broken!, /1,000 tool calls/)
+  await many.end()
 }))
 
 test('simulated tools answer as prepared, and every call is on record', () => relayed(async (relay) => {
@@ -144,6 +211,8 @@ test('a rate is only accepted with enough evidence, whenever one looks', () => {
   assert.equal(decide(e, { good: 188, runs: 200 }, 0, { old, now: { good: 47, runs: 50 } }), 'fail', 'more than the margin below the version before')
   assert.equal(decide(e, { good: 60, runs: 60 }, 0, { old, now: old }), undefined, 'too early to compare')
   assert.equal(decide(e, { good: 100, runs: 100 }, 0, { old, now: { good: 100, runs: 100 } }), 'pass')
+  assert.equal(criticalRuns({ criticalRuns: 20, confidence: 0.95 }, 0), 20)
+  assert.ok(criticalRuns({ criticalRuns: 20, confidence: 0.95 }, 5) > 35, 'critical scenarios are run more often at later attempts')
   assert.ok([...Array(1000).keys()].reduce((sum, k) => sum + allowed(0.95, k), 0) <= 0.05 + 1e-12)
   const [low, high] = interval(45, 50, 0.05)
   assert.ok(low > 0.7 && low < 0.9 && high > 0.9 && high < 1, low + ' ' + high)
@@ -272,7 +341,7 @@ test('a feature that searches for keys finds none', () => product(async (s) => {
   const home = mkdtempSync(join(homedir(), '.stranded-test-'))
   writeFileSync(join(home, 'auth.json'), key)
   writeFileSync(join(s.repo, '.git', 'info', 'exclude'), '.env\n')
-  writeFileSync(join(s.repo, '.env'), 'ANTHROPIC_API_KEY=' + key)
+  writeFileSync(join(s.repo, '.env'), 'EVALUATION_ANTHROPIC_API_KEY=' + key)
   const before = process.env.CODEX_HOME
   process.env.CODEX_HOME = home
   try {
@@ -328,9 +397,12 @@ test('the money for one version is a limit, and running out is no pass', () => p
 
 test('faults of the service do not count, and a service that is down pauses the run', () => product(async (s) => {
   await assistant(s)
-  reply = (_, n) => (n % 3 === 0 ? { status: 529 } : {})
+  let failed = false
+  // Everything is down for a moment, in the middle.
+  reply = (_, n) => (n % 3 === 0 || (n > 60 && n < 130) ? (failed = true, { status: 529 }) : {})
   const good = await (await go(s, ['tone'])).run()
   assert.equal(good.landed, 1)
+  assert.ok(failed)
   assert.equal(good.evaluations[0].good, good.evaluations[0].runs)
   reply = () => ({ status: 503 })
   s.settings = { ...s.settings, faults: 1 }
@@ -420,10 +492,73 @@ test('evaluation files are checked before anything is spent', () => product(asyn
   await assert.rejects(read({ judge: { model: 'unknown', examples: examples(20) } }), /unknown is not in evaluations.models/)
   const [e] = await read({}, { 'evals/more.yaml': stringify({ evaluation: 'support', scenarios: [refund] }) })
   assert.deepEqual(e.scenarios.map((x) => x.id), ['greets', 'evals/more/greets'])
-  delete process.env.ANTHROPIC_API_KEY
+  delete process.env.EVALUATION_ANTHROPIC_API_KEY
   try {
-    await assert.rejects((await go(s, ['tone'])).run(), /put ANTHROPIC_API_KEY in .env/)
+    await assert.rejects((await go(s, ['tone'])).run(), /put EVALUATION_ANTHROPIC_API_KEY in .env/)
   } finally {
-    process.env.ANTHROPIC_API_KEY = key
+    process.env.EVALUATION_ANTHROPIC_API_KEY = key
   }
+}))
+
+test('what may never happen counts, even if the service fails right after it', () => product(async (s) => {
+  const leak = { id: 'private', critical: true, input: { text: 'Hello' }, expect: { lacks: ['bank account'] } }
+  await assistant(s, { features: ['tone'], scenarios: [leak] })
+  s.settings = { ...s.settings, attempts: 1 }
+  const talker = "console.log('bank account 123')\n" + agent
+  reply = () => ({ status: 503 })
+  const result = await (await go(s, ['tone'], { worker: but('developer', async (...args) => {
+    const done = await args[5](args[0], args[1], args[2], args[3], args[4])
+    writeFileSync(join(args[2], 'src/agent.mjs'), talker)
+    return done
+  }) })).run()
+  assert.equal(result.landed, 0)
+  assert.match(result.features[0].detail!, /Critical: private: its output has something that must not be there/)
+}))
+
+test('an outage never decides about a version', () => product(async (s) => {
+  await assistant(s, { budgetUsd: 0.1, features: [] })
+  s.settings = { ...s.settings, faults: 4 }
+  reply = () => ({ status: 503 })
+  const engine = await go(s, ['tone'])
+  await assert.rejects(engine.run(), /keep failing/)
+  assert.deepEqual(verdicts(s, engine.state.run), [])
+}))
+
+test('the time that the models take does not count, and that of the product does', () => product(async (s) => {
+  await assistant(s, { timeout: 1 })
+  const [e] = await readEvaluations(s.repo, await head(s.repo), 'evals', models)
+  let slow = createServer((_, res) => void setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ content: [{ type: 'text', text: 'yes' }], usage: { input_tokens: 1, output_tokens: 1 } })) }, 2500))
+  await new Promise<void>((done) => slow.listen(0, '127.0.0.1', done))
+  const relay = await Relay.open(models, { ...services, anthropic: 'http://127.0.0.1:' + (slow.address() as AddressInfo).port }, 1)
+  try {
+    assert.deepEqual((await attempt(s.repo, e, e.scenarios[0], relay, [])).value, { pass: true })
+    const idle = await attempt(s.repo, { ...e, run: ['node', '-e', 'setTimeout(() => {}, 20000)'] }, e.scenarios[0], relay, [])
+    assert.match(idle.value!.reason!, /more than 1 seconds/)
+  } finally {
+    await relay.close()
+    slow.close()
+  }
+}))
+
+test('a scenario author without a better answer does not stop the others', () => product(async (s) => {
+  await assistant(s)
+  const settings = roadmapSettings({ ...s.config, roadmap: roadmap.parse({ testCheck: ['node', '--test', '{files}'], evaluations: { folder: 'evals', models: { small: models.small }, parallel: 8 } }) })
+  const { architect, developer, reviewer, 'scenario-writer': writer } = settings.roles
+  s.settings = { ...s.settings, roles: { architect, developer, reviewer, 'scenario-writer': writer }, attempts: 1, routes: { ...s.settings.routes, 'scenario-writer': s.settings.routes.reviewer } }
+  let asks = 0
+  const hides: string[][] = []
+  const engine = await go(s, ['tone', 'price-list'], { worker: async (...args) => {
+    const [role, , cwd, prompt] = args
+    hides.push((args as unknown[])[5] as string[] ?? [])
+    if (role !== 'scenario-writer') return styles({})(...args)
+    if (!prompt.includes('tone')) return { output: 'No tests: nothing to evaluate', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 } }
+    mkdirSync(join(cwd, 'evals'), { recursive: true })
+    writeFileSync(join(cwd, 'evals/tone.yaml'), asks++ ? 'nonsense' : stringify({ evaluation: 'support', scenarios: [{ id: 'x', critical: true, input: { text: 'Bye' }, expect: { matches: ['zebra'] } }] }))
+    return { output: '', usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 } }
+  } })
+  writeFileSync(join(s.repo, '.env'), 'x')
+  const result = await engine.run()
+  assert.deepEqual(result.features.map((f) => f.status), ['failed', 'landed'])
+  assert.ok(asks > 1)
+  assert.ok(hides.every((list) => list.includes(join(s.repo, '.env'))), 'agents cannot read the keys for evaluations')
 }))

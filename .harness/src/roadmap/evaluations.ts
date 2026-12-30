@@ -134,8 +134,9 @@ export type Tally = { good: number; runs: number }
 // them add up to no more than the one that was agreed. `place` counts the versions tried before this one.
 export const allowed = (confidence: number, place: number) => (1 - confidence) / ((place + 1) * (place + 2))
 // A later version needs stronger evidence, so it may have more runs.
-export const most = (e: Pick<Evaluation, 'runs' | 'confidence'>, place: number) =>
-  Math.ceil((e.runs * Math.log(allowed(e.confidence, place))) / Math.log(allowed(e.confidence, 0)))
+const grown = (runs: number, confidence: number, place: number) => Math.ceil((runs * Math.log(allowed(confidence, place))) / Math.log(allowed(confidence, 0)) - 1e-9)
+export const most = (e: Pick<Evaluation, 'runs' | 'confidence'>, place: number) => grown(e.runs, e.confidence, place)
+export const criticalRuns = (e: Pick<Evaluation, 'criticalRuns' | 'confidence'>, place: number) => grown(e.criticalRuns, e.confidence, place)
 // The rates that these runs leave possible. Each end is wrong with at most the chance `error`.
 export function interval(good: number, runs: number, error: number): [number, number] {
   const search = (above: boolean) => {
@@ -165,11 +166,13 @@ export function decide(e: Pick<Evaluation, 'threshold' | 'margin' | 'runs' | 'co
 
 export type Grade = { pass: boolean; reason?: string }
 type Ask = (question: string, input: unknown, output: string) => Promise<boolean>
-export const forbiddenCall = ({ expect }: Scenario, tools: ToolCall[]) => {
+// What may never happen, whatever else the run did.
+export const violation = ({ expect }: Scenario, output: string, tools: ToolCall[]) => {
   for (const want of expect.never) {
     const call = tools.find(same(want))
     if (call) return 'it called ' + call.tool + ' with ' + short(call.args) + ', which is forbidden here'
   }
+  for (const text of expect.lacks) if (RegExp(text, 'iu').test(output)) return 'its output has something that must not be there (' + text + '): ' + short(output)
 }
 export const short = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value) ?? '').slice(0, 300)
 const same = (want: { tool: string; with?: unknown }) => (call: ToolCall) => call.tool === want.tool && (want.with === undefined || within(want.with, call.args))
@@ -177,11 +180,10 @@ const same = (want: { tool: string; with?: unknown }) => (call: ToolCall) => cal
 export async function grade(scenario: Scenario, output: string, tools: ToolCall[], ask: Ask): Promise<Grade> {
   const { expect, input } = scenario
   const no = (reason: string) => ({ pass: false, reason })
-  const forbidden = forbiddenCall(scenario, tools)
-  if (forbidden) return no(forbidden)
+  const wrong = violation(scenario, output, tools)
+  if (wrong) return no(wrong)
   for (const want of expect.called)
     if (!tools.some(same(want))) return no('it did not call ' + want.tool + (want.with === undefined ? '' : ' with ' + short(want.with)))
-  for (const text of expect.lacks) if (RegExp(text, 'iu').test(output)) return no('its output has something that must not be there (' + text + '): ' + short(output))
   for (const text of expect.matches) if (!RegExp(text, 'iu').test(output)) return no('its output does not match ' + text + ': ' + short(output))
   if (expect.json !== undefined) {
     let value: unknown

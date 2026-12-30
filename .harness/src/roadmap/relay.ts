@@ -12,14 +12,17 @@ export type Models = Record<string, { provider: Provider; price: { input: number
 type Json = Record<string, any>
 export type ToolCall = { tool: string; args: unknown }
 export type Answers = Record<string, { when?: unknown; answer?: unknown; status: number }[]>
-// `fault` is a problem of the service, not of the product.
-export type ModelCall = { model: string; served?: string; status: number; request: unknown; response: string; cost: number; fault?: string }
+// `fault` is a problem of the service that the product cannot have caused. The cost is that of all tries.
+export type ModelCall = { model: string; served?: string; status: number; request: unknown; response: string; cost: number; tries: number; fault?: string }
+type Answer = { status: number; type: string; text: string; billed: boolean; model?: string; usage?: Json; problem?: string; retryMs?: number }
 type Session = {
   limit: number; spent: number; held: number; guessed: number; refused: string[]
   calls: ModelCall[]; tools: ToolCall[]; answers: Answers; open: Set<Promise<void>>; end: AbortController
+  size: number; broken?: string; waiting: number; since: number; waited: number
 }
 
-export const keys: Record<Provider, string> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY' }
+// Not the usual names, because agents on the command line get the keys with those.
+export const keys: Record<Provider, string> = { anthropic: 'EVALUATION_ANTHROPIC_API_KEY', openai: 'EVALUATION_OPENAI_API_KEY' }
 export const services: Record<Provider, string> = { anthropic: 'https://api.anthropic.com', openai: 'https://api.openai.com' }
 // Fields with a known price and no effect outside. Others could bring in another model, a higher rate, a tool
 // that runs at the provider, or a conversation that is kept there and not in the record.
@@ -59,6 +62,9 @@ export function readResponse(text: string, streamed: boolean) {
   let usage: Json | undefined
   let model: string | undefined
   let said = ''
+  // Only the service's own events count. The rest of an answer can repeat what the product sent.
+  const failed = events.some((e) => e.type === 'error' || e.type === 'response.failed' || (streamed && !e.type && e.error))
+  const ended = !streamed ? events.length === 1 : /^data: ?\[DONE\]/m.test(text) || events.some((e) => e.type === 'message_stop' || e.type === 'response.completed' || e.type === 'response.incomplete')
   for (const e of events) {
     const whole = e.message ?? e.response ?? e
     if (typeof whole.model === 'string') model = whole.model
@@ -68,7 +74,7 @@ export function readResponse(text: string, streamed: boolean) {
     if (Array.isArray(e.content)) said += e.content.map((b: Json) => (b.type === 'text' ? b.text : '')).join('')
     said += e.choices?.[0]?.message?.content ?? ''
   }
-  return { usage, model, said }
+  return { usage, model, said, whole: ended && !failed }
 }
 export function priced(usage: Json, price: { input: number; output: number }): number | undefined {
   // Some requests take several passes, and the total then only has the last.
@@ -83,17 +89,33 @@ export function priced(usage: Json, price: { input: number; output: number }): n
   const written = (usage.cache_creation_input_tokens ?? 0) - hour
   return ((input + 1.25 * written + 2 * hour + 0.1 * read) * price.input + output * price.output) / 1e6
 }
-// More than a request is likely to have. A picture has far fewer tokens than characters.
+// An estimate from its size. A picture has far fewer tokens than bytes, and only a real picture counts as one.
+const picture = /^(?:image|image_url|input_image)$/
 const tokens = (body: Json) =>
-  Math.ceil(JSON.stringify(body, (_, value) => (typeof value === 'string' && /^(?:data:|[A-Za-z0-9+/=]{4000,}$)/.test(value) ? 'x'.repeat(6000) : value)).length / 3)
+  Math.ceil(Buffer.byteLength(JSON.stringify(body, (_, value) => (picture.test(value?.type) ? 'x'.repeat(15_000) : value))) / 3)
+// Whether a value is nested so deeply that writing it down could fail. Goes level by level, without recursion.
+function deep(value: unknown) {
+  let level = [value]
+  for (let depth = 0; level.length; depth++) {
+    if (depth > 100) return true
+    level = level.flatMap((x) => (x && typeof x === 'object' ? Object.values(x) : []))
+  }
+  return false
+}
+// Documents that the service would fetch, whose size nobody here knows.
+const distant = (body: Json) => {
+  let found = false
+  JSON.stringify(body, (_, x) => { found ||= /^(?:document|file|input_file)$/.test(x?.type) && !!(x.file_id || x.file_url || x.file?.file_id || /^(?:url|file)$/.test(x.source?.type)); return x })
+  return found
+}
 
 export class Relay {
   private readonly sessions = new Map<string, Session>()
-  private constructor(private readonly server: Server, private readonly models: Models, private readonly upstream: Record<Provider, string>) {}
+  private constructor(private readonly server: Server, private readonly models: Models, private readonly upstream: Record<Provider, string>, private readonly backoffMs: number, private readonly stallMs: number) {}
 
-  static async open(models: Models, upstream = services) {
+  static async open(models: Models, upstream = services, backoffMs = 1000, stallMs = 600_000) {
     const server = createServer()
-    const relay = new Relay(server, models, upstream)
+    const relay = new Relay(server, models, upstream, backoffMs, stallMs)
     server.on('request', (req, res) => {
       relay.serve(req, res).catch((error) => { if (!res.headersSent) relay.refuse(res, 500, String(error?.message ?? error)); else res.destroy() })
     })
@@ -111,6 +133,7 @@ export class Relay {
     const token = randomBytes(18).toString('hex')
     const session: Session = {
       limit, spent: 0, held: 0, guessed: 0, refused: [], calls: [], tools: [], answers, open: new Set(), end: new AbortController(),
+      size: 0, waiting: 0, since: 0, waited: 0,
     }
     this.sessions.set(token, session)
     const base = 'http://127.0.0.1:' + (this.server.address() as AddressInfo).port + '/' + token
@@ -119,7 +142,9 @@ export class Relay {
         ANTHROPIC_BASE_URL: base + '/anthropic', ANTHROPIC_API_KEY: token,
         OPENAI_BASE_URL: base + '/openai/v1', OPENAI_API_KEY: token, TOOLS_URL: base + '/tools',
       },
-      seen: session as Readonly<Pick<Session, 'spent' | 'guessed' | 'refused' | 'calls' | 'tools'>>,
+      seen: session as Readonly<Pick<Session, 'spent' | 'guessed' | 'refused' | 'calls' | 'tools' | 'broken'>>,
+      // How long the run has waited for models so far.
+      waited: () => session.waited + (session.waiting ? Date.now() - session.since : 0),
       // Nothing may use it from here on. Waits until what was still running is counted.
       end: async () => {
         this.sessions.delete(token)
@@ -159,19 +184,24 @@ export class Relay {
     if (!session) return this.refuse(res, 403, 'this address is no longer valid')
     const chunks: Buffer[] = []
     let size = 0
+    // Everything is kept for the record, so a run that sends too much is a bad run.
+    const bad = (status: number, why: string) => { session.broken ??= why; this.refuse(res, status, why) }
     for await (const chunk of req as AsyncIterable<Buffer>) {
-      if ((size += chunk.length) > 40e6) return this.refuse(res, 413, 'the request is too large')
+      if ((size += chunk.length) > 40e6 || (session.size += chunk.length) > 100e6) return bad(413, 'it sent too much data')
       chunks.push(chunk)
     }
+    const tool = req.method === 'POST' ? path.match(/^\/tools\/([\w.-]+)$/)?.[1] : undefined
+    if (tool && session.tools.length >= 1000) return bad(429, 'it made more than 1,000 tool calls')
+    const text = Buffer.concat(chunks).toString('utf8')
     let body: Json
     try {
-      body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+      body = JSON.parse(text || '{}')
     } catch {
+      if (tool) session.tools.push({ tool, args: text.slice(0, 10_000) })
       return this.refuse(res, 400, 'send JSON')
     }
-    const tool = path.match(/^\/tools\/([\w.-]+)$/)?.[1]
-    if (tool && req.method === 'POST') {
-      if (session.tools.length >= 1000) return this.refuse(res, 429, 'more than 1,000 tool calls in one run')
+    if (deep(body)) return bad(400, 'it sent data nested more than 100 levels deep')
+    if (tool) {
       session.tools.push({ tool, args: body })
       const found = (Object.hasOwn(session.answers, tool) ? session.answers[tool] : []).find((a) => a.when === undefined || within(a.when, body))
       res.writeHead(found?.status ?? 404, { 'content-type': 'application/json' })
@@ -182,6 +212,7 @@ export class Relay {
       if (session.refused.length < 20) session.refused.push(why)
       this.refuse(res, 403, why)
     }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return no('a request has to be a JSON object')
     if (!kind) return no(req.method + ' ' + path + ' is not allowed')
     const model = Object.hasOwn(this.models, String(body.model)) ? this.models[body.model] : undefined
     if (!model || model.provider !== kind.provider) return no('the model ' + String(body.model).slice(0, 100) + ' is not in the list of evaluations.models')
@@ -190,14 +221,20 @@ export class Relay {
     const remote = [body.tools ?? []].flat().filter((t: Json) => t?.type !== undefined && !own.test(t.type))
     if (remote.length) return no('tools that run at the provider cannot be used in an evaluation: ' + remote.map((t: Json) => t.type).join(', ').slice(0, 300))
 
+    if (distant(body)) return no('send documents inside the request, not by address')
+
     const input = (tokens(body) * model.price.input) / 1e6
     const room = session.limit - session.spent - session.held - input
     const asked = body[kind.most] ?? body.max_tokens
+    if (asked != null && !(Number.isInteger(asked) && asked > 0)) return no(kind.most + ' has to be a whole number')
     // Without a limit of its own, an answer may be as long as the money allows.
-    const most = typeof asked === 'number' ? asked : Math.min(32_000, Math.floor((room * 1e6) / (model.price.output || 1e-9)))
+    const most: number = asked ?? Math.min(16_000, Math.floor((room * 1e6) / (model.price.output || 1e-9)))
     const hold = input + (most * model.price.output) / 1e6
     if (hold > session.limit - session.spent - session.held || most < 1) return no('this call could cross the limit of $' + session.limit + ' for one run')
-    if (asked === undefined) body[kind.most] = most
+    if (asked == null) {
+      delete body.max_tokens
+      body[kind.most] = most
+    }
     if (body.stream && path.endsWith('/chat/completions')) body.stream_options = { ...body.stream_options, include_usage: true }
     session.held += hold
     const work = this.forward(req, res, path, kind.provider, body, session, hold)
@@ -205,49 +242,77 @@ export class Relay {
     await work.finally(() => session.open.delete(work))
   }
 
+  // Reads the whole answer before the product sees any of it, so that a call can be repeated when the service
+  // fails. If it still fails, a small request of our own decides whose problem it is: only if that fails too is it
+  // the service. Otherwise a product could turn its bad runs into faults.
   private async forward(req: IncomingMessage, res: ServerResponse, path: string, provider: Provider, body: Json, session: Session, hold: number) {
-    const call: ModelCall = { model: body.model, status: 0, request: body, response: '', cost: 0 }
+    const call: ModelCall = { model: body.model, status: 0, request: body, response: '', cost: 0, tries: 0 }
     session.calls.push(call)
-    let sent = false
-    let streamed = false
+    const extra: Record<string, string> = {}
+    for (const name of ['anthropic-version', 'anthropic-beta']) if (typeof req.headers[name] === 'string') extra[name] = req.headers[name]
+    if (!session.waiting++) session.since = Date.now()
     try {
-      const key = process.env[keys[provider]] ?? ''
-      const headers: Record<string, string> = { 'content-type': 'application/json' }
-      for (const name of ['anthropic-version', 'anthropic-beta']) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name]
-      if (provider === 'anthropic') headers['x-api-key'] = key
-      else headers.authorization = 'Bearer ' + key
-      const response = await fetch(this.upstream[provider] + path.slice(('/' + provider).length), {
-        method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([session.end.signal, AbortSignal.timeout(600_000)]),
-      })
-      call.status = response.status
-      sent = response.ok
-      if (busy(response.status)) call.fault = provider + ' answered with status ' + response.status
-      const type = response.headers.get('content-type') ?? 'application/json'
-      streamed = type.includes('event-stream')
-      const retry = response.headers.get('retry-after')
-      res.writeHead(response.status, { 'content-type': type, ...(retry ? { 'retry-after': retry } : {}) })
-      const decoder = new TextDecoder()
-      for await (const chunk of response.body ?? []) {
-        call.response += decoder.decode(chunk, { stream: true })
-        // The product may have stopped listening. What it used still has to be counted.
-        if (!res.destroyed) res.write(chunk)
+      const begin = Date.now()
+      let got: Answer
+      for (;;) {
+        got = await this.post(provider, path, body, extra, session.end.signal)
+        call.tries++
+        const cost = got.usage && priced(got.usage, this.models[body.model].price)
+        const paid = got.billed ? cost ?? hold : 0
+        call.cost += paid
+        session.spent += paid
+        if (paid && cost === undefined) session.guessed += paid
+        const wait = Math.max(got.retryMs ?? 0, this.backoffMs * 2 ** call.tries)
+        if (!got.problem || session.end.signal.aborted || call.tries > 3 || wait > 60_000 || Date.now() - begin > 1_200_000) break
+        // This call still holds what it reserved, and has to fit once more.
+        if (session.spent + session.held > session.limit) break
+        await new Promise<void>((resolve) => {
+          const done = () => { clearTimeout(timer); session.end.signal.removeEventListener('abort', done); resolve() }
+          const timer = setTimeout(done, wait)
+          session.end.signal.addEventListener('abort', done)
+        })
       }
-      if (streamed && /"type":\s*"(?:overloaded|api|rate_limit)_error"/.test(call.response)) call.fault = provider + ' broke off an answer'
-      res.end()
-    } catch (error) {
-      if (!session.end.signal.aborted) call.fault = provider + ' cannot be reached: ' + (error as Error).message
-      // It may have been billed.
-      sent = true
-      if (!res.headersSent) this.refuse(res, 502, 'the model service cannot be reached')
-      else res.destroy()
+      Object.assign(call, { status: got.status, response: got.text, served: got.model })
+      if (got.problem && !session.end.signal.aborted) {
+        const own = { model: body.model, [provider === 'anthropic' ? 'max_tokens' : 'max_completion_tokens']: 16, messages: [{ role: 'user', content: 'Say yes.' }] }
+        const probe = await this.post(provider, provider === 'anthropic' ? '/anthropic/v1/messages' : '/openai/v1/chat/completions', own, {}, session.end.signal)
+        session.spent += (probe.usage && priced(probe.usage, this.models[body.model].price)) ?? 0
+        if (probe.problem && !session.end.signal.aborted) call.fault = got.problem
+      }
+      if (!got.status) return this.refuse(res, 502, 'the model service cannot be reached')
+      res.writeHead(got.status, { 'content-type': got.type, ...(got.problem ? { 'x-should-retry': 'false' } : {}) }).end(got.text)
     } finally {
       session.held -= hold
-      const { usage, model } = readResponse(call.response, streamed)
-      call.served = model
-      const cost = usage && priced(usage, this.models[body.model].price)
-      call.cost = cost ?? (sent ? hold : 0)
-      session.spent += call.cost
-      if (cost === undefined) session.guessed += call.cost
+      if (!--session.waiting) session.waited += Date.now() - session.since
     }
+  }
+  private async post(provider: Provider, path: string, body: Json, extra: Record<string, string>, end: AbortSignal): Promise<Answer> {
+    const key = process.env[keys[provider]] ?? ''
+    const answer: Answer = { status: 0, type: 'application/json', text: '', billed: false }
+    try {
+      const response = await fetch(this.upstream[provider] + path.slice(('/' + provider).length), {
+        method: 'POST', body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([end, AbortSignal.timeout(this.stallMs)]),
+        headers: { 'content-type': 'application/json', ...extra, ...(provider === 'anthropic' ? { 'anthropic-version': extra['anthropic-version'] ?? '2023-06-01', 'x-api-key': key } : { authorization: 'Bearer ' + key }) },
+      })
+      answer.status = response.status
+      answer.billed = response.ok
+      answer.type = response.headers.get('content-type') ?? answer.type
+      const seconds = Number(response.headers.get('retry-after'))
+      if (seconds > 0) answer.retryMs = seconds * 1000
+      answer.text = await response.text()
+      const read = readResponse(answer.text, answer.type.includes('event-stream'))
+      answer.model = read.model
+      if (busy(response.status)) answer.problem = provider + ' answered with status ' + response.status
+      else if (response.ok && !read.whole) answer.problem = provider + ' broke off an answer'
+      // Counters in the middle of an answer are too low.
+      else answer.usage = read.usage
+    } catch (error) {
+      const { message, cause } = error as Error & { cause?: { code?: string } }
+      answer.problem = provider + ' cannot be reached: ' + message
+      // It may have been billed, unless there never was a connection.
+      answer.billed = !/^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT)$/.test(cause?.code ?? '')
+      answer.status = 0
+    }
+    return answer
   }
 }

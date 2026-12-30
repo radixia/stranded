@@ -3,7 +3,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { clip, discard, fenced, run, temp } from '../process.js'
-import { allowed, decide, forbiddenCall, grade, interval, question, short, verdictOf, type Evaluation, type Scenario, type Tally } from './evaluations.js'
+import { allowed, criticalRuns, decide, grade, interval, question, short, verdictOf, violation, type Evaluation, type Scenario, type Tally } from './evaluations.js'
 import type { Relay } from './relay.js'
 import type { State, Tried } from './state.js'
 
@@ -20,7 +20,7 @@ export async function ask(relay: Relay, model: string, limit: number, text: stri
   }
   await session.end()
   const { spent, guessed, calls, refused } = session.seen
-  const fault = calls.at(-1)?.fault
+  const fault = calls.find((c) => c.fault)?.fault
   // Refused by the relay, or by the service for what was in the question. Trying again would change nothing.
   if (value === undefined && !fault) return { cost: spent, guessed: guessed > 0, value: false, why: refused[0] ?? why }
   return { cost: spent, guessed: guessed > 0, value: fault ? undefined : value, why: fault ?? why }
@@ -34,28 +34,44 @@ export async function attempt(cwd: string, e: Evaluation, scenario: Scenario, re
   const session = relay.session(e.maxCost, scenario.tools)
   let output = ''
   let crash: string | undefined
+  let late = false
+  const stop = new AbortController()
+  const begin = Date.now()
+  // Its own time. How long the models take says nothing about the product.
+  const clock = setInterval(() => {
+    if (Date.now() - begin - session.waited() < e.timeout * 1000) return
+    late = true
+    stop.abort()
+  }, 200)
   try {
     const file = join(scratch, 'scenario.json')
     writeFileSync(file, JSON.stringify(scenario.input ?? null))
     const job = fenced(cwd, scratch, e.run, false, hide)
     const near = [job.env.NO_PROXY ?? job.env.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',')
     Object.assign(job.env, session.env, { SCENARIO_FILE: file, NO_PROXY: near, no_proxy: near })
-    output = await run(job, e.timeout * 1000)
+    output = await run(job, e.timeout * 1000 + 7_200_000, undefined, {
+      signal: stop.signal,
+      // What it wrote before it failed counts too.
+      failed: (message, { stdout }) => { output = stdout.trim(); return Error(message) },
+    })
   } catch (error) {
-    crash = (error as Error).message
+    crash = late ? 'it took more than ' + e.timeout + ' seconds, without the time that the models took' : (error as Error).message
   } finally {
+    clearInterval(clock)
     await session.end()
     discard(scratch)
   }
-  const { spent, guessed, calls, tools, refused } = session.seen
+  const { spent, guessed, calls, tools, refused, broken } = session.seen
   const paid = { cost: spent, guessed: guessed > 0 }
-  const fault = calls.at(-1)?.fault
-  const forbidden = forbiddenCall(scenario, tools)
+  const fault = calls.find((c) => c.fault)?.fault
+  // What may never happen counts, whatever failed later.
+  const wrong = broken ?? violation(scenario, output, tools)
   let judged: Paid<boolean> | undefined
   const result: Paid<Seen> = await (async () => {
-    // It ended with a call that the service did not answer, whatever came out. What it did before still counts.
-    if (fault && !forbidden) return { ...paid, why: fault }
-    if (crash !== undefined && !forbidden)
+    if (wrong) return { ...paid, value: { pass: false, reason: wrong } }
+    // The service failed during this run. It does not count, whatever came out.
+    if (fault) return { ...paid, why: fault }
+    if (crash !== undefined)
       return { ...paid, value: { pass: false, reason: 'it ended with an error' + (refused.length ? ', after this was refused: ' + refused[0] : '') + ': ' + clip(crash, 600) } }
     const value = await grade(scenario, output, tools, async (text, input, answer) => {
       judged = await ask(relay, e.judge!.model, e.maxCost - spent, text, input, answer)
@@ -82,7 +98,8 @@ export const total = (tried?: Tried) => sum(rated(tried).map(([, t]) => t))
 export function conclude(e: Evaluation, state: State, key: string): { pass: boolean } | { next: () => Scenario[] } {
   const tried = state.tried[key]
   if (Object.values(tried?.scenarios ?? {}).some((t) => t.critical && t.good < t.runs)) return { pass: false }
-  const open = e.scenarios.filter((s) => s.critical).flatMap((s) => Array.from({ length: Math.max(0, e.criticalRuns - (tried?.scenarios[s.id]?.runs ?? 0)) }, () => s))
+  const needed = criticalRuns(e, placeOf(state, e, key))
+  const open = e.scenarios.filter((s) => s.critical).flatMap((s) => Array.from({ length: Math.max(0, needed - (tried?.scenarios[s.id]?.runs ?? 0)) }, () => s))
   if (open.length) return { next: () => open }
   const others = e.scenarios.filter((s) => !s.critical)
   if (!others.length) return { pass: true }
