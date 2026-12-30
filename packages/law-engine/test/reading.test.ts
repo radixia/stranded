@@ -100,6 +100,11 @@ test('the act of the comma before is only a guess', () => {
   assert.deepEqual(es.map(e => e.doubts), [[], ['atto dedotto dal comma precedente']]);
 });
 
+reads('articles and whole acts in one list', [`1. Sono abrogati, dalla data di entrata in vigore del presente decreto, l'articolo 5 ${L}, nonche' la legge 2 aprile 2011, n. 100.`], ['100: repealAct', '99 art. 5: via article 5']);
+reads('"le disposizioni dell\'articolo 5", "previste dall\'articolo 5"', [`1. Sono abrogate le disposizioni dell'articolo 5, commi 2 e 3, ${L}.`, `2. Le disposizioni previste dall'articolo 3 e dall'articolo 4 ${L}, sono abrogate.`],
+  ['99 art. 5: via comma 2+comma 3', '99 art. 3: via article 3', '99 art. 4: via article 4']);
+reads('an act named through the text it holds', [`1. Il regolamento di cui al decreto del Presidente della Repubblica 1° marzo 2010, n. 99, e' abrogato.`], ['99: repealAct']);
+
 // Starting dates
 test('a starting date after the verb holds for the list below it', () => {
   const es = edits('1. Sono abrogati dal 1° luglio 2021:', `a) l'articolo 5 ${L};`);

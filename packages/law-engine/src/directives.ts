@@ -100,7 +100,7 @@ function nearest(t: string): string {
 
 /** "a decorrere dalla data di cui al comma 1": a start that no date gives. */
 const LATER = /(?:(?:a decorrere|a partire|con effetto|con decorrenza|decors[iao]|fino al)(?: (?:da|al)[^\s]*| ?dall')|(?<![\p{L}])dalla data (?:di|in cui))[^,;:]*/giu;
-const NOW = /data di entrata in vigore del(?:la|le)? (?:\p{L}+ )*?present[ei]|data di pubblicazione/iu;
+const NOW = /entrata in vigore del(?:la|le)? (?:\p{L}+ )*?present[ei]|data di pubblicazione/iu;
 /** "A decorrere dall'anno 2023" says to what the new text applies, not when it is written. */
 const PERIOD = /(?:da|dal|dall'|dagli|dai) ?(?:\p{L}+ )?(?:ann[oi]|period[oi]|eserciz\p{L}+|mes[ei])(?![\p{L}])/iu;
 const late = (t: string) => [...t.matchAll(LATER)].some(x => (/dalla data (?:di|in cui)/i.test(x[0]) || !readDate(x[0].slice(0, 50))) && !NOW.test(x[0]) && !PERIOD.test(x[0]));
@@ -381,13 +381,18 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       }
       if (!v.groups!.aux) return undefined;
       const stop = /[;:\u27e6]|\.(?=\s+["(]?[A-ZÈ]|\s*$)/.exec(near)?.index ?? near.length;
-      const after = AFTER_VERB.test(near) || /^ (?:dal|a decorrere)[^,;]{0,60} (?:il|lo|la|i|gli|le|l')/i.test(near) ? near.slice(0, stop).replace(/,? (?:e|ed|nonche')\s*$/, '') : '';
+      const after = AFTER_VERB.test(near) || /^,? (?:dal|a decorrere)[^;\u27e6]{0,90}?,? (?:il|lo|la|i|gli|le|l') ?/i.test(near) && !/\bgia' /.test(near.slice(0, 20)) ? near.slice(0, stop).replace(/,? (?:e|ed|nonche')\s*$/, '') : '';
       if (!after && /^[^.;]*:\s*$/.test(near) && hasKids) return undefined;
       if (ONLY_IF.test(after || near.slice(0, stop))) doubts.push('istruzione con eccezioni o condizioni');
       const tail = near.slice(0, stop), since = readDate(/^,? ?(?:a decorrere |a partire |con effetto |con decorrenza )?dal(?:l')? ?[^,;]{0,25}/i.exec(tail)?.[0] ?? '');
       if (!since) doubts.push(...unsure(tail));
       if (since) cur = cur.map(c => ({ ...c, effective: since }));
-      const next = repealed(`${left}`, after, cur, path, how, false, v[0], doubts);
+      const next = repealed(left, after, cur, path, how, false, v[0], doubts);
+      if (!next && how === 'abrogato' && !REFERENCE_ONLY.test(left) && cites.all(after || left).some(a => a.urn && !a.back)) {
+        const text = after || left;
+        for (const { c } of at(cur, clean(text)).slice(0, 5)) put(path, `${left}${v[0]}${after}`, c, undefined, [...doubts, 'abrogazione non compresa']);
+        return done(after.length, cur);
+      }
       return next && done(after.length, next);
     }
 
@@ -504,11 +509,11 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     // "il decreto ..., recante attuazione della direttiva ...": the title of an act names no place.
     const first = listed ? cites.all(left)[0] : undefined;
     const bare = first && /^\s*(?:il|la|lo|l'|i|gli|le)? ?$/i.test(left.slice(0, first.at)) ? left.replace(/,? (?:recante|concernente|relativ[oa] a|in materia di)(?![\p{L}]).*$/isu, (x, i: number) => i >= first.end ? '' : x) : left;
-    const text = after ? `${left} | ${after}` : bare, full = `${left}${verb}${after}`;
+    const text = after ? `${left} | ${after.trim()}` : bare, full = `${left}${verb}${after}`;
     const where = at(cur, text), told = where.filter(x => after || listed || x.p.the || x.p.path.length || x.p.article !== undefined || x.p.act);
     if (listed && ONLY_IF.test(left)) doubts = [...doubts, 'istruzione con eccezioni o condizioni'];
     // Prose such as "i termini sono soppressi", or an act that cannot be found.
-    const sure = told.filter(x => x.p.the || x.p.whole || listed);
+    const sure = told.filter(x => x.p.the || x.p.whole || x.p.held || listed);
     const pick = sure.length ? sure : told.filter(x => x.p.path.length || x.p.article !== undefined);
     if (!pick.length && told.some(x => x.p.act) || listed && !where.some(x => x.p.path.length || x.p.article !== undefined)) {
       const acts = cites.all((after || left).split(/ (?:di cui|come|recante|convertit[oa]|fatt[oa] salv|ad eccezione|salvo|tranne)(?![\p{L}])/iu)[0]!).filter(a => a.urn && !a.back);
@@ -542,5 +547,6 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 const REFERENCE = /(?:come |gia' |da ultimo |(?<!(?:e'|è|sono) ))(?:sostituit|modificat|inserit|introdott|aggiunt|abrogat|soppress|premess|eliminat)[aeio](?: e [\p{L}]+)?/giu;
 /** Quoted titles: "recante «Testo unico ...»", "di seguito «Codice»". */
 const TITLE = new RegExp(`((?:recante|concernente|intitolat[oa]|denominat[oa]|rubricat[oa]|di seguito)(?: (?:il|lo|la|l'|i|gli|le))?:?) ?${QRE.replace('(\\d+)', '\\d+')}`, 'giu');
+const REFERENCE_ONLY = /(?:se|qualora|ove|quando|finche') [^,;]*$/i;
 const NAME = new RegExp(`((?:capo|titolo|sezione|parte|libro|allegato|tabella) \\S+?),? (?:recante |denominat[oa] |rubricat[oa] )?${QRE.replace('(\\d+)', '\\d+')}`, 'gi');
 const EVERY_AFTER = /(?:ovunque|dovunque|ogni volta)/i;

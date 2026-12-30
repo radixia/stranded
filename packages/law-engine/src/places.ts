@@ -31,6 +31,8 @@ export interface Place {
   the?: Step; anchor?: { step: Step; where: 'after' | 'before' };
   /** The act itself is what the sentence is about. */
   whole?: boolean;
+  /** "Il regolamento di cui al decreto ...": the act is named through the text it holds. */
+  held?: boolean;
   run?: boolean; other?: string;
   /** It is not plain which of the units named the last one belongs to. */
   vague?: boolean;
@@ -101,7 +103,9 @@ const ords = (s: string) => split(s).map(x => ORD[x.toLowerCase()]!);
 const REFERS = /(?:(?:di|da|su) cui|ai sensi|per gli effetti|in attuazione|in applicazione|in deroga|nel rispetto|salvo quanto|come|richiamat[aeio]|previst[aeio]|indicat[aeio]|disciplinat[aeio]|stabilit[aeio]|introdott[aeio]|modificat[aeio]|sostituit[aeio]|inserit[aeio]|aggiunt[aeio]|dispost[aeio]|contenut[aeio]|recat[aeio]|individuat[aeio]|definit[aeio]|determinat[aeio]|rispetto|riferimento|fermo restando) (?:quanto )?$/i;
 const ACTIVE = /(?:che|e) (?:ha |hanno )?(?:modific|sostitu|introdu|inseri|aggiun|abrog)\p{L}+ $/iu;
 /** "Le disposizioni di cui all'articolo 14 sono abrogate": here the reference is the place. */
-const SUBJECT = /(?:^|[.;:,] |sono abrogat[aei] )(?:tutte )?(?:le|gli|i|la|il|l')? ?(?:disposizion[ei]|norm[ae]|previsioni|parole|periodi|commi|articoli)(?: (?:di|da) cui| previst[aeio]| contenut[aeio]| recat[aeio])? $/i;
+const SUBJECT = /(?:^|[.;:,|] |sono abrogat[aei] )(?:tutte )?(?:le|gli|i|la|il|l')? ?(?:disposizion[ei]|norm[ae]|previsioni|parole|periodi|commi|articoli)(?: (?:di|da) cui| previst[aeio]| contenut[aeio]| recat[aeio])? $/i;
+/** "Sono abrogate le disposizioni dell'articolo 1" */
+const THEIRS = /(?:^|[.;:,|] |abrogat[aei] )(?:tutte )?(?:le|la) (?:disposizion[ei]|norm[ae]|prevision[ei]) $/i;
 const ADJ = `(?:(?:medesim|stess|predett|suddett|citat|richiamat|detto|suindicat)[aeio]? )`;
 
 function tieOf(before: string): { tie: Tie; cut: number; cui?: boolean } {
@@ -113,6 +117,7 @@ function tieOf(before: string): { tie: Tie; cut: number; cui?: boolean } {
   if (w && ACTIVE.test(left)) return { tie: 'ref', cut: p.index };
   if (w && REFERS.test(left)) return { tie: SUBJECT.test(left) ? 'the' : 'ref', cut: p.index, cui: true };
   if (/^dal|^dagli|^dai/.test(w)) return { tie: 'from', cut: p.index };
+  if (/^d/.test(w) && THEIRS.test(left)) return { tie: 'the', cut: p.index };
   if (/^(?:d|di)/.test(w)) return { tie: /(?:^|[\s,])(?:alla|in|all'inizio|al termine) ?(?:fine )?$/i.test(left) && /fine $|inizio $|termine $/i.test(left) ? 'at' : 'of', cut: p.index };
   if (/^(?:a|n)/.test(w)) return { tie: 'at', cut: p.index };
   return { tie: w ? 'the' : '', cut: p.index };
@@ -177,7 +182,7 @@ const apart = (a: Atom, last: Atom, next: Atom | undefined) =>
   /\b(?:e|ed|nonche')\b/.test(a.gap) || /,/.test(a.gap) && (next?.tie === 'of' || RANK[a.kind as UnitKind] <= RANK[last.kind as UnitKind]);
 /** Join the atoms of a text into places. */
 export function places(t: string, cites: Citations): Place[] {
-  interface Chain { units: Atom[]; act?: Atom; own: boolean; stays?: boolean; other?: string; annex?: string; vague?: boolean }
+  interface Chain { units: Atom[]; act?: Atom; own: boolean; stays?: boolean; held?: boolean; other?: string; annex?: string; vague?: boolean }
   const done: Chain[] = [];
   let open: Chain = { units: [], own: false }, dirty = false, skipping = false;
   const flush = () => { if (dirty) done.push({ ...open, units: [...open.units] }); dirty = false; };
@@ -189,11 +194,13 @@ export function places(t: string, cites: Citations): Place[] {
     gap += a.gap;
     // "Le disposizioni di cui all'articolo 14 e all'articolo 16": both are what the sentence is about.
     if (a.cui && a.tie === 'the') about = true;
-    else if (about && a.kind === 'article') { if (a.tie === 'at' && JOINED.test(gap)) a = { ...a, tie: 'the' }; else about = false; }
+    else if (about && a.kind === 'article') { if ((a.tie === 'at' || a.tie === 'from') && JOINED.test(gap)) a = { ...a, tie: 'the' }; else about = false; }
     const bare = /^[\s,]*(?:e|ed|o)?[\s,]*$/.test(a.gap);
     const inAnnex = a.kind === 'other' && a.cui && HOLDS.test(gap);
     if ((a.tie === 'ref' || a.tie === 'from') && a.kind !== 'act' && !inAnnex || skipping && bare && a.kind !== 'act' && (a.tie === 'of' || a.tie === '' && a.kind !== 'article')) { skipping = true; continue; }
     if (a.kind === 'act') {
+      // "dalla data di entrata in vigore del presente decreto"
+      if (/^present/i.test(t.slice(a.at, a.end)) && a.tie === 'of' && !open.units.length && !open.other) { gap = ''; continue; }
       const wasRef = skipping; skipping = false;
       if (wasRef && bare && a.tie === 'of' || a.tie === 'from') { if (a.tie === 'from') gap = ''; continue; }
       // "del testo unico ..., di cui al decreto ...": the act that holds the text just named.
@@ -202,6 +209,7 @@ export function places(t: string, cites: Citations): Place[] {
       if (holds && !open.units.length && !open.other && open.act?.tie === 'of' && !JOINED.test(gap)) { open = { units: [], own: false }; dirty = false; }
       if (a.tie === 'ref' && (open.own && dirty || !holds)) continue;
       if (open.own && dirty) { if (a.tie === 'of' && !JOINED.test(gap)) continue; flush(); open = { units: [], own: false }; }
+      open.held = holds && a.tie === 'ref' && !open.units.length && /(?:^|[|,;] ?)(?:il|lo|la|i|le|gli)? ?(?:regolamento|codice|testo unico|statuto|legge)[^,;|]*,? di cui ?$/i.test(gap);
       open.act = open.annex && a.act ? { ...a, act: { ...a.act, annex: a.act.annex || open.annex } } : a; open.own = true; open.stays = holds || a.tie === 'at' || a.tie === 'the' || a.tie === ''; dirty = true; gap = '';
       // "gli articoli 1 e 2, e l'articolo 5 della legge B"
       for (const c of done) c.act ??= a;
@@ -246,7 +254,7 @@ export function places(t: string, cites: Citations): Place[] {
 
   function build(c: Chain): Place[] {
     const us = [...c.units].sort((x, y) => RANK[x.kind as UnitKind] - RANK[y.kind as UnitKind]);
-    let ps: Place[] = [{ path: [], act: c.act?.act, back: c.act?.back, other: c.other, vague: c.vague,
+    let ps: Place[] = [{ path: [], act: c.act?.act, back: c.act?.back, other: c.other, vague: c.vague, ...(c.held && !c.units.length && !c.other ? { held: true } : {}),
       whole: !c.units.length && !c.other && (c.act?.tie === 'the' || c.act?.tie === '') || undefined }];
     for (const u of us) {
       const kind = u.kind as UnitKind, anchored = u.tie === 'after' || u.tie === 'before';
