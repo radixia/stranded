@@ -1,0 +1,41 @@
+---
+id: regolamento-personale-hotel
+client: Alberghi Costa Celeste S.r.l. (società inventata)
+kind: policy
+title: Regolamento interno del personale
+date: 2019-03-11
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Applicazione
+1.1 Il regolamento si applica a tutti i dipendenti delle quattro strutture alberghiere, compresi gli stagionali e i lavoratori somministrati.
+
+2. Assunzione
+2.1 Alla firma il dipendente riceve la lettera di assunzione, copia del CCNL e il presente regolamento.
+2.2 Il periodo di prova è quello previsto dal CCNL per ciascun livello.
+
+3. Orario e turni
+3.1 I turni sono affissi ogni venerdì per la settimana successiva.
+3.2 Il personale a tempo parziale può essere chiamato a svolgere lavoro supplementare nei limiti del CCNL.
+3.3 La trasformazione da tempo pieno a part-time è accordata con priorità nei casi di cui all'art. 8, commi 4 e 5, del d.lgs. 15 giugno 2015, n. 81.
+
+4. Permessi e congedi
+4.1 Il congedo di maternità dura cinque mesi. La lavoratrice può chiedere di lavorare fino all'evento del parto con attestazione medica.
+4.2 Il padre ha diritto al congedo obbligatorio di dieci giorni, da usare entro cinque mesi dalla nascita.
+4.3 Il congedo parentale spetta a ciascun genitore nei primi anni di vita del bambino, nella misura prevista dagli artt. 32 e 34 del D.Lgs. 26 marzo 2001, n. 151.
+4.4 Chi assiste un familiare con disabilità grave ha diritto a tre giorni di permesso mensile retribuito, che possono essere riconosciuti a un solo dipendente per lo stesso assistito, ai sensi dell'art. 33, comma 3, della Legge 104.
+
+5. Malattia
+5.1 L'assenza per malattia è comunicata prima dell'inizio del turno. Il certificato è inviato per via telematica dal medico.
+
+6. Condotta
+6.1 Il dipendente indossa la divisa e tiene un comportamento cortese con gli ospiti.
+6.2 È vietato accettare mance dagli ospiti in cambio di favori.
+
+7. Procedimento disciplinare
+7.1 Nessun provvedimento disciplinare, salvo il rimprovero verbale, è adottato senza previa contestazione scritta. Il dipendente può presentare difese entro cinque giorni (art. 7 della legge 300 del 1970).
+
+8. Cessazione
+8.1 Il licenziamento è comunicato per iscritto con i motivi, come richiesto dall'art. 2 della legge 15 luglio 1966, n. 604.
+8.2 Il preavviso di dimissioni è quello stabilito dal CCNL.

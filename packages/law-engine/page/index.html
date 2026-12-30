@@ -37,6 +37,7 @@ article{border-top:1px solid var(--line);padding:16px 0 22px}
 summary{cursor:pointer;min-height:36px;padding:6px 0;font-weight:600}
 a{color:inherit;text-underline-offset:3px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}label{font-weight:700;display:block;margin-bottom:6px}
+.why{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;max-width:760px;border-top:1px solid var(--line);padding:9px 0}.why b{font-variant-numeric:tabular-nums}
 .asks{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:24px}
 footer{padding:0 0 60px;font-size:14.5px}
 @media(max-width:820px){.work,.cols{grid-template-columns:minmax(0,1fr)}.acts{max-height:300px}}
@@ -46,6 +47,7 @@ footer{padding:0 0 60px;font-size:14.5px}
 <div class="nums" id="nums"></div><p class="mute" id="scope" style="margin-top:14px"></p></div></header>
 <main>
 <section id="acts-view"><h2>Pick an act</h2><div class="work"><div><input id="find" type="search" placeholder="Find by number or subject" aria-label="Find an act"><div class="acts" id="acts"></div></div><div id="view"></div></div></section>
+<section id="open"><h2>What is still flagged</h2><p>Edits that do not match and wait for a person, by the engine's first reason.</p><div id="why"></div></section>
 <section id="try"><h2>Try your own amendment</h2>
 <p>The engine runs in this page. Paste an article as it stands, one paragraph per line, then the amending text. Nothing leaves your browser.</p>
 <div class="cols"><div><label for="art">Article now in force</label><textarea id="art"></textarea></div><div><label for="mod">Amending text</label><textarea id="mod"></textarea></div></div>
@@ -73,9 +75,9 @@ const card=u=>`<article><h3>${esc(u.target)}${u.annex?', '+esc(u.annex.toLowerCa
 ${u.edits.length?`<p class="law">${diff(u.before,u.mine)||'(no text)'}</p>`:''}
 ${u.official!==undefined?`<details${u.status==='exact'?'':' open'}><summary>Engine text compared with the official text</summary><p class="law">${diff(u.mine,u.official)}</p></details>`:''}
 <details><summary>The instruction${u.edits.length===1?'':'s'} behind it (${u.edits.length})</summary>${u.edits.map(src).join('')||'<p>The editors list a change here that the engine did not find in the act.</p>'}</details></article>`;
-let index={acts:[]},cur;
+let index={acts:[]},cur;const packs={};
 async function open(id){cur=id;list();const a=index.acts.find(x=>x.id===id);$('view').innerHTML='<p>Loading the act…</p>';
- const us=await fetch(`acts/${id}.json`).then(r=>r.json());if(cur!==id)return;
+ const us=(await (packs[a.pack]??=fetch(`packs/${a.pack}.json`).then(r=>r.json())))[id];if(cur!==id)return;
  $('view').innerHTML=`<h3 style="font-size:24px">${esc(a.name)}</h3><p>${esc(a.title)}</p><p class="mute">Published ${day(a.published)}, in force from ${day(a.start)}. <a href="https://www.normattiva.it/uri-res/N2Ls?${esc(a.urn)}">Read it on Normattiva</a></p><p><b>${a.exact} of ${a.articles}</b> amended articles match exactly.</p>`+us.map(card).join('');}
 function list(){const q=$('find').value.toLowerCase();$('acts').innerHTML=index.acts.filter(a=>(a.name+a.title).toLowerCase().includes(q)).map(a=>`<button data-id="${esc(a.id)}" aria-current="${a.id===cur}"><b>${esc(a.name)}</b><small>${esc(a.title.slice(0,130))}</small><small>${a.exact} of ${a.articles} articles exact</small></button>`).join('')||'<p>No act matches.</p>'}
 $('acts').onclick=e=>{const b=e.target.closest('button');if(b)open(b.dataset.id)};$('find').oninput=list;
@@ -87,6 +89,7 @@ $('run').onclick=()=>{const raw=$('mod').value.split('\n');const es=readEdits({u
  const r=applyAll(b,es);$('out').innerHTML=`<p class="law">${diff(canon(b),canon(r.article))}</p>`+r.edits.map(x=>src({from:x.edit.from,clause:x.edit.clause,doubts:x.doubts})).join('')};
 const page=await fetch('page.json').then(r=>r.json());index=await fetch('index.json').then(r=>r.json());
 $('nums').innerHTML=page.nums.map(([n,l,h])=>`<div><b class="${h?'hit':''}">${esc(n)}</b>${esc(l)}</div>`).join('');$('scope').textContent=page.scope;
+const EN={'modifica non letta':'Instruction not found in the act','istruzione non compresa':'Instruction found but not understood'};$('why').innerHTML=page.why.map(([r,n])=>`<div class="why"><span lang="${EN[r]?'en':'it'}">${esc(EN[r]??r)}</span><b>${n}</b></div>`).join('');
 $('asks').innerHTML=page.asks.map(([h,t])=>`<div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join('');$('howtext').innerHTML=page.how.map(t=>`<p>${esc(t)}</p>`).join('');$('when').textContent='Updated '+page.updated+'.';
 index.acts.sort((a,b)=>b.published<a.published?-1:1);open((index.acts.find(a=>a.id===page.first)??index.acts[0]).id);
 </script></body></html>

@@ -1,0 +1,48 @@
+---
+id: contratto-fornitura-valvole
+client: Officine Rovereta S.p.A. (società inventata)
+kind: contratto
+title: Contratto quadro di fornitura di valvole industriali
+date: 2019-06-20
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+Tra Officine Rovereta S.p.A. (il "Committente") e Valvotecnica Alpina S.r.l. (il "Fornitore"), società entrambe inventate, si conviene quanto segue.
+
+1. Oggetto
+1.1 Il Fornitore si obbliga a produrre e consegnare le valvole descritte nell'Allegato A, secondo gli ordini di acquisto emessi dal Committente.
+1.2 Il contratto non attribuisce esclusiva e non garantisce quantità minime.
+
+2. Ordini e consegne
+2.1 Gli ordini sono vincolanti se accettati per iscritto entro cinque giorni lavorativi.
+2.2 Il termine di consegna è essenziale solo se così indicato nell'ordine.
+2.3 In caso di ritardo il Fornitore versa a titolo di penale lo 0,5% del valore dell'ordine per ogni settimana, fino al 10%, salvo il maggior danno.
+
+3. Prezzi e pagamento
+3.1 I prezzi sono fissi per dodici mesi e rivisti ogni anno secondo la formula dell'Allegato B.
+3.2 Il pagamento avviene entro 60 giorni dalla data di ricevimento della fattura, mediante bonifico bancario.
+3.3 In caso di ritardo decorrono gli interessi moratori nella misura di legge, senza necessità di costituzione in mora.
+
+4. Garanzia
+4.1 Il Fornitore garantisce le valvole per ventiquattro mesi dalla consegna. In deroga all'art. 1495 c.c., i vizi sono denunciati entro trenta giorni dalla scoperta.
+4.2 Il Fornitore ripara o sostituisce a proprie spese i prodotti difettosi.
+
+5. Responsabilità
+5.1 Salvo dolo o colpa grave, la responsabilità complessiva del Fornitore è limitata al valore degli ordini dei dodici mesi precedenti.
+
+6. Etica e conformità
+6.1 Il Fornitore dichiara di conoscere il Codice Etico del Committente e di non avere commesso i reati previsti dal D.Lgs. 231/2001.
+6.2 La violazione del presente articolo consente al Committente di risolvere il contratto con effetto immediato, ai sensi e per gli effetti dell'art. 1456 c.c.
+
+7. Forza maggiore
+7.1 Nessuna parte risponde dell'inadempimento dovuto a cause di forza maggiore, purché ne informi l'altra entro tre giorni.
+
+8. Riservatezza e know-how
+8.1 Le informazioni tecniche scambiate restano di proprietà di chi le comunica e sono protette come segreti commerciali.
+
+9. Legge e foro
+9.1 Il contratto è regolato dalla legge italiana. Per ogni controversia è competente in via esclusiva il foro della sede del Committente.
+
+10. Approvazione specifica
+10.1 Ai sensi degli artt. 1341 e 1342 c.c. il Fornitore approva specificamente gli articoli 2.3, 5.1, 6.2 e 9.1.
