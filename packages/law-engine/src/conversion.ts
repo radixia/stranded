@@ -164,7 +164,7 @@ export function readConversion(law: Act, urn: string): DecreeEdit[] {
   const src = changes(law), out: DecreeEdit[] = [];
   if (!src) return out;
   // One unclosed quotation mark must not hide the rest: read article by article.
-  const all = mask(src).broken ? src.split(CHUNK) : [src];
+  const all = mask(src, true).broken ? src.split(CHUNK) : [src];
   for (const part of all) readPart(part, urn, out);
   // A new article printed in the annex that no instruction gave us must be flagged, not lost.
   const known = new Set(out.map(d => d.edit.article));
@@ -187,13 +187,6 @@ const PART = '(?:titolo|capo|parte|sezione)', HEADING = new RegExp(`(?:(?:TITOLO
 function byArticle(piece: string, quotes: string[]): string {
   let p = piece.replace(new RegExp(`^\\s*(?:nel(?:la)?|al(?:la)?) ${PART} [\\w-]+(?:,? del(?:la)? ${PART} [\\w-]+)*,\\s*`, 'i'), '');
   // "e' soppresso il seguente segno d'interpunzione: «,»", "il segno d'interpunzione: «,» e' soppresso"
-  // "dopo le parole: «X» e' soppressa la virgola", "... il segno di interpunzione «,» e' soppresso": that mark, not the first one.
-  p = p.replace(new RegExp(`dopo (?:le parole|la parola):? ?${QRE},? (?:(?:e'|sono) soppress[ae] l[ae] virgol[ae]|l[ae] virgol[ae] (?:e'|sono) soppress[ae]|il segno d(?:i |')interpunzione:? ?${QRE} e' soppresso|e' soppresso il (?:seguente )?segno d(?:i |')interpunzione:? ?${QRE})`, 'i'), (all, i: string, x?: string, y?: string) => {
-    const w = quotes[+i]!, mark = x ?? y; if (mark && !/^[,;:.]$/.test(quotes[+mark]!)) return all;
-    quotes.push(`${w}${mark ? quotes[+mark]! : ','}`, w);
-    return `le parole: ${Q(quotes.length - 2)} sono sostituite dalle seguenti: ${Q(quotes.length - 1)}`;
-  });
-  p = p.replace(/la numerazione del capoverso:? ?(?=\u27e6)/i, 'le parole: ').replace(/\bpunt([oi]) (\d+(?:\.\d+)*)\)?((?:(?:, | e )\d+(?:\.\d+)*\)?)*)(?![\w-])/gi, (_, x: string, a: string, more: string) => `numer${x} ${a})${more.replace(/(\d)\)?(?=$|,| )/g, '$1)')}`);
   p = p.replace(new RegExp(`,? e' soppresso il seguente segno d(?:i |')interpunzione:? ?(${QRE})`, 'i'), " il segno di interpunzione $1 e' soppresso")
     .replace(/(?<!seguente )\bsegno d(?:i |')interpunzione:? ?(?=\u27e6)/gi, 'segno di interpunzione ');
   const q = new RegExp(QRE).exec(p), text = q && quotes[+q[1]!]!;
@@ -206,11 +199,23 @@ function byArticle(piece: string, quotes: string[]): string {
   }
   return p;
 }
+/** Forms that the reader of edits does not know, said in words it knows. */
+function plainly(piece: string, quotes: string[]): string {
+  let p = piece;
+  // "dopo le parole: «X» e' soppressa la virgola", "... il segno di interpunzione «,» e' soppresso": that mark, not the first one.
+  p = p.replace(new RegExp(`dopo (?:le parole|la parola):? ?${QRE},? (?:(?:e'|sono) soppress[ae] l[ae] virgol[ae]|l[ae] virgol[ae] (?:e'|sono) soppress[ae]|il segno d(?:i |')interpunzione:? ?${QRE} e' soppresso|e' soppresso il (?:seguente )?segno d(?:i |')interpunzione:? ?${QRE})`, 'i'), (all, i: string, x?: string, y?: string) => {
+    const w = quotes[+i]!, mark = x ?? y; if (mark && !/^[,;:.]$/.test(quotes[+mark]!)) return all;
+    quotes.push(`${w}${mark ? quotes[+mark]! : ','}`, w);
+    return `le parole: ${Q(quotes.length - 2)} sono sostituite dalle seguenti: ${Q(quotes.length - 1)}`;
+  });
+  p = p.replace(/la numerazione del capoverso:? ?(?=\u27e6)/i, 'le parole: ').replace(/\bpunt([oi]) (\d+(?:\.\d+)*)\)?((?:(?:, | e )\d+(?:\.\d+)*\)?)*)(?![\w-])/gi, (_, x: string, a: string, more: string) => `numer${x} ${a})${more.replace(/(\d)\)?(?=$|,| )/g, '$1)')}`);
+  return p;
+}
 /** Where the changes to the next article start, when quotes cannot be trusted. */
 const CHUNK = new RegExp(`(?<=[»a-z]\\.)(?<!\\d-[a-z]+\\.)\\s+(?=(?:All'articolo ${NUM}(?::|(?<=».{0,40}),)|(?:Dopo|Prima del)\\s?l'articolo ${NUM}(?:,| e'| sono)|L'articolo ${NUM} e' (?:soppr|sost)|Gli articoli ))`);
 function readPart(src: string, urn: string, out: DecreeEdit[]) {
   // Outside the quotes, slips of the drafter: "All'articolo16", "e' sostituto dal", "sono inserire le".
-  const m = mask(src), t = squash(m.text).replace(/(articolo|comma)(?=\d)/gi, '$1 ').replace(/((?:e'|è|sono) sostitu)t(?=[aeio] d)/g, '$1it').replace(/(sono (?:inseri|aggiun|sostitui))re(?= [ld][ea])/g, (_, x: string) => `${x}te`);
+  const m = mask(src, true), t = squash(m.text).replace(/(articolo|comma)(?=\d)/gi, '$1 ').replace(/((?:e'|è|sono) sostitu)t(?=[aeio] d)/g, '$1it').replace(/(sono (?:inseri|aggiun|sostitui))re(?= [ld][ea])/g, (_, x: string) => `${x}te`);
   m.quotes = m.quotes.map(q => q.replace(/^Art (?=\d)/, 'Art. ')).map(q => {
     // A new article may quote whole articles of the law it amends: they are not the decree-law's.
     const w = /^Art\. ?\d/.test(q) ? mask(q) : undefined;
@@ -229,8 +234,8 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
     let article: string | undefined, spots: DecreeEdit['at'] = [{ path: [] }], annexed = '';
     for (const clause of sentence.split(/;\s*/)) for (let piece of pieces(clause)) {
       if (!piece.trim()) continue;
-      const said = piece;
-      piece = byArticle(piece, m.quotes);
+      const said = piece = byArticle(piece, m.quotes);
+      piece = plainly(piece, m.quotes);
       const h = head(piece);
       if (h.article) { article = h.article; spots = [{ path: [] }]; }
       const alt = /^\s*(?:all'|all[ae] |nell[ae]? ?|al )\s?(?:allegat|tabell|titol|cap[oi]\b|part[ei]\b|sezion)[^:,]*/i.exec(h.rest);
@@ -259,7 +264,11 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
         if (r === 0) at = spots = [{ path: [] }];
         else at = at.map(w => w.inner ? { path: w.path, inner: up(w.inner) } : { path: up(w.path) });
         // Drafters call "capoverso" a comma of quoted law: "dopo il comma 3" is the decree-law's, unless a whole article is quoted.
-        if (r === 1 && !cap && !h.quoted) at = [...at.filter(w => !w.inner || w.inner[0]?.kind === 'article'), ...at.map(w => ({ path: up(w.path) })), ...at.filter(w => w.inner)];
+        if (r === 1 && !cap && !h.quoted) {
+          // Changes go forward: with "comma 6, capoverso Art. 9-ter" behind, "dopo il comma 1" is the quoted article's.
+          const no = +(/^\s*(?:dopo |prima del(?:la |l'| )?)?(?:il |i |l')?comm[ai] (\d+)/i.exec(rest)?.[1] ?? NaN), back = (w: DecreeEdit['at'][number]) => w.inner?.[0]?.kind === 'article' && no < +(/^\d+/.exec(spots[0]!.path.find(s => s.kind === 'comma')?.num ?? '')?.[0] ?? 0);
+          at = [...at.filter(w => !w.inner || back(w)), ...at.map(w => ({ path: up(w.path) })), ...at.filter(w => w.inner)];
+        }
         // After a quoted comma, "la lettera b)" may be the decree-law's own.
         if (at.length === 1 && at[0]!.inner && !h.quoted && !cap) at.push({ path: up(at[0]!.path) });
         at = at.filter((w, i) => at.findIndex(x => JSON.stringify(x) === JSON.stringify(w)) === i);
@@ -400,10 +409,13 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
   spot.nodes.forEach(look);
   if (!hits.length) return { ok: false, doubts: ['capoverso non trovato'] };
   if (hits.length > 1) return { ok: false, doubts: ['capoverso presente piu\' volte'] };
-  const h = hits[0]!, sub: Article = { annex: '', id: '', label: '', nodes: h.nodes, raw: [], notes: [] };
+  // Quoted letters stand below no comma of their own.
+  const h = hits[0]!, bare = !h.nodes.some(n => n.kind === 'comma') ? node('comma', '', '', '') : undefined;
+  if (bare) bare.kids = h.nodes;
+  const sub: Article = { annex: '', id: '', label: '', nodes: bare ? [bare] : h.nodes, raw: [], notes: [] };
   const r = alinea(op) ? newAlinea(sub, steps, op.text) : applyOp(sub, steps, op);
   if (!r.ok) return r;
-  h.m.quotes[h.i] = `${h.lead}${linesOf(sub.nodes).join('\n')}`;
+  h.m.quotes[h.i] = `${h.lead}${linesOf(sub.nodes).filter(Boolean).join('\n')}`;
   h.n[h.field] = unmask(h.m.text, h.m);
   return h.m.broken ? { ...r, doubts: [...r.doubts, 'virgolette non chiuse nel testo citato'] } : r;
 }
@@ -548,18 +560,29 @@ export function replay(own: Article, now: Article, mine: Article, seen: Article 
 
 /** A new unit right after a closing mark: the quotation was closed too soon. */
 const GOES_ON = new RegExp(`^\\s*[.;]?\\s*(?:\\d+(?:-(?:${LATIN}))?(?:\\.\\d+)*[.)]|[a-z]{1,2}(?:-(?:${LATIN}))?\\))\\s`);
+const NEXT_PAR = new RegExp(`^\\s*(?:\\.?\\s*\\d+(?:-(?:${LATIN}))?\\. [A-ZÈ]|[;.]?\\n[a-z]{1,2}(?:-(?:${LATIN}))?\\) )`);
 /** `marks` holds the pair of quotation marks around each quote. */
 interface Masked { text: string; quotes: string[]; broken: boolean; marks: [string, string][]; /** Quotes whose end was moved. */ fixed: Set<number> }
 /**
  * Annexes are one run-on paragraph with whole articles inside «...», quoted law
  * and all. Only the outer marks count here; an act's own text is read by quotes.ts.
  */
-function mask(src: string): Masked {
+function mask(src: string, annex = false): Masked {
+  const m = scan(src, annex);
+  if (!m.broken || !m.fixed.size) return m;
+  // Closed too soon and never again: the last mark of the instruction closes it, if nothing else begins in between.
+  const last = m.quotes.length - 1, q = m.quotes[last]!;
+  if (m.fixed.has(last) && /[»"]\s*\.?\s*$/.test(q) && !CHUNK.test(q)) { m.quotes[last] = q.replace(/»?\s*\.?\s*$/, ''); m.marks[last] = ['«', '»']; return { ...m, broken: false }; }
+  return scan(src, false);
+}
+/** `patient`, for an annex, where no paragraph stands outside the quotes: a new paragraph right after a closing mark means that the new article or comma goes on. */
+function scan(src: string, patient: boolean): Masked {
   const quotes: string[] = [], marks: [string, string][] = [], fixed = new Set<number>();
   let out = '', buf = '', depth = 0, broken = false, after = 0;
   const guill = src.includes('«');
   const open = guill ? '«' : src.includes('“') ? '“' : '"';
   const close = guill ? '»' : src.includes('“') ? '”' : '"';
+  const own = guill || open !== '"' ? undefined : pairs(src);
   // Converted decree-laws mix «...» and "...": outside «» the straight marks quote too, if they pair up.
   const mixed = guill && straightOutside(src);
   for (let i = 0; i < src.length; i++) {
@@ -568,11 +591,16 @@ function mask(src: string): Masked {
       const j = src.indexOf('"', i + 1);
       quotes.push(src.slice(i + 1, j)); marks.push(['"', '"']); out += Q(quotes.length - 1); i = j; continue;
     }
+    if (own && c === '"' && own.has(i)) {
+      const j = own.get(i)!;
+      quotes.push(src.slice(i + 1, j)); marks.push(['"', '"']); out += Q(quotes.length - 1); i = j; continue;
+    }
     if (open === close && c === open) {
       if (depth) { depth = 0; quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; } else depth = 1;
     } else if (c === open) { if (depth++) buf += c; }
     else if (c === close && depth) {
-      if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; after = out.length; }
+      if (patient && guill && depth === 1 && /^\s*(?:Art\. ?\d|\d+(?:-\w+)?\. )/.test(buf) && NEXT_PAR.test(src.slice(i + 1, i + 40))) { fixed.add(quotes.length); buf += c; }
+      else if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; after = out.length; }
     } else if (guill && c === close && quotes.length) {
       // A closing mark with no opening one.
       const last = quotes.length - 1, rest = out.slice(after), lead = /^.*seguent[ei](?: \w+)?:\s*(?=[^:;]+$)/s.exec(rest);
@@ -583,6 +611,17 @@ function mask(src: string): Masked {
   }
   if (depth) { broken = true; quotes.push(buf); marks.push([open, '']); out += Q(quotes.length - 1); }
   return { text: out, quotes: quotes.map(q => q.trim()), broken, marks, fixed };
+}
+/** Straight marks matched by what touches them, so that a quotation may hold another. Nothing when they do not match up. */
+function pairs(src: string): Map<number, number> | undefined {
+  const out = new Map<number, number>(), stack: number[] = [];
+  for (let i = src.indexOf('"'); i >= 0; i = src.indexOf('"', i + 1)) {
+    const opens = !i || /[\s(:'\u2060]/.test(src[i - 1]!), closes = i === src.length - 1 || /[\s;:,.)']/.test(src[i + 1]!);
+    if (opens !== closes ? opens : !stack.length) { stack.push(i); continue; }
+    const from = stack.pop(); if (from === undefined) return undefined;
+    if (!stack.length) out.set(from, i);
+  }
+  return stack.length ? undefined : out;
 }
 function straightOutside(src: string): boolean {
   let depth = 0, n = 0;
