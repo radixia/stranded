@@ -77,6 +77,9 @@ test('labels glued to the line before them become units of their own', () => {
   assert.deepEqual(splitLabels(['10. Testo. 10.1. Altro testo.', '10-bis. Fine.']), ['10. Testo.', '10.1. Altro testo.', '10-bis. Fine.']);
   assert.deepEqual(splitLabels(['3. Contiene: a) uno;', 'b) due.']), ['3. Contiene:', 'a) uno;', 'b) due.']);
   assert.deepEqual(splitLabels(['3. Vedi il punto: a) e basta.']), ['3. Vedi il punto: a) e basta.']);
+  assert.deepEqual(splitLabels(['7. Le boe:', 'a) uno;', 'b) quelle del comma 9. 8. Le reti. 9. le navi.', '10. Fine.']), ['7. Le boe:', 'a) uno;', 'b) quelle del comma 9.', '8. Le reti.', '9. le navi.', '10. Fine.']);
+  for (const l of ["7. Vedi l'art. 8. Resta fermo.", '7. Contiene: a) i dati: 1. uno. 8. due.', '8. 8. Due.', '7. Dopo il comma: «7. Uno. 8. Due.» resta.']) assert.deepEqual(splitLabels([l, '9. Altro.']), [l, '9. Altro.']);
+  assert.deepEqual(splitLabels(['7. Uno. 8. Due.', '8. Tre.']), ['7. Uno. 8. Due.', '8. Tre.']);
 });
 test('units quoted by an amending law are its words, not its commas', () => {
   const law = ['1. Alla legge 3 marzo 2001, n. 7, sono apportate le seguenti modificazioni:', "a) l'articolo 2 e' sostituito dal seguente: «Art. 2. - 1. Uno.", '2. Due.»;', "b) l'articolo 3 e' abrogato.", '2. Nulla cambia.'];

@@ -160,6 +160,8 @@ export function splitLabels(ls: string[]): string[] {
   const out: string[] = [];
   let comma = '', cn = 0, letter = '', ln = 0;
   const esc = (x: string) => x.replace(/[.]/g, '\\.');
+  const opens = new Map<string, number>();
+  ls.forEach((l, i) => { const m = LINE_LABEL.exec(l); if (m?.[1] && !m[2]) opens.set(m[1], i); });
   for (let i = 0; i < ls.length; i++) {
     let l = ls[i]!;
     const next = ls[i + 1] ?? '';
@@ -178,9 +180,19 @@ export function splitLabels(ls: string[]): string[] {
       }
       // "a-bis) uno; a-ter) due; b) tre" on one line.
       for (const next of successors(m?.[5] ?? m?.[3] ?? '')) seek(new RegExp(`^[^"«]*?;\\s+(?=${next}\\)\\s)`));
+      // The paragraph after this one, left at the end of its line or of its last letter: only if it opens no other line.
+      if (comma) for (const next of successors(comma)) if ((opens.get(next) ?? -1) <= i) {
+        for (const x of l.slice(from).matchAll(new RegExp(`(?<!(?:^|[\\s('’])(?:nn?|artt?|co?|pp?|pagg?|lett|cap|num|tab|all|reg|cod|vol|sez|par))\\.[»")]?\\s+(?=${next}\\.(?:\\s+["«]?\\p{L}|\\p{Lu}))`, 'gu'))) {
+          const at = from + x.index + x[0].length, before = l.slice(0, at);
+          // Not after a label printed twice, nor in a list with numbers of its own.
+          if (/^\d+(?:-[a-z]+)?\.\s*$/.test(before) || /[:;]\s+1\.\s/.test(before)) continue;
+          if (before.split('«').length !== before.split('»').length || before.split('"').length % 2 === 0) continue;
+          spots.push(at); break;
+        }
+      }
       if (!spots.length) break;
       const at = Math.min(...spots);
-      out.push(l.slice(0, at).trim()); l = l.slice(at);
+      out.push(l.slice(0, at).trim()); l = l.slice(at).replace(/^(\d+(?:-[a-z]+)?\.)(?=\p{Lu})/u, '$1 ');
     }
     out.push(l);
   }
