@@ -282,18 +282,27 @@ test('the report tells estimates apart from measured cost', { timeout: 60_000 },
 }))
 test('a route that never reports its cost still gets to run many calls at once', { timeout: 60_000 }, () => product(async (s) => {
   Object.assign(s.settings, { budgetUsd: 1000, agents: 50 })
-  let running = 0, most = 0, calls = 0
+  const count = 50
+  const rounds: number[] = []
+  let waiting: (() => void)[] = []
+  let done = 0
+  // As above, hold every call until as many run together as the slow start allows.
   const worker = but('architect', async (role, route, cwd, prompt, features, normal) => {
-    calls++
-    most = Math.max(most, ++running)
-    await new Promise((r) => setTimeout(r, 500))
-    running--
-    return { output: (await normal(role, route, cwd, prompt, features)).output }
+    await new Promise<void>((go) => {
+      waiting.push(go)
+      if (waiting.length < Math.min(2 + 4 * done, count - done)) return
+      rounds.push(waiting.length)
+      for (const next of waiting.splice(0)) next()
+    })
+    const { output } = await normal(role, route, cwd, prompt, features)
+    done++
+    return { output }
   })
-  const r = await (await start(s, Array.from({ length: 50 }, (_, i) => one('f' + i)), {
-    worker, approve: async () => { while (calls < 50) await new Promise((r) => setTimeout(r, 50)); return undefined },
-  })).run()
-  assert.equal(calls, 50)
-  assert.ok(most > 20, 'most at once: ' + most)
+  const features = Array.from({ length: count }, (_, i) => one('f' + i))
+  const approve = async () => { while (done < count) await new Promise((r) => setTimeout(r, 50)); return undefined }
+  const r = await (await start(s, features, { worker, approve })).run()
+  assert.equal(done, count)
+  assert.equal(rounds[0], 2)
+  assert.ok(Math.max(...rounds) > 20, rounds.join())
   assert.equal(r.estimatedUsd, 50)
 }))
