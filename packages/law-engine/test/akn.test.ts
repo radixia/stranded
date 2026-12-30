@@ -79,3 +79,12 @@ test('a mark printed on both sides of the new label', () => {
   const r = amend(['1. Il socio paga.', '2. Resta fermo il canone.'], [`1. ${ON} sono apportate le seguenti modificazioni:`, `a) il comma 1 e' sostituito dal seguente: "1. "Il gestore paga.".`, `b) al comma 2, la parola "canone" e' sostituita dalla seguente: "prezzo".`]);
   assert.equal(r.text, '1. Il gestore paga. 2. Resta fermo il prezzo.');
 });
+test('new words with their own mark take the place of the one that stood there', () => {
+  const law = ['1. Il gestore cura:', 'a) i registri; le copie e gli avvisi;', 'b) i conti.'];
+  assert.match(amend(law, [`1. ${ON} al comma 1, lettera a), le parole da «le copie» fino alla fine della lettera sono soppresse.`]).text, /a\) i registri; b\)/);
+  assert.match(amend(law, [`1. ${ON} al comma 1, lettera b), dopo le parole «i conti» sono inserite le seguenti: «; gli atti;».`]).text, /gli atti;$/);
+});
+test('a second new comma after the closing mark of the first', () => {
+  const r = amend(['1. Il socio paga.'], [`1. ${ON} dopo il comma 1 sono inseriti i seguenti: «1-bis. Il gestore paga.»; 1-ter. Il comune paga.».`]);
+  assert.equal(r.text, '1. Il socio paga. 1-bis. Il gestore paga. 1-ter. Il comune paga.');
+});

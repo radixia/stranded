@@ -75,15 +75,13 @@ function disorder(a: Article): Set<string> {
 }
 
 /** Marks printed twice, ".." or ",,": the site mends them, or adds words lost between them, when it prints the next version. */
-const TWICE = /(?<!\.)(?<!\p{L}\.\p{L}{1,3})\.\.(?!\.)|,\s?,|;\s?;|;\.(?!\S)/u;
-function twice(ns: Node[]): string | undefined {
-  for (const n of ns) {
-    for (const t of [n.text, n.tail ?? '']) { const m = TWICE.exec(t); if (m) return t.slice(Math.max(0, m.index - 40), m.index + 2).trim(); }
+const TWICE = /(?<!\.)(?<!\p{L}\.\p{L}{1,3})\.\.(?!\.)|,\s?,|;\s?;|;\.(?!\S)/gu;
+function twice(ns: Node[]): string[] {
+  return ns.flatMap(n => [
     // The label's own stop printed again: "14.. Ferma restando".
-    if (n.num && /^\.\s/.test(n.text)) return `${n.num}..`;
-    const below = twice(n.kids); if (below) return below;
-  }
-  return undefined;
+    ...n.num && /^\.\s/.test(n.text) ? [`${n.num}..`] : [],
+    ...[n.text, n.tail ?? ''].flatMap(t => [...t.matchAll(TWICE)].map(m => t.slice(Math.max(0, m.index - 40), m.index + m[0].length).trim())),
+    ...twice(n.kids)]);
 }
 
 /** Is the numbering that comes out still in order where it was before, and the text without marks printed twice? */
@@ -91,6 +89,7 @@ export function resultDoubts(before: Article | undefined, after: Article | undef
   if (!before || !after) return [];
   const out: string[] = [], was = disorder(before);
   for (const d of disorder(after)) if (!was.has(d)) out.push(`numerazione dopo la modifica: ${d}`);
-  const odd = twice(after.nodes); if (odd) out.push(`punteggiatura doppia nel testo: «${odd}»`);
+  // "A,, B" made by new words that end with a comma is printed so by the site too (28 times in 30); two full stops are not (15 in 28).
+  const old = new Set(twice(before.nodes)), odd = twice(after.nodes).find(x => old.has(x) || x.endsWith('.')); if (odd) out.push(`punteggiatura doppia nel testo: «${odd}»`);
   return out;
 }

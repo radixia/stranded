@@ -218,6 +218,8 @@ function across(spot: Spot, old: string, to: string | undefined, toEnd: boolean,
   spot.list.splice(spot.list.indexOf(n), 1, next[0]!);
   return true;
 }
+/** A ";" that an edit brings to the end takes the place of the full stop. */
+const ends = (old: string, now: string) => /;\s*\.$/.test(old) ? now : now.replace(/;\s*\.$/, ';');
 /** Positions where `what` stands as whole words. */
 function hits(t: string, what: string): number[] {
   const out: number[] = [];
@@ -308,7 +310,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
           if (fold === marks && !old.includes('«')) now = now.replace(/[«»]/g, '"');
           // Words put after "... delle AA.SS.LL." at the very end leave the unit without its stop.
           if (stop && now && now !== old.slice(0, -1).trimEnd() && !/[.;:,]["»)]*$/.test(now)) now += stop;
-          f.p.set(now);
+          f.p.set(ends(old, now));
         }
         if (!every) break;
       }
@@ -323,7 +325,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     const like = near(ts, want);
     if (like && replace) {
       const t = ts[like.at]!;
-      ps[like.at]!.set(tidy(replace(t.slice(0, like.from), t.slice(like.from, like.to), t.slice(like.to))));
+      ps[like.at]!.set(ends(t, tidy(replace(t.slice(0, like.from), t.slice(like.from, like.to), t.slice(like.to)))));
       return { ok: true, doubts: [...doubts, 'parole trovate con punteggiatura diversa'] };
     }
     const kin = replace && !every && similar(ts, want);
@@ -353,7 +355,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         else end = t.length;
         let tail = t.slice(end);
         const cut = t.slice(i, end);
-        if (op.toEnd && /[.;]$/.test(cut) && !/[.;]$/.test(text)) tail = cut.slice(-1) + tail;
+        if (op.toEnd && /[.;]$/.test(cut) && !/[.;]$/.test(text) && (text || !/[.;]\s*$/.test(t.slice(0, i)))) tail = cut.slice(-1) + tail;
         return t.slice(0, i) + text + tail;
       }, false);
       return spans(missing ? fail(`parole non trovate: «${op.to!.slice(0, 80)}»`) : r);

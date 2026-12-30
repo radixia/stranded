@@ -53,9 +53,9 @@ export function mask(src: string): Masked {
       take(i, stop, false); i = ended = stop; continue;
     }
     // A closing mark with no opening one: the text before was closed a paragraph too soon.
-    if (c === '»' && ended >= 0 && /^[;.,]?\s*\n\s*(?:\d|[a-z]{1,2}\))/.test(src.slice(ended, ended + 12))) {
+    if (c === '»' && ended >= 0 && /^[;.,]?(?:\s*\n\s*(?:\d|[a-z]{1,2}\))| \d+(?:-[a-z]+)?\. )/.test(src.slice(ended, ended + 24))) {
       const n = quotes.length - 1;
-      quotes[n] = `${quotes[n]}${src.slice(ended, i)}`.trim(); bad.add(n);
+      quotes[n] = `${quotes[n]}${src.slice(ended, i).replace(/[.;]$/.test(quotes[n]!) ? /^[;.,]/ : /^$/, '')}`.trim(); bad.add(n);
       text = text.slice(0, printed); i = ended = i + 1; continue;
     }
     if (c !== '«' && c !== '“' && c !== '"' || c === '"' && /[^\s(:'«]/.test(src[i - 1] ?? ' ') && /[\s;,.]/.test(src[i + 1] ?? ' ')) { text += c; i++; continue; }
