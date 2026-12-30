@@ -354,7 +354,7 @@ function ownDate(t: Timetable, e: Edit, b: Base): Moment | undefined {
     for (const u of [...x.up].reverse()) if (/:\s*$/.test(u)) texts.push(u.slice((periods(u).at(-1) ?? [0])[0]));
   }
   for (const s of texts) {
-    const m = ADVERB.exec(s.trim()), read = m && readWhen(m[1]!, b);
+    const m = ADVERB.exec(s.trim()) ?? /^(?:\d[\w-]*\. )?((?:dal|dalla|dall'|dallo) ?.+)/i.exec(s.trim()), read = m && readWhen(m[1]!, b);
     const w = read && lookUp(read, t.act, art, e.from.path, p[0] ? flatText(p[0].node.text).split(clause)[0]! : '', t.cites);
     // A time before the place of the edit governs it; one inside another law's title or amount does not.
     if (w && (!w.pending || /(?:abrogat|soppress|sostituit|inserit|aggiunt|modificazioni|apportate)/i.test(s))) return w;

@@ -112,3 +112,7 @@ test('without the text of the other act, the last date written there is used, wi
   assert.equal(s.date, '2021-07-15'); assert.equal(s.doubts.length, 1);
   assert.equal(lastDayWritten(r, [mk('1° giugno 2021', 1), mk('data da fissare', 2)]), undefined); // the date was taken out
 });
+test('a repeal that opens with its own day is not dated by a rule on who benefits', () => {
+  const [a] = when(act('2021-03-10', [art('1', "1. Dalla data di entrata in vigore del presente decreto e' abrogato l'articolo 7 della legge 1 marzo 2010, n. 99.", '2. Le disposizioni del presente articolo si applicano a partire dal periodo in cui e\' avvenuto il trasferimento.')]));
+  assert.equal(a!.pending, undefined); assert.equal(a!.date, '2021-03-25');
+});
