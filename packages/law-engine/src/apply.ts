@@ -338,6 +338,8 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         const source = /\S\s*(\((?:legge|decreto|regio|testo unico|r\.|d\.)[^]*\))$/i.exec(r.text)?.[1] ?? '';
         const t = squash(`${op.text}${source && !/\(/.test(op.text) ? ` ${source}` : ''}`);
         r.text = /^\(.*\)\.?$/.test(r.text) && !/^\(/.test(t) ? `(${t})${r.text.endsWith('.') && !t.endsWith('.') ? '.' : ''}` : t;
+        // Same layout as the reader's: no full stop after the closing bracket.
+        r.text = r.text.replace(/^(\(.*\))\.$/, '$1');
         return { ok: true, doubts };
       }
       const found: { n: Node; list: Node[] }[] = [];
