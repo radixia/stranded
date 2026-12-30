@@ -23,7 +23,7 @@
  "how": [
   "For each article an act changes, the engine starts from the official text of the day before, applies the act, and compares the result with the official text of the day the change starts.",
   "Exact means every word, figure and punctuation mark, in order. Only spacing, Normattiva's own marks and notes, and its wording for repealed parts are set aside.",
-  "Normattiva's export has faults of its own: it drops full stops after new text, leaves some new letters out, and glues labels together. The engine repairs those it can confirm from later versions dated up to 2023. The first score compares with the export as it is; the second, with the repairs on both sides.",
+  "Correction: this page used to say that the second score repairs faults in Normattiva's export. On a sample, Normattiva's own page showed the same text as the export: while a passage is marked as new, its last full stop is often missing, and a heading ends with a full stop that later disappears. So those are Normattiva's layout habits, not export faults. Only the first score compares with the official text as it stands. The second sets these habits aside.",
   "If the official text already had the change the day before the engine's date, the edit counts as unproven, not exact, and stays in the total.",
   "The number of edits ordered comes from Normattiva's editors, not from the engine, so an edit it fails to read counts as a miss. If one edit in an article is wrong, all the edits to that article count as wrong.",
   "The engine follows written rules and uses no language model, so it cannot be repeating a law it has seen.",

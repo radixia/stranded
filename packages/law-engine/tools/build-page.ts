@@ -35,8 +35,8 @@ writeFileSync(`${out}/index.json`, JSON.stringify({ totals: t, acts }));
 const page = JSON.parse(readFileSync('page/page.json', 'utf8'));
 const pct = (a = 0, b = 1) => `${(Math.floor(1000 * a / b) / 10).toFixed(1)}%`;
 page.nums = [
-  [pct(t.exactAsPrinted, t.edits), `of ${t.edits!.toLocaleString("en")} ordered edits give exactly the official text as Normattiva exports it (goal 95%)`, 1],
-  [pct(t.exact, t.edits), 'are exact once known faults of that export are repaired on both sides'],
+  [pct(t.exactAsPrinted, t.edits), `of ${t.edits!.toLocaleString("en")} ordered edits give exactly the official text as Normattiva shows it (goal 95%)`, 1],
+  [pct(t.exact, t.edits), 'match once Normattiva\'s layout habits for new text, mostly a missing full stop, are set aside on both sides'],
   [pct(t.silent! + t.unseen!, t.edits), 'are wrong or missed without a flag (goal under 0.5%)'],
   [pct(t.flagged, t.edits), 'are not proved exact, and flagged for a person'],
   [pct(t.unproven, t.edits), 'are unproven and unflagged: the official text already had the change, so our date is in doubt'],

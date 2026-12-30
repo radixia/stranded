@@ -51,7 +51,9 @@ TEXT=1 node tools/explain.ts 'urn:nir:stato:decreto.legge:2023-01-05;2' 231 15
 
 `DATA=<folder>` points both tools at another cache, for example a frozen copy to compare two versions of the code.
 
-## Defects of Normattiva's export that the reader repairs
+## Where Normattiva's text differs from the next version, and the reader levels it
+
+**These are not all export faults.** `tools/web-check.ts` compared articles that are exact only after levelling with the site's own page: the page mostly shows the same text as the export (no full stop after new text, ")." after a new heading). The official text at that date is therefore the unlevelled one, and `exactAsPrinted` is the score against it.
 
 Each was checked against later versions of the same law, not assumed. The repairs apply equally to the text before an edit and to the official text it is scored against.
 
