@@ -86,7 +86,7 @@ test('edits are read from the Gazzetta text, and annexes that amend are flagged'
     '  «1-bis. Il registro è pubblico. ', '  1-ter. Il registro è gratuito.». '].join('\n')].map(t => parsePart(page(t)));
   parts.push(parsePart(page([centre('Allegato'), "  All'articolo 1, le parole: «x» sono soppresse."].join('\n'), 'Allegato')));
   const { act, doubts } = buildAct(ENTRY, parts);
-  assert.deepEqual(doubts, []);
+  assert.deepEqual(doubts, ['formula finale non trovata: il testo potrebbe essere incompleto']);
   const edits = readEdits(act);
   assert.equal(edits.length, 2);
   assert.deepEqual(edits.map(e => [e.target!.urn, e.article]), [['urn:nir:stato:legge:2010-03-01;99', '5'], ['urn:nir:stato:legge:2010-03-01;99', '5']]);

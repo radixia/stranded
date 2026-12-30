@@ -140,7 +140,7 @@ const WIDTH = 69;
 const indent = (l: string) => /^ */.exec(l)![0].length;
 const centred = (l: string) => { const left = indent(l), right = WIDTH - l.trimEnd().length; return left > 2 && Math.abs(left - right) <= 2; };
 const ART_LINE = /^\s*(?:Art\.|Articolo)\s+(?:\d+|unico)/i;
-const CLOSING = /^(?:(?:Il|La) presente (?:decreto|legge|regolamento|provvedimento)[^.]{0,60}?,? munit[oa] del sigillo|Dat[oa] (?:a|ad|in) )/;
+const CLOSING = /^(?:(?:Il|La) presente (?:decreto|legge|regolamento|provvedimento)[^.]{0,60}?,? munit[oa] del sigillo|Dat[oa] (?:a|ad|in) |Roma, (?:addi' |li' )?\d)/;
 
 /**
  * Undo the printed page: lines are filled to 69 characters, a new paragraph is
@@ -203,6 +203,7 @@ export function buildAct(e: Entry, parts: { annex: string; text: string }[]): { 
   const ids = articles.filter(a => !a.annex).map(a => a.id);
   for (const id of new Set(ids)) if (ids.filter(x => x === id).length > 1) doubts.push(`articolo ${id} presente due volte`);
   if (!ids.length) doubts.push('nessun articolo letto');
+  if (ids.length && !closing) doubts.push('formula finale non trovata: il testo potrebbe essere incompleto');
   if (!/;\d/.test(e.urn)) doubts.push('atto senza numero: URN incompleta');
   return { act: { urn: e.urn, type: e.type, title: squash(`${e.heading} ${toNormattiva(e.title)}`), published: e.date, articles, closing }, doubts };
 }
@@ -280,15 +281,15 @@ export class Gazzetta {
   async act(e: Entry): Promise<{ act: Act; doubts: string[]; pages: number }> {
     this.guard(e.date, 'act published');
     const id = `${e.date}_${e.code}`;
-    const index = parseIndex(await this.cached(`${id}.index.html`, true, () =>
-      this.get(`/atto/serie_generale/caricaAlberoArticoli/originario?atto.dataPubblicazioneGazzetta=${e.date}&atto.codiceRedazionale=${e.code}`,
-        b => b.includes('caricaArticolo?') && b.includes('</html>'))));
+    const q = `originario?atto.dataPubblicazioneGazzetta=${e.date}&atto.codiceRedazionale=${e.code}`;
+    const read = async (key: string, path: string) => JSON.parse(await this.cached(`${id}.${key}.json`, true, async () =>
+      JSON.stringify(parsePart(await this.get(path, b => b.includes('dettaglio_atto_testo') && b.includes('</html>')))))) as { annex: string; text: string };
+    const index = parseIndex(await this.cached(`${id}.index.html`, this.settled(e.date), () =>
+      this.get(`/atto/serie_generale/caricaAlberoArticoli/${q}`, b => b.includes('</html>'))));
     const parts: { annex: string; text: string }[] = [];
-    for (const p of index) {
-      const key = createHash('sha1').update(p.path).digest('hex').slice(0, 12);
-      parts.push(JSON.parse(await this.cached(`${id}.${key}.json`, true, async () =>
-        JSON.stringify(parsePart(await this.get(p.path, b => b.includes('dettaglio_atto_testo') && b.includes('</html>')))))) as { annex: string; text: string });
-    }
-    return { ...buildAct(e, parts), pages: index.length };
+    for (const p of index) parts.push(await read(createHash('sha1').update(p.path).digest('hex').slice(0, 12), p.path));
+    // An act of one article has an empty index: its text is on the page the site opens first.
+    if (!index.length) parts.push(await read('whole', `/atto/serie_generale/caricaArticoloDefault/${q}&atto.tipoProvvedimento=${encodeURIComponent(e.heading.replace(/\s+\d.*$/, ''))}`));
+    return { ...buildAct(e, parts), pages: parts.length };
   }
 }

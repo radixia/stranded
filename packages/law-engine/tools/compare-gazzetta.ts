@@ -1,5 +1,5 @@
 // Edits read from the Gazzetta against those read from Normattiva, for the same acts:
-//   node tools/compare-gazzetta.ts [--offline] [--every 20] [--out f.json] <year | year;number>...
+//   node tools/compare-gazzetta.ts [--offline] [--every 20] [--from 0] [--out f.json] <year | year;number>...
 // Set SHOW=n to print differences. Refuses 2020, the validation year.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseAkn } from '../src/akn.ts';
@@ -9,11 +9,11 @@ import { addDays, entryIntoForce } from '../src/dates.ts';
 import { readEdits, type Edit } from '../src/directives.ts';
 import { CutoffError, MissingError, Normattiva, NotCachedError } from '../src/fetcher.ts';
 import { Gazzetta } from '../src/gazzetta.ts';
-import { flat, type Act } from '../src/model.ts';
+import type { Act } from '../src/model.ts';
 import { pickArt } from '../src/score.ts';
 
 const args = process.argv.slice(2), opt = (n: string) => { const i = args.indexOf(n); return i < 0 ? undefined : args.splice(i, 2)[1]; };
-const every = +(opt('--every') ?? 20), out = opt('--out'), off = args.indexOf('--offline');
+const every = +(opt('--every') ?? 20), from = +(opt('--from') ?? 0), out = opt('--out'), off = args.indexOf('--offline');
 if (off >= 0) args.splice(off, 1);
 const offline = off >= 0, nm = new Normattiva({ dir: '.data/build', offline, worker: 'gazzetta' }), gu = new Gazzetta({ dir: '.data/gazzetta', offline });
 let show = +(process.env.SHOW ?? 0);
@@ -27,7 +27,7 @@ const minus = <T>(a: T[], b: T[], k: (t: T) => string) => {
   const n = new Map<string, number>(); for (const x of b) n.set(k(x), (n.get(k(x)) ?? 0) + 1);
   return a.filter(x => { const c = n.get(k(x)) ?? 0; if (c) n.set(k(x), c - 1); return !c; });
 };
-const bodyText = (a: Act) => new Map(a.articles.filter(x => !x.annex).map(x => [x.id, flat(x).replace(/\s+/g, '')]));
+const bodyText = (a: Act) => new Map(a.articles.filter(x => !x.annex).map(x => [x.id, x.raw.join('').replace(/\s+/g, '')]));
 
 /** Apply both readings to each target already downloaded, and compare the two results and the official text. */
 async function outcome(a: Edit[], b: Edit[], act: Act, published: string) {
@@ -55,7 +55,7 @@ for (const a of args) {
   const [year, num] = a.split(';') as [string, string?];
   if (!['2021', '2022', '2023'].includes(year)) throw new Error(`${year}: only 2021-2023 may be compared`);
   const all = readFileSync(`.data/build/acts-${year}.tsv`, 'utf8').split('\n').map(l => l.split('\t')).filter(c => c[3] && c[2]! <= '2023-12-31');
-  all.forEach((c, i) => { if (num ? c[0] === num : i % every === 0) rows.push({ urn: c[1]!, gu: c[2]!, code: c[3]! }); });
+  all.forEach((c, i) => { if (num ? c[0] === num : i % every === from) rows.push({ urn: c[1]!, gu: c[2]!, code: c[3]! }); });
 }
 const res = [];
 for (const r of rows) {
@@ -80,7 +80,7 @@ for (const r of rows) {
     }
     onlyN.forEach(e => print('only N', e));
     if (process.env.TEXT) for (const [id, t] of tb) if (ta.get(id) !== t) { const g = ta.get(id) ?? ''; let i = 0; while (i < t.length && g[i] === t[i]) i++; console.log(`   text art. ${id} @${i}\n      G ${g.slice(Math.max(0, i - 40), i + 80)}\n      N ${t.slice(Math.max(0, i - 40), i + 80)}`); }
-  } catch (e) { if (e instanceof NotCachedError || e instanceof MissingError) console.log(`${r.urn}\tskipped: ${e.name} ${e.message}`); else { console.log(`${r.urn}\tFAILED ${e}`); } }
+  } catch (e) { if (e instanceof NotCachedError || e instanceof MissingError) console.log(`${r.urn}\tskipped, not at Normattiva or not downloaded: ${e.message}`); else { console.log(`${r.urn}\tFAILED ${e}`); } }
 }
 const done = res.filter(x => 'agree' in x) as { agree: number; sameWords: number; applied: number; appliedSame: number; exactG: number; exactN: number; onlyG: number; onlyN: number; urnRight: boolean; articles: number; sameText: number; normattiva: number }[];
 const sum = (f: (x: (typeof done)[0]) => number) => done.reduce((s, x) => s + f(x), 0);

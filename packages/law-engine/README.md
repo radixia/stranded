@@ -24,6 +24,8 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
+| `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
+| `src/intake.ts` | A day's issue to a summary of edits, targets, start dates and doubts |
 
 ## Working on it
 
@@ -40,3 +42,13 @@ TEXT=1 node tools/explain.ts 'urn:nir:stato:decreto.legge:2023-01-05;2' 231 15
 ```
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
+
+```bash
+node tools/daily.ts 2023-02-24
+```
+
+```bash
+SHOW=10 TEXT=1 node tools/compare-gazzetta.ts --offline --every 21 2021 2022 2023
+```
+
+`daily.ts` refuses dates after the cutoff; `--live` lifts that and is not for builders. Two Gazzetta pages must never be used, because the site updates them after publication: "Atto completo" (`/atto/stampa`, `/atto/vediMenuHTML`) prints articles added by a later conversion law, and the act's cover page (`caricaDettaglioAtto`) names later laws.
