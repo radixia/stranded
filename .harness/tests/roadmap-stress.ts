@@ -57,6 +57,7 @@ export async function crashRun(count: number, next: (attempt: number) => { point
     const wanted = demoFeatures(count).map((f) => f.id)
     assert.deepEqual([...landed].sort(), [...wanted].sort(), 'every feature lands exactly once')
     assert.equal(await git(repo, 'rev-parse', state.branch), state.tip)
+    if (process.env.OPEN) assert.ok(state.peakOpen <= Number(process.env.OPEN), state.peakOpen + ' features were open')
     assert.equal(await git(repo, 'rev-parse', 'main'), main, 'main is untouched')
     assert.equal(await git(repo, 'status', '--porcelain'), '')
     assert.equal((await git(repo, 'worktree', 'list')).split('\n').length, 1, 'no worktree is left')

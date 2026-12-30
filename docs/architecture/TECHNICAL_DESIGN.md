@@ -203,6 +203,12 @@ With `lanes` above 1, up to that many candidates are checked at once. Each is bu
 
 With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
 
+### Limits on agents and features
+
+Each role takes its places from one shared limit, or from its own if `agents` names the three roles. A review of something about to land goes before the review of a single feature. `openFeatures` is a separate limit. A feature takes its place when its build starts and keeps it until it lands or fails, so this also bounds the landing queue. After a restart, features that were open take their places first, even above a lowered limit: a new one could otherwise wait for a conflict that only an old one can resolve.
+
+[planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
+
 ### Routes, faults and cost
 
 For each developer step, the controller computes the expected cost of a passing result from each route, using the pass rate seen in this run. An untried route counts as one half. After `climbAfter` failures of one feature on a route, that feature moves to a later one. The architect and the reviewer have exactly one route.

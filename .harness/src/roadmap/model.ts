@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { parse } from 'yaml'
 import { z } from 'zod'
+import { adrId, prdId } from '../planning.js'
 
 export const id = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/, 'use lowercase letters, digits and hyphens')
 const path = z.string().regex(/^(?![/-])(?!.*(?:^|\/)\.\.?(?:\/|$))[^\0\n\\]+$/, 'use a path inside the repository')
@@ -20,7 +21,13 @@ const feature = z
   })
   .refine((f) => !!f.spec !== !!f.requirement, 'give either a committed spec file or a requirement')
 export type Feature = z.infer<typeof feature>
-const roadmap = z.strictObject({ name: visible(200), features: z.array(feature).min(1).max(2000) })
+const roadmap = z.strictObject({
+  name: visible(200),
+  // The approved records this work comes from. ADRs that a PRD links to are found by themselves.
+  prds: z.array(z.string().regex(prdId, 'use an ID such as PRD-0001')).optional(),
+  adrs: z.array(z.string().regex(adrId, 'use an ID such as ADR-0001')).optional(),
+  features: z.array(feature).min(1).max(2000),
+})
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 export const specFile = (feature: string) => 'docs/architecture/specs/' + feature + '.md'

@@ -57,11 +57,14 @@ async function commands(cwd: string, commands: string[][]) {
   for (const argv of commands) await isolated(cwd, argv)
 }
 
-export async function pipeline(config: Config, runRole = executeStep, review = approve) {
+export async function pipeline(config: Config, runRole = executeStep, review = approve,
+  plan?: (base: string) => Promise<string[]>,
+) {
   const { repo, mainBranch, requirement, gates } = config
   if (!requirement) throw Error(usage)
   // Another run may be fast-forwarding this checkout right now.
   const base = await locked(repo, 'checkout', () => baseline(repo, mainBranch))
+  const records = (await plan?.(base)) ?? []
   const trees = new Worktrees(repo)
   const branch = 'stranded/' + trees.id.slice('stranded-'.length)
   let architect = '',
@@ -177,7 +180,9 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
             config,
             'architect',
             architect,
-            'Return just a Markdown specification for backend, UI and acceptance tests. Do not edit the checkout. Requirement:\n' +
+            'Return just a Markdown specification for backend, UI and acceptance tests. Do not edit the checkout. ' +
+              (records.length ? 'Read and follow these approved records: ' + records.join(', ') + '. ' : '') +
+              'Requirement:\n' +
               requirement,
           )
         ).trim()

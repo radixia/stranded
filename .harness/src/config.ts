@@ -47,8 +47,12 @@ const route = spec.extend({
   price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
 })
 export type Route = z.infer<typeof route> & { name: string }
+const places = z.number().int().min(1).max(1000)
 export const roadmap = z.strictObject({
-  agents: z.number().int().min(1).max(1000).default(4),
+  // One number is shared by every role. With one for each role, none can take the places of another.
+  agents: z.union([places, z.strictObject({ architect: places, developer: places, reviewer: places })]).default(4),
+  // Features between their first developer step and landing. Without it, finished ones can pile up in the queue.
+  openFeatures: places.optional(),
   checks: z.number().int().min(1).max(256).default(2),
   batch: z.number().int().min(1).max(64).default(8),
   // Combined commits checked at once, each built on the one before. Each needs its own checkout, setup and checks.
@@ -73,7 +77,7 @@ export const roadmap = z.strictObject({
   // Globs from the repository root that workers must leave alone.
   protect: z
     .array(z.string().min(1))
-    .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
+    .default(['docs/architecture/specs/**', '.project/prds/**', '.project/adrs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
       // Instructions that the reviewing agent would load from the checkout.
       '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
       // The folders, and a link that takes the place of one.
@@ -139,7 +143,10 @@ export function checkCap(label: string, { runner, cli, maxCost, price }: Pick<Sp
   } else if (runner !== 'headless' || cli !== 'claude')
     throw Error(label + ': maxCost works with strands, agentcore and headless claude only. Nothing can stop ' + cli + ' in ' + runner + ' at an amount')
 }
-export const usage = 'stranded run [--repo PATH] [--profile NAME] [--merge] "feature"'
+export const usage = `stranded run [--repo PATH] [--profile NAME] [--merge] --prd PRD-0001 "feature"
+The feature needs an approved PRD and its accepted ADRs, both committed. Repeat --prd for more than one.
+--no-adr          the PRD needs no architecture decision
+--skip-planning   build without approved records`
 export function configure(args: string[]) {
   const options = Object.fromEntries(
     ['arch', 'backend', 'ui', 'qa'].flatMap((prefix) =>

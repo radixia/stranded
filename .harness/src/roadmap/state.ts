@@ -8,9 +8,11 @@ export type StepRole = 'architect' | 'developer' | 'reviewer'
 // The version of the journal format. Raise it when an older reader would misunderstand a new journal.
 export const format = 1
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
+// All places for agents, those only a developer can take if each role has its own, and the most open features.
+type Capacity = { agents?: number; developers?: number; openFeatures?: number }
 export type Event =
-  | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; agents?: number; features: Feature[] }
-  | { type: 'run.resumed'; cut: number; unpriced?: number; agents?: number }
+  | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; records?: string[]; features: Feature[] } & Capacity
+  | { type: 'run.resumed'; cut: number; unpriced?: number } & Capacity
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
   | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string }
@@ -87,6 +89,12 @@ export type State = {
   steps: number
   active: Map<number, { role: StepRole; route: string; features: string[]; cost?: number }>
   peak: number
+  peaks: Record<StepRole, number>
+  // Features between their first developer step and landing or failing.
+  open: Set<string>
+  peakOpen: number
+  // Approved PRDs and ADRs. Empty if planning was skipped, and unknown in older runs.
+  records?: string[]
   spent: number
   // Agent calls whose price nobody reported. Never shown as free.
   unpriced: number
@@ -111,7 +119,7 @@ export type State = {
   downMs: number
   // Time with something in the queue, and agent time that went unused while features waited for others to land.
   queueMs: number
-  agents?: number
+  capacity: Capacity
   idleMs: number
   outcome?: 'complete' | 'incomplete' | 'paused'
   detail?: string
@@ -135,7 +143,9 @@ const leave = (f: FeatureState, at: number) => {
 // Account for the time since the previous event, while nothing changed.
 function pass(state: State, ms: number) {
   if (state.queue.length) state.queueMs += ms
-  const free = (state.agents ?? 0) - state.active.size
+  const { agents = 0, developers, openFeatures = Infinity } = state.capacity
+  const busy = [...state.active.values()].filter((s) => developers === undefined || s.role === 'developer').length
+  const free = Math.min((developers ?? agents) - busy, openFeatures - state.open.size)
   if (!ms || free <= 0) return
   let held = 0
   for (const f of state.features.values())
@@ -157,15 +167,16 @@ export function apply(state: State, event: Recorded) {
     case 'run.started':
       Object.assign(state, {
         run: event.run, name: event.name, base: event.base, branch: event.branch, merge: event.merge,
-        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0, estimated: { steps: 0, usd: 0 },
+        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, peaks: { architect: 0, developer: 0, reviewer: 0 }, open: new Set(), peakOpen: 0, records: event.records, spent: 0, unpriced: 0, estimated: { steps: 0, usd: 0 },
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
-        passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0, agents: event.agents,
+        passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0,
+        capacity: { agents: event.agents, developers: event.developers, openFeatures: event.openFeatures },
         features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0, queuedMs: 0 }])),
       })
       break
     case 'run.resumed':
       state.downMs += event.at - previous
-      state.agents = event.agents
+      state.capacity = { agents: event.agents, developers: event.developers, openFeatures: event.openFeatures }
       for (const f of state.features.values()) if (f.queuedAt) f.queuedAt += event.at - previous
       // Calls that a crash cut off may have been billed.
       state.spent += event.cut
@@ -184,6 +195,9 @@ export function apply(state: State, event: Recorded) {
       state.steps = event.step
       state.active.set(event.step, event)
       state.peak = Math.max(state.peak, state.active.size)
+      state.peaks[event.role] = Math.max(state.peaks[event.role], [...state.active.values()].filter((s) => s.role === event.role).length)
+      if (event.role === 'developer') for (const name of event.features) state.open.add(name)
+      state.peakOpen = Math.max(state.peakOpen, state.open.size)
       break
     case 'step.finished': {
       const step = state.active.get(event.step)
@@ -289,6 +303,7 @@ export function apply(state: State, event: Recorded) {
         if (f.status !== 'queued') throw Error(name + ' landed while ' + f.status)
         Object.assign(f, { status: 'landed', landedAt: event.at })
         leave(f, event.at)
+        state.open.delete(name)
       }
       state.queue = state.queue.filter((name) => !event.features.includes(name))
       state.tip = event.candidate
@@ -297,6 +312,7 @@ export function apply(state: State, event: Recorded) {
       break
     case 'feature.failed':
       Object.assign(feature(event.feature), { status: 'failed', detail: event.detail })
+      state.open.delete(event.feature)
       state.queue = state.queue.filter((name) => name !== event.feature)
       break
     case 'feature.retried': {
@@ -397,13 +413,16 @@ export function summary(state: State) {
     humanMs: state.humanMs,
     agentSteps: state.steps,
     peakAgents: state.peak,
+    peakByRole: state.peaks,
+    peakOpenFeatures: state.peakOpen,
+    records: state.records,
     landings: state.landings,
     splits: state.splits,
     returns: state.returns,
     // Time that landed features spent in the queue, and the part of the run in which the queue was not empty.
     queue: { medianMs: quantile(0.5), p90Ms: quantile(0.9), maxMs: quantile(1), share: elapsedMs ? state.queueMs / elapsedMs : 0 },
     // Agent time, so two free agents count twice. Unknown in runs that did not record the number of agents.
-    idleForDependenciesMs: state.agents === undefined ? null : state.idleMs,
+    idleForDependenciesMs: state.capacity.agents === undefined ? null : state.idleMs,
     longestChain: longestChain(features),
     landingChecks: state.landingChecks,
     discardedChecks: state.discardedChecks,
