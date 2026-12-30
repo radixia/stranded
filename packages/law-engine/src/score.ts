@@ -1,9 +1,9 @@
 import { officialEdits, parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { addDays, type EditDate, type Start } from './dates.ts';
+import { addDays, dayAt, type EditDate, type Start } from './dates.ts';
 import { readEdits, type Edit } from './directives.ts';
-import { datesOf, laterActs } from './later.ts';
+import { datesOf, lastDayWritten, laterActs } from './later.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
 
@@ -40,10 +40,10 @@ function dated(e: Edit, d: EditDate): Edit {
   return { ...e, op: hold ? undefined : e.op, effective: d.date, doubts: [...wait, ...e.doubts, ...d.doubts] };
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string, later: Act[] = []): { act: Act; start: Start; groups: Group[] } {
+export function plan(xml: string, published: string, later: Act[] = [], given?: Start): { act: Act; start: Start; groups: Group[] } {
   const act = parseAkn(xml);
   act.published ||= published;
-  const edits = readEdits(act), { table, dates } = datesOf(act, edits, later), start = table.start, base = start.date;
+  const edits = readEdits(act), { table, dates } = datesOf(act, edits, later, given), start = table.start, base = start.date;
   const when = new Map(edits.map((e, i) => [e.id, dates[i]!]));
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
@@ -72,11 +72,22 @@ export function plan(xml: string, published: string, later: Act[] = []): { act: 
   return { act, start, groups: [...groups.values()] };
 }
 
-export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
+/** `plan`, with what other acts say about the dates of this one. */
+export async function planned(n: Normattiva, key: ActKey): Promise<ReturnType<typeof plan>> {
   const xml = await n.original(key);
-  let { act, start, groups } = plan(xml, key.gu);
+  let p = plan(xml, key.gu), given: Start | undefined;
+  const r = p.start.refers;
+  if (r) {
+    try { given = dayAt(parseAkn(await n.akn(await n.resolve(r.urn), key.gu)), r); } catch (e) { if (!(e instanceof MissingError || e instanceof NotCachedError)) throw e; }
+    given ??= lastDayWritten(r, await laterActs(n, { urn: r.urn, published: `${/:(\d{4})/.exec(r.urn)?.[1] ?? key.gu.slice(0, 4)}-01-01` }, key.gu));
+    if (given) p = plan(xml, key.gu, [], given);
+  }
   // Only an act with edits still to come can have its dates moved.
-  if (groups.some(g => g.dates.some(d => d.pending || d.date > start.date))) ({ act, start, groups } = plan(xml, key.gu, await laterActs(n, act)));
+  if (p.groups.some(g => g.dates.some(d => d.pending || d.date > p.start.date))) p = plan(xml, key.gu, await laterActs(n, p.act), given);
+  return p;
+}
+export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
+  const { act, start, groups } = await planned(n, key);
   const units: Unit[] = [];
   const cache = new Map<string, Act | 'missing' | 'later'>();
   const load = async (urn: string, date: string) => {

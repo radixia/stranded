@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addMonths, editDate, entryIntoForce, readWhen, timetable } from '../src/dates.ts';
+import { addMonths, dayAt, editDate, entryIntoForce, readWhen, timetable } from '../src/dates.ts';
 import { readEdits } from '../src/directives.ts';
-import { datesOf } from '../src/later.ts';
+import { datesOf, lastDayWritten } from '../src/later.ts';
 import type { Act, Article } from '../src/model.ts';
 import { readRefs } from '../src/refs.ts';
 import { buildTree } from '../src/structure.ts';
@@ -96,4 +96,19 @@ test('the thirtieth day from publication', () => {
 test('a date fixed by another act is quoted, not guessed', () => {
   const s = entryIntoForce(act('2021-03-10', [art('1', SWAP(5)), art('2', "1. Il presente decreto entra in vigore alla data prevista dall'articolo 8, comma 1, della legge 1 marzo 2010, n. 99.")]));
   assert.match(s.doubts.join(), /data prevista dall'articolo 8/);
+});
+test('entry into force fixed by another act is looked up there', () => {
+  const a = act('2021-03-10', [art('1', SWAP(5)), art('2', "1. Il presente decreto entra in vigore alla data prevista dall'articolo 8, comma 1, della legge 1 marzo 2010, n. 99.")]);
+  const r = entryIntoForce(a).refers!;
+  assert.deepEqual(r, { urn: 'urn:nir:stato:legge:2010-03-01;99', article: '8', comma: '1' });
+  const other = act('2010-03-05', [art('8', '1. La presente legge entra in vigore il 15 maggio 2021.', '2. Le disposizioni di cui agli articoli 1 e 2 entrano in vigore il 1° giugno 2010.')], r.urn);
+  const s = timetable(a, dayAt(other, r)).start;
+  assert.equal(s.date, '2021-05-15'); assert.deepEqual(s.doubts, []); assert.match(s.why, /15 maggio 2021/);
+});
+test('without the text of the other act, the last date written there is used, with a doubt', () => {
+  const r = { urn: 'urn:nir:stato:legge:2010-03-01;99', article: '8', comma: '1' };
+  const mk = (to: string, n: number) => act(`2021-0${n}-01`, [art('4', `1. All'articolo 8, comma 1, della legge 1 marzo 2010, n. 99, le parole: «1° aprile 2021» sono sostituite dalle seguenti: «${to}».`)], `urn:nir:stato:legge:2021-0${n}-01;${n}`);
+  const s = lastDayWritten(r, [mk('1° giugno 2021', 1), mk('15 luglio 2021', 2)])!;
+  assert.equal(s.date, '2021-07-15'); assert.equal(s.doubts.length, 1);
+  assert.equal(lastDayWritten(r, [mk('1° giugno 2021', 1), mk('data da fissare', 2)]), undefined); // the date was taken out
 });

@@ -122,6 +122,8 @@ export interface Statement {
   article: string; path: string; words: string;
 }
 export interface Start {
+  /** Set when another act fixes the day. */
+  refers?: Refers;
   /** Entry into force. */
   date: string; why: string; doubts: string[];
   /** Later date from which the act says its provisions take effect. */
@@ -254,7 +256,16 @@ function readSentence(s: string, art: Article, p: Place, b: Base, cites: Citatio
   return out;
 }
 
-export function timetable(act: Act): Timetable {
+/** The place another act fixes this one's entry into force: "alla data prevista dall'articolo 9, comma 1, del decreto ...". */
+export interface Refers { urn: string; article: string; comma?: string }
+/** The day another act gives at a place, by its own words. */
+export function dayAt(other: Act, r: Refers): Start | undefined {
+  const days = timetable(other).statements.filter(s => s.kind === 'vigore' && s.scopes === 'whole' && s.article === r.article && (!r.comma || s.path.split(' ')[0] === `${r.comma}.`) && s.when.date);
+  const s = days[0];
+  return s && days.every(d => d.when.date === s.when.date) ? { date: s.when.date!, why: `${r.urn.split(':').slice(-2).join(' ')}, ${s.words}`, doubts: [...s.when.doubts] } : undefined;
+}
+/** `given` is the entry into force found in the act this one refers to. */
+export function timetable(act: Act, given?: Start): Timetable {
   const cites = new Citations(), body = act.articles.filter(a => !a.annex), sentences: [string, Article, Place][] = [];
   for (const a of body) {
     const raw = a.raw.join(' '); cites.learn(raw);
@@ -275,6 +286,11 @@ export function timetable(act: Act): Timetable {
   const start: Start = said?.when.date ? { date: said.when.date, why: said.words, doubts: [...said.when.doubts] }
     : said ? { date: addDays(act.published, 15), why: said.words, doubts: [`entrata in vigore da stabilire: «${said.when.words}»`] }
     : { date: addDays(act.published, 15), why: 'quindicesimo giorno dopo la pubblicazione (art. 73 Cost.)', doubts: [] };
+  if (said && !said.when.date) {
+    const r = /^[^:]*:.*?\b(?:alla|dalla|nella) (?:medesima |stessa )?data (?:prevista|stabilita|indicata|fissata|di entrata in vigore di cui|di cui) (.+)/i.exec(said.words), f = r && readRefs(r[1]!, cites)[0], at = f?.scopes[0];
+    if (f?.foreign && at?.article && at.article.from === at.article.to) start.refers = { urn: f.foreign, article: at.article.from, comma: at.comma?.from };
+    if (given && start.refers) { start.date = given.date < act.published ? act.published : given.date; start.why = `${said.words} (${given.why})`; start.doubts = [...given.doubts]; }
+  }
   if (new Set(first.map(s => s.when.date)).size > 1) start.doubts.push('l\'atto indica piu\' date di entrata in vigore');
   const statements = read({ published: act.published, inForce: start.date });
   const eff = statements.find(s => s.scopes === 'whole' && s.kind !== 'vigore' && !s.when.tax && s.when.date && s.when.date > start.date);

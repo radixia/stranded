@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
-import { editDate, timetable, type EditDate, type Timetable } from './dates.ts';
+import { editDate, readDate, timetable, type EditDate, type Refers, type Start, type Timetable } from './dates.ts';
 import { readEdits, type Edit } from './directives.ts';
-import type { Normattiva } from './fetcher.ts';
+import type { ActKey, Normattiva } from './fetcher.ts';
 import type { Act, Article, Node } from './model.ts';
 
 /** Last day anything about an edit can still change. */
@@ -23,8 +23,8 @@ function relined(a: Article): Article {
  * effect. `later` holds acts in order of publication, all published by the day
  * the question is asked.
  */
-export function datesOf(act: Act, edits: Edit[], later: Act[] = []): { table: Timetable; dates: EditDate[] } {
-  const table = timetable(act);
+export function datesOf(act: Act, edits: Edit[], later: Act[] = [], given?: Start): { table: Timetable; dates: EditDate[] } {
+  const table = timetable(act, given);
   let now = table, body = act;
   const dates = edits.map(e => editDate(table, e));
   for (const l of later) {
@@ -46,7 +46,7 @@ export function datesOf(act: Act, edits: Edit[], later: Act[] = []): { table: Ti
       doubts.set(id, r.edits.flatMap(x => x.doubts));
       if (r.article) body.articles.push({ ...relined(r.article), annex: '' });
     }
-    const next = timetable(body), from = lt.start.date, name = l.urn.split(':').slice(-2).join(' ');
+    const next = timetable(body, given), from = lt.start.date, name = l.urn.split(':').slice(-2).join(' ');
     edits.forEach((e, i) => {
       const old = dates[i]!;
       if (!old.pending && ends(old) <= from) return;
@@ -63,28 +63,49 @@ export function datesOf(act: Act, edits: Edit[], later: Act[] = []): { table: Ti
   return { table, dates };
 }
 
-interface Text { published: string; xml: string; plain: string; act?: Act }
-const texts = new Map<string, Text[]>();
-/** Acts in the cache published after `act` that name its number. */
-export async function laterActs(n: Normattiva, act: Act): Promise<Act[]> {
-  const m = /:(\d{4})[^:]*;(\d+)$/.exec(act.urn);
+/** An act in the cache, by the numbers of the acts it names ("2010;99"). */
+interface Named { key: ActKey; names: Set<string> }
+const index = new Map<string, Named[]>();
+async function named(n: Normattiva, year: number): Promise<Named[]> {
+  const k = `${n.dir}/${year}`, f = join(n.dir, `acts-${year}.tsv`), all: Named[] = [];
+  if (index.has(k)) return index.get(k)!;
+  if (existsSync(f)) for (const line of readFileSync(f, 'utf8').split('\n')) {
+    const [, urn, gu, code] = line.split('\t');
+    if (!code || gu! > n.cutoff) continue;
+    const key = { urn: urn!, gu: gu!, code };
+    try {
+      const xml = await n.original(key), plain = xml.slice(xml.indexOf('<body')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), names = new Set<string>();
+      for (const m of plain.matchAll(/(\d{4}),? ?n\. ?(\d+)\b/g)) names.add(`${m[1]};${m[2]}`);
+      for (const m of plain.matchAll(/n\. ?(\d+) del (\d{4})\b/g)) names.add(`${m[2]};${m[1]}`);
+      all.push({ key, names });
+    } catch { /* not downloaded yet */ }
+  }
+  index.set(k, all);
+  return all;
+}
+/** Acts in the cache that name an act by its number, published from one day to another, in order. */
+export async function laterActs(n: Normattiva, act: { urn: string; published: string }, to = n.cutoff): Promise<Act[]> {
+  const m = /:(\d{4})[^:]*;(\d+)$/.exec(act.urn), out: Act[] = [];
   if (!m) return [];
-  const out: Act[] = [], names = new RegExp(`${m[1]},? ?n\\. ?${m[2]}\\b|n\\. ?${m[2]} del ${m[1]}\\b`);
-  for (let y = +act.published.slice(0, 4); y <= +n.cutoff.slice(0, 4); y++) {
-    const f = join(n.dir, `acts-${y}.tsv`), k = `${n.dir}/${y}`;
-    if (!texts.has(k)) {
-      const all: Text[] = [];
-      if (existsSync(f)) for (const line of readFileSync(f, 'utf8').split('\n')) {
-        const [, urn, gu, code] = line.split('\t');
-        if (!code || gu! > n.cutoff) continue;
-        try { const xml = await n.original({ urn: urn!, gu: gu!, code }); all.push({ published: gu!, xml, plain: xml.slice(xml.indexOf('<body')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') }); } catch { /* not downloaded yet */ }
-      }
-      texts.set(k, all);
-    }
-    for (const t of texts.get(k)!) if (t.published >= act.published && names.test(t.plain)) {
-      const a = t.act ??= parseAkn(t.xml); a.published ||= t.published;
-      if (a.urn !== act.urn) out.push(a);
-    }
+  for (let y = +act.published.slice(0, 4); y <= +to.slice(0, 4); y++) for (const { key, names } of await named(n, y)) {
+    if (key.gu < act.published || key.gu > to || !names.has(`${m[1]};${m[2]}`)) continue;
+    const a = parseAkn(await n.original(key)); a.published ||= key.gu;
+    if (a.urn !== act.urn) out.push(a);
   }
   return out.sort((a, b) => a.published.localeCompare(b.published));
+}
+/** The day at a place of an act whose text cannot be had: the last date that a later act wrote there. */
+export function lastDayWritten(r: Refers, later: Act[]): Start | undefined {
+  const days = (t: string) => [...t.matchAll(/\d{1,2}[°º]? [a-z]+ \d{4}/gi)].map(m => readDate(m[0])).filter(x => x);
+  for (const l of [...later].reverse()) {
+    const es = readEdits(l).filter(e => e.target?.urn === r.urn && e.article === r.article && (!r.comma || (e.path.find(s => s.kind === 'comma')?.num ?? r.comma) === r.comma));
+    if (!es.length) continue;
+    // Only swaps of words tell the day: a comma written anew, or an edit not read, may say anything.
+    const other = es.some(e => !e.op || (e.op.t !== 'replaceWords' && !(e.op.t === 'repealUnit' && e.op.units.every(u => u.kind === 'comma' && u.num !== r.comma))));
+    const d = es.flatMap(e => e.op?.t === 'replaceWords' ? days(e.op.text) : []);
+    if (!other && !d.length && !es.some(e => e.op?.t === 'replaceWords' && days(e.op.old).length)) continue;
+    return !other && d.length === 1 ? { date: d[0]!, why: `data scritta da ${l.urn.split(':').slice(-2).join(' ')}, art. ${es[0]!.from.article}`,
+      doubts: ['data letta nell\'ultima modifica dell\'articolo richiamato, senza il suo testo intero'] } : undefined;
+  }
+  return undefined;
 }
