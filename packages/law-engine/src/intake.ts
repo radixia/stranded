@@ -1,5 +1,6 @@
 import { entryIntoForce } from './dates.ts';
-import { readEdits, type Edit } from './directives.ts';
+import { readAll } from './coverage.ts';
+import type { Edit } from './directives.ts';
 import type { Entry, Gazzetta, Issue } from './gazzetta.ts';
 import type { Act } from './model.ts';
 
@@ -29,7 +30,7 @@ const CHANGES = /(?:sono|e') (?:sostituit|soppress|inserit|aggiunt|abrogat)[aeio
 /** What one act orders, from its text alone. */
 export function readAct(e: Entry, act: Act, doubts: string[]): Pick<ReadAct, 'start' | 'targets' | 'edits' | 'doubts'> {
   const s = entryIntoForce(act), base = s.effect ?? s.date, d = [...doubts, ...s.doubts];
-  const edits = readEdits(act).map(x => ({ ...x, starts: x.effective && x.effective > s.date ? x.effective : base }));
+  const edits = readAll(act).map(x => ({ ...x, starts: x.effective && x.effective > s.date ? x.effective : base }));
   const t = new Map<string, ReadAct['targets'][0]>();
   for (const x of edits) if (x.target) {
     const k = `${x.target.urn}|${x.target.annex}`;

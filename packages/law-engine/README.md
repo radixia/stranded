@@ -22,6 +22,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `places.ts`, `directives.ts` | Amending text to a list of edits: acts named, quotations, where each instruction acts, what it orders. `node tools/reading.ts --show miss 2023` lists what is not read |
 | `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
+| `src/coverage.ts` | A second look at what the reader left unread, with its own simpler rules: each finding is a doubt that sends a person to an act and article, never an edit. Also follows an edit to an amending act on to the act that one amended |
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/annex.ts`, `annex-read.ts`, `annex-rules.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
