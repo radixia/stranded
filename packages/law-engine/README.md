@@ -30,6 +30,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
 | `src/dates.ts`, `refs.ts` | When an act, or one edit, takes effect, and the words it rests on |
 | `src/later.ts` | Dates moved by acts published later |
+| `src/shown.ts` | The result as Normattiva shows it: punctuation of new units and headings |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
 | `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
@@ -51,13 +52,54 @@ TEXT=1 node tools/explain.ts 'urn:nir:stato:decreto.legge:2023-01-05;2' 231 15
 
 `DATA=<folder>` points both tools at another cache, for example a frozen copy to compare two versions of the code.
 
-## Where Normattiva's text differs from the next version, and the reader levels it
+## The official text as shown, and the engine's own
 
-**These are not all export faults.** `tools/web-check.ts` compared articles that are exact only after levelling with the site's own page: the page mostly shows the same text as the export (no full stop after new text, ")." after a new heading). The official text at that date is therefore the unlevelled one, and `exactAsPrinted` is the score against it.
+The engine keeps two texts of its result:
 
-Each was checked against later versions of the same law, not assumed. The repairs apply equally to the text before an edit and to the official text it is scored against.
+- **Its own text**, which clients read: every unit has its full stop, every heading its brackets.
+- **The text "as Normattiva shows it"** (`src/shown.ts`), derived from the first. Normattiva copies what the act quotes, mark by mark, and sets it right only in its next version of the article. `exact` compares this text with the official one, and the official one is not repaired.
 
-- **Lost full stop.** After text marked as new, `((...))`, the export drops the closing stop. In the next version it was there in 87 of 87 commas.
+The rules use only what is known on publication day: the act, the text of the day before, and which units the act made new. None changes a word. They were written on the acts of 2023 and then checked, unchanged, on 2022 and 2021. Counts are places that follow the rule against places that do not:
+
+| Rule | 2023 | 2022 | 2021 |
+| --- | --- | --- | --- |
+| A new or replaced comma or article quoted without a closing stop is shown without it (the engine's own text adds it) | 531 / 41 | 659 / 51 | 720 / 50 |
+| Quoted with a closing stop, it is shown with it | 445 / 4 | 439 / 4 | 454 / 4 |
+| Except a new paragraph with no number, as in the codes: Normattiva writes the stop itself | 9 / 0 | 8 / 1 | 13 / 0 |
+| A new article's heading quoted as "(Titolo)." is shown with that stop, one quoted without is shown without | 399 / 17 | 828 / 2 | 538 / 9 |
+| When the article's next version comes, a heading marked as new, in the place kept for headings, loses its stop with the marks | 89 / 10 | 117 / 18 | 123 / 11 |
+| A marked heading that stands in the text itself, as in the codes, keeps its stop | 12 / 2 | 34 / 0 | 22 / 0 |
+| An unmarked heading that nobody rewrites keeps what it had: its stop, or its missing first bracket | 21 / 0 | 55 / 2 | 57 / 0 |
+
+- Text marked as new gets its missing stop back at the next version, so the engine starts from its clean reading of the day before.
+- When a conversion law corrects a unit that its decree-law had already written, the unit counts as quoted anew only if its end changed.
+- Of the 17 headings that fail in 2023, 15 come from one act, the conversion of a decree-law, whose headings Normattiva typed without stop. Nothing in the act tells it apart.
+- Letters and numbers quoted without mark have no rule of their own. Those that the export forgets are shown without any mark, the others with one about as often, and nothing in the act says which is which. The first rule is applied to them.
+
+What the evidence does not settle stays wrong, with no doubt raised, because a doubt would not send anyone to a real problem. `silentMarks` counts those units.
+
+### What the site's own page says
+
+`tools/web-check.ts` compares the export with the site's page at the same date, for places that the reader repairs. One repair is a true export fault and is applied to the official text too: units that the export leaves out. All the others are the site's own habits.
+
+| What the reader repairs | Page agrees with the repair | Page agrees with the export | Not found on the page |
+| --- | --- | --- | --- |
+| Unit missing from the export, put back | 144 | 5 | 10 |
+| "." added at the end of new text | 0 | 130 | 16 |
+| "." or ";" added after a unit put back | 0 | 60 | 3 |
+| ")." after a heading, stop removed | 0 | 50 | 0 |
+| First bracket of a heading put back | 0 | 3 | 0 |
+| ";" added at the end of new text | 0 | 1 | 0 |
+
+149 articles, 2021 to 2023, checked on 30 December 2026. "Not found" is mostly budget laws, whose page holds only the first part of a very long article. The 5 units that the page lacks too are in two articles: the editors list an insertion that the page does not show, for a reason not known. One of them (one edit of 2023) counts as exact because of the repair. Runs of `&amp;amp;` could not be checked this way: the pages that have them are cut before that point.
+
+`score.ts` also gives `level`, the score after levelling both texts, as a secondary figure.
+
+## What the reader levels in a text before editing it
+
+Each was checked against later versions of the same law, not assumed. They give the engine a clean text to edit, and are the reading behind `level`. Except for forgotten units, they do not touch the official text behind `exact`.
+
+- **Lost full stop.** After text marked as new, `((...))`, Normattiva shows no closing stop when the act quotes none. In the next version it was there in 87 of 87 commas.
 - **Headings.** "(Titolo)." of an article marked as new is printed "(Titolo)" once the mark goes: 122 of 135 times, in 57 laws; 6 times the stop stayed. In 5 the opening bracket went with the mark, and it is put back. A heading that lost both brackets is left as a difference.
 - **`&` escaped over and over.** In 7 laws `&` is printed as `&amp;amp;...`, with a count that rises and falls (2 to 7) while nothing amends the text. It is read as `&`.
 - **Forgotten units.** A new letter or comma may stand only in the file's list of insertions. It is put back when its label fits one place only (about 40 confirmed by a later version, none refuted). When several places fit, every edit to that article carries a doubt.
@@ -117,7 +159,7 @@ Each "(con l'art. ...)" of an editors' note is one edit, counted once:
 | Repeal of a whole act | One edit, exact only if every article is |
 | "che «...»", with no change ordered | Not counted; the number is in `left` |
 
-`left` gives the number of notes not counted, by reason. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. `unseen` are edits not read, with no doubt naming that article, or the act without an article. Edits that only the engine reads are counted once (`unlisted`).
+`left` gives the number of notes not counted, by reason. `exact` compares the text as shown on both sides. `level` is the same count after levelling. `silentMarks` is the part of `silent` that differs only by those marks. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. `unseen` are edits not read, with no doubt naming that article, or the act without an article. Edits that only the engine reads are counted once (`unlisted`).
 Decree-laws never converted are checked on the day they lapse (`lapse`), without weight, since no list orders that change.
 
 ## Hold-out log
