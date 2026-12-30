@@ -60,12 +60,15 @@ function child(list: Node[], s: Step): Node | undefined {
   return list.find(n => n.num === s.num && (n.kind === s.kind || s.kind === 'number' && n.kind === 'sub'));
 }
 
-interface Spot { nodes: Node[]; list: Node[]; period?: string; alinea?: boolean }
+/** Drafters do not always count a repealed comma. */
+const gone = (n: Node) => /^[\s([]*COMMA (?:ABROG|SOPPR)/.test(n.text);
+interface Spot { nodes: Node[]; list: Node[]; period?: string; alinea?: boolean; unsure?: string }
 /** Walk a location down the tree. */
 function resolve(a: Article, path: Step[]): Spot | string {
   let list = a.nodes, at: Node | undefined;
   const spot: Spot = { nodes: a.nodes.filter(n => n.kind !== 'rubric'), list };
   for (const s of path) {
+    if (s.kind === 'comma' && /^#[1-9]/.test(s.num) && commas(a).filter(c => !c.fresh).slice(0, +s.num.slice(1)).some(gone)) spot.unsure = 'conteggio dei commi incerto: uno e\' abrogato';
     if (s.kind === 'period') { spot.period = s.num; continue; }
     if (s.kind === 'alinea') { spot.alinea = true; continue; }
     if (s.kind === 'rubric') {
@@ -175,6 +178,10 @@ function put(left: string, add: string, right: string, old = ''): string {
 function addAtEnd(t: string, add: string): string {
   // "gestione dell'albo; ricerca" + "tenuta del registro; controllo": one more entry of a run closed by ";".
   if (/;\s*$/.test(t) && /^\p{Ll}[^;]*;/u.test(add) && !/^(?:e|ed|o|nonche'|ovvero|oppure|anche|salvo|fatt[oaie]|ferm[oaie])\b/.test(add)) return tidy(`${t} ${add}${/[.;]$/.test(add) ? '' : ';'}`);
+  // Called "words", but a whole sentence: the one before keeps its full stop.
+  if (/[.]\s*$/.test(t) && /^\p{Lu}\p{Ll}+[ ,].*\.$/u.test(add)) return tidy(`${t}${JOIN} ${add}`);
+  // "(Titolo)" + "e altro": inside the bracket.
+  if (/^\([^()]*\)$/.test(t) && !/^\(/.test(add)) return tidy(`${t.slice(0, -1)} ${add})`);
   const m = /[.;:,]\s*$/.exec(t);
   if (!m) return tidy(`${t} ${add}`);
   const end = m[0].trim();
@@ -204,7 +211,7 @@ function closeUnits(text: string, old: Node | undefined, follows: boolean): Node
 export function applyOp(a: Article, path: Step[], op: Op): Applied {
   const spot = resolve(a, path);
   if (typeof spot === 'string') return fail(spot);
-  const doubts: string[] = [];
+  const doubts: string[] = spot.unsure ? [spot.unsure] : [];
 
   const edit = (find: string, change: (t: string, i: number) => string, every: boolean, replace?: (l: string, was: string, r: string) => string): Applied => {
     const want = squash(find);
@@ -337,6 +344,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       for (const u of op.units) {
         const s = resolve(a, [...path, u]);
         if (typeof s === 'string') return fail(s);
+        if (s.unsure && !doubts.includes(s.unsure)) doubts.push(s.unsure);
         found.push({ n: s.nodes[0]!, list: s.list });
       }
       if (op.t === 'repealUnit') {

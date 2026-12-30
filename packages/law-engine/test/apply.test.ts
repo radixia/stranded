@@ -92,3 +92,14 @@ test('the site drops a bracket or a stop from headings, and escapes "&" many tim
   assert.equal(read('Registro dei soci).'), '(Registro dei soci) 1. Vedi a?b&c.');
   assert.notEqual(read('Registro dei soci'), read('(Registro dei soci)'));
 });
+test('places and joins: opening words of a letter, sentences called words, headings, repealed commas', () => {
+  const law = ['(Registro dei soci)', '1. Uno. Due. Tre.', '2. Il registro contiene:', 'a) il nome;', 'b) i dati seguenti:', '1) la data;', '2) il luogo.', '3. Ultimo.'];
+  assert.match(amend(law, [`1. ${ON} al comma 2, lettera b), all'alinea, dopo la parola: «dati» e' inserita la seguente: «certi».`]).text, /b\) i dati certi seguenti:/);
+  const one = amend(law, [`1. ${ON} al comma 1, secondo periodo, la parola: «Due» e' sostituita dalla seguente: «Dieci» ed e' aggiunto, in fine, il seguente periodo: «Quattro.».`]);
+  assert.match(one.text, /1\. Uno\. Dieci\. Tre\. Quattro\. 2\./);
+  assert.match(amend(law, [`1. ${ON} al comma 3, sono aggiunte, in fine, le seguenti parole: «Inoltre, vale altro.».`]).text, /3\. Ultimo\. Inoltre, vale altro\.$/);
+  assert.match(amend(law, [`1. ${ON} alla rubrica sono aggiunte, in fine, le seguenti parole: «e degli amministratori».`]).text, /^\(Registro dei soci e degli amministratori\) 1\./);
+  const old = ['Primo comma.', 'COMMA ABROGATO DAL D.L. 3 MAGGIO 2011, N. 9.', 'Terzo comma.', 'Quarto comma.'];
+  assert.match(amend(old, [`1. ${ON} il terzo comma e' sostituito dal seguente: «Nuovo.».`]).doubts.join(), /conteggio dei commi incerto/);
+  assert.deepEqual(amend(old, [`1. ${ON} il primo comma e' sostituito dal seguente: «Nuovo.».`]).doubts, []);
+});

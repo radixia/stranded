@@ -4,7 +4,8 @@ import { elide, LATIN, NUM, node, type Act, type Article } from './model.ts';
 import { all, find, isEl, kid, kids, parseXml, text, type El } from './xml.ts';
 
 const squash = (s: string) => /\s\s|[^\S ]|^\s|\s$/.test(s) ? s.replace(/\s+/g, ' ').trim() : s;
-const NOTE_START = /^\s*-{5,}(?:\s*$|\s*Nota redazionale)|^\s*AGGIORNAMENTO\s*\(/;
+/** Also the Gazzetta's own notes, "Note al capo III: - Per il testo dell'art. ...". */
+const NOTE_START = /^\s*Not[ae] (?:al |all'|alle |alla |ai |agli )(?:capo|titolo|art|premess|comma)[^:]{0,30}:|^\s*-{5,}(?:\s*$|\s*Nota redazionale)|^\s*AGGIORNAMENTO\s*\(/;
 /** Reading notes that the Gazzetta prints under an article. They are not law. */
 const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
 

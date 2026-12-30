@@ -64,6 +64,8 @@ export function buildTree(lines: string[], nested?: Set<number>): Node[] {
       deep.text = squash(`${deep.text} ${line}`); continue;
     }
     if (!top.length && /^\(.*\)\.?$/.test(line)) { top.push(node('rubric', '', '', line)); continue; }
+    // A repealed comma without its number is still a comma, not the end of the list above it.
+    if (last && /^[(\s[]*COMMA (?:ABROGAT|SOPPRESS)O/.test(line)) { const n = node('comma', '', '', line); top.push(n); stack = [n]; continue; }
     if (last && last.kids.length && (sawNumbered || /^[a-z]/.test(line))) {
       last.tail = squash(`${last.tail} ${line}`);
     } else if (last && sawNumbered) {
