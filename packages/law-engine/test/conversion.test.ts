@@ -38,6 +38,10 @@ test('the heading and a unit named after a comma are not mistaken for that comma
   const r = run("All'articolo 1: al comma 1, la parola: «fari» e' sostituita dalla seguente: «fuochi»; il comma 3 e' soppresso.");
   assert.match(r.text('1'), /^1\. I fuochi .*\[COMMA ABROGATO\]$/);
 });
+test('punctuation is removed, not the comma that holds it', () => {
+  const r = run("All'articolo 1: al comma 1, dopo le parole: «al tramonto» il segno d'interpunzione: «.» e' soppresso; al comma 3, le parole: «altre norme» sono precedute dalle seguenti: «eventuali».");
+  assert.match(r.text('1'), /^1\. I fari sono accesi al tramonto 2\./);
+});
 test('an edit "al capoverso" changes the quoted law only', () => {
   const r = run("All'articolo 2: al comma 1, lettera b), capoverso 1-bis, secondo periodo, la parola: «nove» e' sostituita dalla seguente: «dieci».");
   assert.deepEqual(r.doubts, []);
@@ -85,7 +89,7 @@ test('editors\' notes are counted by what they order', () => {
   assert.deepEqual([readNote("ha disposto (con l'art. 9, comma 1) l'abrogazione dell'intero provvedimento.")].map(x => [x.edits, x.whole]), [[0, true]]);
 });
 test('the repeal of a whole act weighs one, exact only if every article is', () => {
-  const u = (article: string, status: Unit['status']): Unit => ({ act: 'a', target: 't', annex: '', article, date: '', kind: 'edit', ordered: 0, listed: 0, whole: true, status, flagged: false, reasons: [] });
+  const u = (article: string, status: Unit['status']): Unit => ({ act: 'a', target: 't', annex: '', article, date: '', kind: 'edit', ordered: 0, listed: 0, whole: true, status, flagged: status === 'wrong-flagged', reasons: [] });
   const t = (...units: Unit[]) => totals([{ act: 'a', start: { date: '', why: '', doubts: [] }, units, left: {} }]);
   assert.deepEqual([t(u('1', 'exact'), u('2', 'exact'))].map(x => [x.edits, x.exact]), [[1, 1]]);
   assert.deepEqual([t(u('1', 'exact'), u('2', 'wrong-flagged'))].map(x => [x.edits, x.exact, x.flagged]), [[1, 0, 1]]);

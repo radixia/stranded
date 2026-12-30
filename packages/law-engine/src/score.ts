@@ -25,6 +25,8 @@ export interface Unit {
   moved?: boolean;
   /** Wrong only in punctuation or spacing that no edit of the act touches. */
   editorOnly?: boolean;
+  /** The engine changed nothing and only asks a person to look. */
+  onlyDoubt?: boolean;
   /** The texts compared, only when asked for: they are long. */
   trace?: Trace;
 }
@@ -97,8 +99,16 @@ export interface Group {
   /** First day any of these edits applies, and the first day all do. */
   first: string; last: string;
 }
+export interface Plan { act: Act; start: Start; groups: Group[]; left: Left; /** First doubt the engine raised about each act it could name. */ doubted: Map<string, string> }
+/** On publication day there is no editors' list, so a miss is flagged only if the engine itself doubted something about that act. */
+function doubtsBy(edits: Edit[]): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const e of edits) if (e.target && !e.op && e.doubts.length && !m.has(sameAct(e.target.urn))) m.set(sameAct(e.target.urn), e.doubts[0]!);
+  return m;
+}
+const unread = (u: Unit, own: string | undefined) => { u.flagged = !!own; u.reasons = [own ?? 'modifica non letta']; };
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string): { act: Act; start: Start; groups: Group[]; left: Left } {
+export function plan(xml: string, published: string): Plan {
   const act = parseAkn(xml);
   act.published ||= published;
   const start = entryIntoForce(act), base = start.effect ?? start.date, left: Left = {};
@@ -120,16 +130,20 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     g.ordered += o.n.edits; g.whole ||= o.n.whole;
   }
   const edits = readEdits(act);
-  for (const e of edits) if (e.op?.t === 'repealAct') {
+  for (const e of edits) if (e.op?.t === 'repealAct' || e.everywhere) {
     const hit = [...groups.values()].filter(g => e.target && sameAct(g.urn) === sameAct(e.target.urn));
     for (const g of hit) g.edits.push({ ...e, article: g.id });
   }
-  for (const e of edits) if (e.target && e.article && !(law && e.target.urn === law.urn)) at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  for (const e of edits) if (e.target && e.article && !(law && sameAct(e.target.urn) === sameAct(law.urn))) {
+    // A mere doubt on an article nobody lists is no edit: counting it would add easy "exact" units.
+    if (!e.op && !groups.has(`${sameAct(e.target.urn)}|${e.article}`)) continue;
+    at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  }
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
     g.first = days[0]!; g.last = days[days.length - 1]!;
   }
-  return { act, start, groups: [...groups.values()], left };
+  return { act, start, groups: [...groups.values()], left, doubted: doubtsBy(edits) };
 }
 
 type Text = Act | 'missing' | 'later';
@@ -172,7 +186,7 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
   const keep: Keep = (u, after, before, mine, edits) => {
     if (texts && typeof after !== 'string') u.trace = { title: after.title, before: canon(before), mine: canon(mine), official: canon(pickArt(after, u.annex, u.article)), edits };
   };
-  const { act, start, groups, left } = plan(await n.original(key), key.gu);
+  const { act, start, groups, left, doubted } = plan(await n.original(key), key.gu);
   const units: Unit[] = [], load = loader(n);
   groups.sort((a, b) => a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0);
   const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act, officialEdits(await n.original(key))) : undefined;
@@ -189,7 +203,8 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
     if (before === 'later' || after === 'later') { off(u, LATER); continue; }
     if (after === 'missing') { off(u, NONE); continue; }
     const b = before === 'missing' ? undefined : pickArt(before, g.annex, g.id);
-    if (!g.edits.length) { keep(u, after, b, b, []); u.reasons = ['modifica non letta']; u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
+    if (!g.edits.length) { keep(u, after, b, b, []); unread(u, doubted.get(sameAct(g.urn))); u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
+    if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
     const r = applyAll(b, g.edits); keep(u, after, b, r.article, r.edits);
     judge(u, b, r.article, pickArt(after, g.annex, g.id), r.edits.flatMap(x => x.doubts));
   }
@@ -221,7 +236,7 @@ async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: S
       t.altered = true; t.undo.push({ e, day: on });
     }
   }
-  return { day, dl, dlXml, base, prev, next, done, map };
+  return { day, dl, dlXml, base, prev, next, done, map, doubted: doubtsBy(done ? readEdits(done.act) : []) };
 }
 
 async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: Start, xml: string, load: Load, units: Unit[], left: Left, trace: Keep) {
@@ -237,7 +252,8 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     for (const o of own) off(unit('decree', law.urn, '', o.toArticle, day0, o.n.edits), LATER);
     return;
   }
-  const { day, dl, done, prev, next, map, base } = p;
+  const { day, dl, done, prev, next, map, base, doubted } = p;
+  const doubt = done?.log.find(l => !l.edit.op)?.doubts[0];
   // 1. The decree-law itself.
   const listed = new Map<string, number>();
   for (const o of own) listed.set(o.toArticle, (listed.get(o.toArticle) ?? 0) + o.n.edits);
@@ -249,10 +265,10 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     if (day > n.cutoff) { off(u, PAST); continue; }
     if (!done || prev === 'later' || next === 'later') { off(u, LATER); continue; }
     if (next === 'missing') { off(u, NONE); continue; }
-    if (!id) { u.reasons = ['modifica al titolo o alle partizioni dell\'atto']; continue; }
+    if (!id) { unread(u, doubt); if (!doubt) u.reasons = ['modifica al titolo o alle partizioni dell\'atto']; continue; }
     const was = pickArt(prev as Act, '', id);
     trace(u, next, was, mine.length ? pickArt(done.act, '', id) : was, mine);
-    if (!mine.length) { u.reasons = ['modifica non letta']; u.moved = canon(pickArt(prev as Act, '', id)) !== canon(pickArt(next, '', id)); continue; }
+    if (!mine.length) { unread(u, doubt); u.moved = canon(pickArt(prev as Act, '', id)) !== canon(pickArt(next, '', id)); continue; }
     judge(u, pickArt(prev as Act, '', id), pickArt(done.act, '', id), pickArt(next, '', id), mine.flatMap(l => l.doubts));
   }
   // 2. Other laws. The decree-law's own list says what came with the conversion.
@@ -271,9 +287,10 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
   for (const o of listOf(xml)) if (o.n.pointer && !known.has(`${sameAct(o.toUrn)}|${o.toArticle}`)) {
     add(o, o.n.pointer); left[LEFT.pointer]! -= o.n.pointer; if (!left[LEFT.pointer]) delete left[LEFT.pointer];
   }
-  for (const [k, t] of map) if (t.altered && t.id !== '*' && !third.has(k)) third.set(k, { urn: t.urn, annex: t.annex, id: t.id, count: 0 });
+  for (const [k, t] of map) if (t.altered && t.id !== '*' && !third.has(k) && [...t.was, ...t.now].some(e => e.op)) third.set(k, { urn: t.urn, annex: t.annex, id: t.id, count: 0 });
   for (const [k, g] of [...third].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
-    const t = map.get(k) ?? map.get(`${sameAct(g.urn)}|*`);
+    const all = map.get(`${sameAct(g.urn)}|*`), here = (es: Edit[]) => es.map(e => ({ ...e, article: g.id }));
+    const t = map.get(k) ?? (all && { ...all, was: here(all.was), now: here(all.now), undo: all.undo.map(x => ({ ...x, e: { ...x.e, article: g.id } })) });
     const last = (t?.now ?? []).reduce((d, e) => effect(e, day) > d ? effect(e, day) : d, day);
     const u: Unit = { act: act.urn, kind: 'conversion', target: g.urn, annex: g.annex, article: g.id, date: last,
       ordered: Math.max(1, g.count), listed: g.count, status: 'missed', flagged: true, reasons: [] };
@@ -282,9 +299,10 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     const yesterday = await load(g.urn, addDays(day, -1)), after = await load(g.urn, last);
     if (yesterday === 'later' || after === 'later') { off(u, LATER); keep(); continue; }
     if (after === 'missing') { off(u, NONE); keep(); continue; }
-    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; const w = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id); trace(u, after, w, w, []); u.reasons = ['modifica non letta']; u.moved = yesterday === 'missing' || canon(pickArt(yesterday, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); keep(); continue; }
+    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; const w = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id); trace(u, after, w, w, []); unread(u, doubted.get(sameAct(g.urn))); u.moved = yesterday === 'missing' || canon(pickArt(yesterday, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); keep(); continue; }
     const now = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id), doubts = [...t.doubts];
     let mine = now, log: Trace['edits'] = [];
+    if (t.now.length && t.now.every(e => !e.op)) u.onlyDoubt = true;
     if (t.altered) {
       let from = now;
       const days = t.undo.map(x => x.day).sort();
@@ -375,7 +393,7 @@ function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['s
     const seen = us.filter(u => u.status !== 'unscorable'), has = (s: Unit['status']) => seen.some(u => u.status === s);
     // Exact only if every article is; one silent error makes the whole repeal a silent error.
     const status = !seen.length ? 'unscorable' : has('wrong-silent') ? 'wrong-silent' : has('missed') ? 'missed' : has('wrong-flagged') ? 'wrong-flagged' : has('unproven') ? 'unproven' : 'exact';
-    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.some(u => u.flagged), editorOnly: false, kind: 'edit' });
+    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.length > 0 && !seen.some(u => (u.status === 'missed' || u.status === 'wrong-silent') && !u.flagged) && seen.some(u => u.flagged), editorOnly: false, kind: 'edit' });
   }
   return out;
 }
@@ -392,10 +410,12 @@ export function totals(scores: ActScore[]) {
   const part = (k: Unit['kind']) => ({ edits: sum(in_, u => u.kind === k), exact: sum(in_, u => u.kind === k && u.status === 'exact'), silent: sum(in_, u => u.kind === k && u.status === 'wrong-silent') });
   return {
     acts: scores.length, articles: arts.length, articlesExact: arts.filter(u => u.status === 'exact').length,
-    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.status === 'wrong-flagged' || u.status === 'missed'),
+    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
+    /** Never read, and nothing told a person to look: only the editors' list reveals them. */
+    unseen: sum(in_, u => u.status === 'missed' && !u.flagged),
     silent: sum(in_, u => u.status === 'wrong-silent'), exactButFlagged: sum(in_, u => u.status === 'exact' && u.flagged),
     unproven: sum(in_, u => u.status === 'unproven'),
-    /** Inside flagged: edits listed but not read. `moved` are those where the official text did change: nothing in the act warns a person of these. */
+    /** Listed but not read, inside flagged and unseen. `moved` are those where the official text did change that day. */
     missed: { edits: sum(in_, u => u.status === 'missed'), moved: arts.filter(u => u.status === 'missed' && u.moved).reduce((s, u) => s + u.ordered, 0) },
     /** Inside flagged and silent, not on top of them. */
     editorOnly: sum(in_, u => u.editorOnly),

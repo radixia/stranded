@@ -133,8 +133,10 @@ export function officialEdits(xml: string): OfficialEdit[] {
   });
 }
 
-/** "sono apportate le seguenti modificazioni:" followed by b): the export lost what came before. */
+/** A heading alone, or "sono apportate le seguenti modificazioni:" followed by b): the export lost what came before. */
 function cutList(raw: string[]): boolean {
-  const ls = raw.join('\n').split('\n');
+  const ls = raw.join('\n').split('\n').filter(l => l.trim());
+  // A heading with nothing under it.
+  if (ls.length && ls.length < 3 && /^\([^()]*(?:\([^()]*\)[^()]*)*\)\.?\s*(?:1\.)?\s*$/.test(ls.join(' '))) return true;
   return ls.some((l, i) => i > 0 && /^(?:[b-z]|[2-9])\)\s/.test(l) && /seguenti (?:modificazioni|modifiche)\s*:\s*$/.test(ls[i - 1]!));
 }

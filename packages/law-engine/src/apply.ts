@@ -334,6 +334,8 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
       else r = fail('articolo da abrogare non trovato');
     } else if (!cur) r = fail('articolo da modificare non trovato');
     else r = applyOp(cur, e.path, op);
+    // Words changed throughout an act need not stand in this article.
+    if (e.everywhere && !r.ok) r = { ok: true, doubts: [] };
     log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts])] });
   }
   if (cur) settle(cur.nodes);

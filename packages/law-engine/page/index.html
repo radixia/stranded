@@ -73,7 +73,7 @@ function diff(a,b){const w=t=>t.match(/\[\w+ ABROGATO\]\s*|\S+\s*/g)??[],x=w(a),
  let i=0,j=0;while(i<n||j<m){if(i<n&&j<m&&p[i]===q[j]){push('',p[i]);i++;j++}else if(i<n&&(j>=m||L[i+1][j]>=L[i][j+1]))push('del',p[i++]);else push('ins',q[j++])}}
  push('',x.slice(x.length-e).join(''));
  return out.map(([t,w],k)=>{if(!t&&w.length>420){const h=k?200:0,f=k<out.length-1?200:0;w=(h?w.slice(0,h):'')+' […] '+(f?w.slice(-f):'')}return t?`<${t}>${esc(w)}</${t}>`:esc(w)}).join('')}
-const LAB={exact:['Matches the official text exactly',0],'wrong-flagged':['Does not match; flagged for a person',1],unproven:['Not counted as exact: the official text already had this change the day before, so the date is in doubt',1],missed:['Not read by the engine; flagged for a person',1],'wrong-silent':['Does not match, and the engine did not notice',1]};
+const LAB={exact:['Matches the official text exactly',0],'wrong-flagged':['Does not match; flagged for a person',1],unproven:['Not counted as exact: the official text already had this change the day before, so the date is in doubt',1],missed:['Not read by the engine; flagged for a person',1],unseen:['Missed: the engine did not read this change and raised no flag',1],'wrong-silent':['Does not match, and the engine did not notice',1]};
 const src=(e)=>`<p class="src"><b>art. ${esc(e.from.article)} ${esc(e.from.path)}</b> ${esc(e.clause.slice(0,700))}${e.clause.length>700?' […]':''}${e.doubts.length?`<br><span class="tag bad">${esc(e.doubts.join('; '))}</span>`:''}</p>`;
 const card=u=>`<article><h3>${esc(u.target)}${u.annex?', '+esc(u.annex.toLowerCase()):''}, art. ${esc(u.article)}</h3><p class="mute">${esc(u.title)} In force from ${day(u.date)}.</p>
 <p class="tag ${LAB[u.status][1]?'bad':''}">${LAB[u.status][0]}</p>

@@ -2,7 +2,7 @@ import { applyOp, readArticles, resolve, settle } from './apply.ts';
 import { Citations } from './cite.ts';
 import { readEdits, type Edit, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
-import { mask, type Masked, OPEN_END, Q, QRE } from './quotes.ts';
+import { OPEN_END, Q, QRE } from './quotes.ts';
 import { buildTree, normNum } from './structure.ts';
 
 /**
@@ -161,10 +161,18 @@ export function readConversion(law: Act, urn: string): DecreeEdit[] {
   }
   return out;
 }
+/** Marks inside a quote are kept out of the reader's sight: this file already knows where the quote ends. */
+const INNER = '«»“”"', hide = (s: string) => s.replace(/[«»“”"]/g, c => String.fromCharCode(0xe000 + INNER.indexOf(c)));
+const unhide = (s: string) => s.replace(/[\ue000-\ue004]/g, c => INNER[c.charCodeAt(0) - 0xe000]!);
+const bare = (e: Edit): Edit => ({ ...e, clause: unhide(e.clause), doubts: e.doubts.map(unhide),
+  ...(e.op ? { op: Object.fromEntries(Object.entries(e.op).map(([k, v]) => [k, typeof v === 'string' ? unhide(v) : v])) as Edit['op'] } : {}) });
 const PART = '(?:titolo|capo|parte|sezione)', HEADING = new RegExp(`(?:(?:TITOLO|CAPO|SEZIONE|PARTE|Titolo|Capo|Sezione|Parte) [IVXL]+(?:-[a-z]+)?\\b(?:(?!Art\\.).){0,300}?)(?=Art\\. ?\\d)`, 'gs');
 /** Say with articles what an instruction says with chapters: "nel capo II, all'articolo 8 e' premesso", "dopo il capo I sono inseriti". */
 function byArticle(piece: string, quotes: string[]): string {
   let p = piece.replace(new RegExp(`^\\s*(?:nel(?:la)?|al(?:la)?) ${PART} [\\w-]+(?:,? del(?:la)? ${PART} [\\w-]+)*,\\s*`, 'i'), '');
+  // "e' soppresso il seguente segno d'interpunzione: «,»", "il segno d'interpunzione: «,» e' soppresso"
+  p = p.replace(new RegExp(`,? e' soppresso il seguente segno d(?:i |')interpunzione:? ?(${QRE})`, 'i'), " il segno di interpunzione $1 e' soppresso")
+    .replace(/(?<!seguente )\bsegno d(?:i |')interpunzione:? ?(?=\u27e6)/gi, 'segno di interpunzione ');
   const q = new RegExp(QRE).exec(p), text = q && quotes[+q[1]!]!;
   if (!q || !text) return p;
   if (/^\s*Art\./.test(text)) p = p.replace(new RegExp(`^\\s*all'articolo (${NUM}) (?:e'|sono) premess[oi] `, 'i'), "prima dell'articolo $1 e' inserito ");
@@ -179,7 +187,7 @@ function byArticle(piece: string, quotes: string[]): string {
 const CHUNK = new RegExp(`(?<=[»a-z]\\.)(?<!\\d-[a-z]+\\.)\\s+(?=(?:All'articolo ${NUM}(?::|(?<=».{0,40}),)|(?:Dopo|Prima del)\\s?l'articolo ${NUM}(?:,| e'| sono)|L'articolo ${NUM} e' (?:soppr|sost)|Gli articoli ))`);
 function readPart(src: string, urn: string, out: DecreeEdit[]) {
   const m = mask(src), t = squash(m.text);
-  const show = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${m.quotes[+i]}»`);
+  const show = (s: string, f = (q: string) => q) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${f(m.quotes[+i]!)}»`);
   const id = /decreto\.legge:(\d{4})-(\d\d)-(\d\d);(\w+)/.exec(urn);
   const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
   const act = id ? `decreto-legge ${+id[3]!} ${MONTHS[+id[2]! - 1]} ${id[1]}, n. ${id[4]}` : 'decreto-legge 1 gennaio 1900, n. 1';
@@ -236,7 +244,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
       let got = false;
       const lead = (p: Step[]) => `${article ? `All'articolo ${article} del ${act}` : `Al ${act}`}${p.length ? `, ${words(p)}` : ''}, `;
       const read = (p: Step[]) => readEdits({ urn: '', type: '', title: '', published: '', closing: '',
-        articles: [{ annex: '', id: 'x', label: '', nodes: [], raw: [`1. ${lead(p)}${show(rest)}.`], notes: [] }] });
+        articles: [{ annex: '', id: 'x', label: '', nodes: [], raw: [`1. ${lead(p)}${show(rest, hide)}.`], notes: [] }] }).map(bare);
       const main = read(at[0]!.inner ?? at[0]!.path), other = at[1] && read(at[1].inner ?? at[1].path);
       main.forEach((e, i) => {
         got = true;
@@ -355,7 +363,11 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
       cur.nodes = [{ kind: 'comma', num: '', label: '', text: '[ARTICOLO ABROGATO]', kids: [], tail: '' }];
       touched.add(id); put({ ok: true, doubts: [] }); continue;
     }
-    if (!touched.has(id)) { const n = nested(cur); act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
+    if (!touched.has(id)) {
+      const n = nested(cur), [r, one] = n.nodes;
+      // Some decree-laws print the heading as a first line without brackets.
+      if (r?.kind === 'comma' && !r.num && !r.kids.length && one?.kind === 'comma' && one.num && r.text.length < 300 && !/[.:;]$/.test(r.text)) r.kind = 'rubric';
+      act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
     const a = get(id)!;
     // Try each reading of the place on a copy. Two that both work are a doubt.
     const tries = at.map(w => { const c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, op) : applyOp(c, w.path, op) }; });
@@ -383,7 +395,7 @@ export const sameAct = (urn: string) => urn.replace(/(\d{4})-\d\d-\d\d(?=;)/, '$
 export function turns(decree: Act, c: Converted): Turn[] {
   const map = new Map<string, Turn>();
   const put = (es: Edit[], k: 'was' | 'now') => {
-    for (const e of es) if (e.target && (e.article || e.op?.t === 'repealAct')) {
+    for (const e of es) if (e.target && (e.article || e.op?.t === 'repealAct' || e.everywhere)) {
       const id = e.article ?? '*', key = `${sameAct(e.target.urn)}|${id}`;
       let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id, was: [], now: [], altered: true, doubts: [] });
       t[k].push(e);
@@ -431,4 +443,40 @@ export function replay(own: Article, now: Article, mine: Article, seen: Article 
     const x = src.find(p => p.key === k); if (x) out.push(clone(x.n));
   }
   return { ...clone(mine), nodes: out };
+}
+
+/** `marks` holds the pair of quotation marks around each quote. */
+interface Masked { text: string; quotes: string[]; broken: boolean; marks: [string, string][] }
+/**
+ * Annexes are one run-on paragraph with whole articles inside «...», quoted law
+ * and all. Only the outer marks count here; an act's own text is read by quotes.ts.
+ */
+function mask(src: string): Masked {
+  const quotes: string[] = [], marks: [string, string][] = [];
+  let out = '', buf = '', depth = 0, broken = false;
+  const guill = src.includes('«');
+  const open = guill ? '«' : src.includes('“') ? '“' : '"';
+  const close = guill ? '»' : src.includes('“') ? '”' : '"';
+  // Converted decree-laws mix «...» and "...": outside «» the straight marks quote too, if they pair up.
+  const mixed = guill && straightOutside(src);
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    if (mixed && !depth && c === '"') {
+      const j = src.indexOf('"', i + 1);
+      quotes.push(src.slice(i + 1, j)); marks.push(['"', '"']); out += Q(quotes.length - 1); i = j; continue;
+    }
+    if (open === close && c === open) {
+      if (depth) { depth = 0; quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; } else depth = 1;
+    } else if (c === open) { if (depth++) buf += c; }
+    else if (c === close && depth) {
+      if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; }
+    } else if (depth) buf += c; else out += c;
+  }
+  if (depth) { broken = true; quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); }
+  return { text: out, quotes: quotes.map(q => q.trim()), broken, marks };
+}
+function straightOutside(src: string): boolean {
+  let depth = 0, n = 0;
+  for (const c of src) if (c === '«') { if (n % 2) return false; depth++; } else if (c === '»') { if (n % 2) return false; depth = Math.max(0, depth - 1); } else if (c === '"' && !depth) n++;
+  return n > 0 && n % 2 === 0;
 }

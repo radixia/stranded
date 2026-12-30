@@ -35,17 +35,17 @@ for (const y of years) if (existsSync(`.data/build/acts-${y}.tsv`)) for (const l
   for (const u of ready) {
     if (!u.trace) continue;
     const { title, edits } = u.trace, same = u.trace.official === u.trace.mine, [before, mine, official] = clip([u.trace.before, u.trace.mine, u.trace.official]) as [string, string, string];
-    units.push({ target: name(u.target), urn: u.target, annex: u.annex, title: title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 200), article: u.article, date: u.date, status: u.status, kind: u.kind,
+    units.push({ target: name(u.target), urn: u.target, annex: u.annex, title: title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 200), article: u.article, date: u.date, status: u.status === 'missed' && !u.flagged ? 'unseen' : u.status, kind: u.kind,
       before, mine, ...(same ? {} : { official }), edits: edits.map(x => ({ from: x.edit.from, clause: x.edit.clause, ok: x.ok, doubts: x.doubts })) });
     delete u.trace;
   }
   const id = `${code}`;
   writeFileSync(`${out}/acts/${id}.json`, JSON.stringify(units));
   const t = totals([s]);
-  index.push({ id, name: name(p.act.urn), urn: p.act.urn, title: p.act.title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 260), published: gu, start: s.start.effect ?? s.start.date, articles: t.articles, exact: t.articlesExact, flagged: units.filter(u => u.status === 'wrong-flagged' || u.status === 'missed').length, silent: units.filter(u => u.status === 'wrong-silent').length });
+  index.push({ id, name: name(p.act.urn), urn: p.act.urn, title: p.act.title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 260), published: gu, start: s.start.effect ?? s.start.date, articles: t.articles, exact: t.articlesExact, flagged: ready.filter(u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')).length, silent: ready.filter(u => u.status === 'wrong-silent' || u.status === 'missed' && !u.flagged).length });
 }
 const why: Record<string, number> = {};
-for (const u of scores.flatMap(s => s.units)) if (u.status === 'wrong-flagged' || u.status === 'missed')
+for (const u of scores.flatMap(s => s.units)) if (u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed'))
   for (const r of u.reasons.slice(0, 1)) { const k = r.replace(/[:«"(].*$/s, '').replace(/^(lettera|comma|numero|periodo|articolo) .*non trovat.*/, '$1 non trovato nel testo').trim(); why[k] = (why[k] ?? 0) + u.ordered; }
 writeFileSync(`${out}/part-${me}.json`, JSON.stringify({ totals: totals(scores), acts: index, why }));
 console.log(JSON.stringify(totals(scores)), index.length, 'acts on the page');

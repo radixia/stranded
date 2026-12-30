@@ -1,7 +1,7 @@
 {
  "updated": "30 December 2026, corrected scores",
  "first": "23G00003",
- "scope": "Correction: earlier scores counted some articles as exact although the official text already had the change the day before, so the match proved nothing. They no longer count as exact. Practice scores on acts published in 2021 to 2023, a set that is still growing, so the numbers are not comparable with the first version's 13 acts. The engine is far from the goal. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
+ "scope": "Two corrections. Matches that proved nothing, because the official text already had the change the day before, no longer count as exact. Changes the engine never read now count as unflagged unless it raised a doubt itself, because on publication day nobody else would reveal them. Practice scores on acts published in 2021 to 2023, a set that is still growing, so the numbers are not comparable with the first version's 13 acts. The engine is far from the goal. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
  "asks": [
   [
    "Two lawyers, a few hours a week",
