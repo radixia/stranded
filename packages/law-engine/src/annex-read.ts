@@ -136,11 +136,11 @@ const mine = () => rules ??= [
 ];
 const DOCREF = `(?:${DOCS})`;
 const DAL = `(?:da|dal|dalla|dallo|dall'|dagli|dalle|dai|con|con la|con l'|con il)`;
-const OWN = rx(`(?:l'|la |il |lo |gli |le |i )?(?:${DOCREF})([^\u27e6;]{0,260}?),? (?:e'|è|sono)(?: integralmente| interamente|, [^,;]{0,40},)? sostituit[aeio],? (?:integralmente )?${DAL} ?(?:quell[aoie] |corrispondent[ei] )?([^\u27e6;]{0,60}?(?:${DOCREF})[^\u27e6;.]{0,120}?(?:present[ei]|anness[aoie]\\b|allegat[aoie]\\b|di cui all'[Aa]llegato (?:${AID}))[^\u27e6;.]{0,40})`);
+const OWN = rx(`(?:l'|la |il |lo |gli |le |i )?(?:${DOCREF})([^\u27e6;]{0,260}?),? (?:e'|è|sono)(?: integralmente| interamente|, [^,;]{0,40},)? sostituit[aeio],? (?:integralmente )?${DAL} ?(?:quell[aoie] |corrispondent[ei] )?([^\u27e6;]{0,60}?(?:${DOCREF})(?: n\\. ?\\d+)?[^\u27e6;.]{0,120}?(?:present[ei]|anness[aoie]\\b|allegat[aoie]\\b|di cui all'[Aa]llegato (?:${AID}))[^\u27e6;.]{0,40})`);
 const NEW = rx(`(?:dopo (?:l'|la |il )(${DOCREF}) ?(?:n\\. ?)?(${AID})?[^\u27e6;]{0,200}?)?,? ?(?:e'|è|sono) (?:aggiunt|inserit)[aeio],?(?: in fine,?)? (?:l'|la |il |i |gli |le )?(?:seguente )?(${DOCREF}) (?:n\\. ?)?(${AID})[^\u27e6;.]{0,30}?(?:di cui|riportat[ao]|contenut[ao]|previst[ao]|allegat[ao]|anness[ao])[^\u27e6;.]{0,20}?(?:all' ?|alla |nell'|nella |al |nel )(${DOCREF})(?: (?:n\\. ?)?(${AID}))?`);
 const NEWS = rx(`sono (?:aggiunt|inserit)[aei],?(?: in fine,?)? (?:le |i |gli )?(?:seguenti )?(${DOCREF}) (${LIST(`${AID}(?!\\w)`)}),? (?:di cui|riportat[aei]|contenut[aei]|allegat[aei]|anness[aei]) (?:agli |alle |ai |negli |nelle )(${DOCREF}) (${LIST(`${AID}(?!\\w)`)})`);
 const NEWQ = rx(`(?:dopo (?:l'|la |il )(${DOCREF}) ?(?:n\\. ?)?(${AID})?[^\u27e6;]{0,200}?),? ?(?:e'|è|sono) (?:aggiunt|inserit)[aeio],? (?:il|la|l'|i|le) ?seguent[ei](?: ${DOCREF})?:? ?%Q`);
-const QUOTED = rx(`(?:l'|la |il )?(${DOCREF})[^\u27e6;]{0,260}?,? ${VERB}sostituit[aeio],? (?:dal|dalla|dai|dalle)l?a?(?: seguent[ei])?:? ?%Q`);
+const QUOTED = rx(`(?:l'|la |il )?(${DOCREF})[^\u27e6;]{0,260}?,? ${VERB}sostituit[aeio],? (?:dal|dalla|dai|dalle)l?a?(?: seguent[ei])?[:.]? ?%Q`);
 const DROP = new RegExp(`(?:l'|la |il |gli |le |i )?(?:${DOCREF})[^\u27e6;]{0,260}? ${VERB}(?:abrogat|soppress)[aeio]`, 'i');
 
 /** A text that names what the items under it change. An act cited in any other text is only a reference. */
@@ -285,6 +285,8 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
     for (const [re, kind] of [[QUOTED, 'set'], [DROP, 'drop']] as const) if ((x = exec(re))) {
       const c = at(/,? (?:e'|è|sono) /i);
       if (!c.spot.doc || c.spot.article || c.spot.inner.length) continue;
+      // "Le disposizioni elencate nell'allegato 1 sono abrogate": not the annex.
+      if (kind === 'drop' && /(?:disposizion|norm|provvediment|att)[ei] (?:\p{L}+ )?(?:di cui|elencat|indicat|riportat|contenut)[^.;:]*$/iu.test(t.slice(0, x.index + 1))) continue;
       if (self(c)) {
         // "l'allegato I.2 e' abrogato a decorrere da ...": the act's own annex; the acts cited after it are not repealed.
         if (kind === 'drop') out.claimed.push({ article: art.id, text: show(t.trim()) });

@@ -80,6 +80,8 @@ export function resolve(a: Article, path: Step[]): Spot | string {
     let n: Node | undefined;
     if (s.kind === 'comma') {
       n = child(a.nodes, s);
+      // "primo comma" of an article whose first comma is repealed: the first one left. `unsure` says so.
+      if (n && gone(n) && /^#[1-9]/.test(s.num)) n = commas(a).filter(c => !c.fresh && !gone(c))[+s.num.slice(1) - 1] ?? n;
       if (!n && /^\d+$/.test(s.num) && commas(a).every(c => !c.num)) n = commas(a)[+s.num - 1];
       list = a.nodes;
     } else {
@@ -114,9 +116,26 @@ function pieces(ns: Node[], alinea = false): Piece[] {
   return out;
 }
 
+/**
+ * The text that holds a sentence named by its number. After a list the count goes on in the closing words,
+ * and "l'ultimo periodo" is there; a sentence that would fall inside the list is not looked for.
+ */
+function holder(ns: Node[], num: string, alinea = false): { p: Piece; num: string } | undefined {
+  const ps = pieces(ns, alinea), p = ps[0], n = ns[0];
+  if (!p || !n || ns.length > 1 || alinea || !n.kids.length || !n.tail) return p && { p, num };
+  const end = ps[ps.length - 1]!, k = +num.slice(1), first = periods(n.text).length;
+  return k < 0 ? { p: end, num } : k > first ? { p: end, num: `#${k - first}` } : { p, num };
+}
+
 /** Marks that one typist writes one way and another otherwise. Same length, so positions hold. */
 const marks = (s: string) => s.replace(/[’`´]/g, "'").replace(/[«»“”]/g, '"');
 const loose = (s: string) => marks(s).toLowerCase();
+const ORDER = 'abcdefghilmnopqrstuvz';
+/** How far one label is from another: 1 from "4" to "5", from "i" to "l"; 0 from "4" to "4-bis". */
+const steps = (a: string, b: string): number => {
+  const [x, y] = [a, b].map(s => /^\d+/.test(s) ? parseInt(s) : ORDER.indexOf(s.split('-')[0]!) + 1000) as [number, number];
+  return y < x ? Infinity : y - x;
+};
 const wordy = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 /** The one place where the same words stand with other punctuation: "n. 81" for "n. 81,". */
 function near(ts: string[], what: string): { at: number; from: number; to: number } | undefined {
@@ -135,6 +154,55 @@ function near(ts: string[], what: string): { at: number; from: number; to: numbe
     }
   });
   return found.length === 1 ? found[0] : undefined;
+}
+/** Edits needed to turn one word into another, up to 3. */
+function distance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))); row = next; }
+  return Math.min(3, row[b.length]!);
+}
+const SMALL = /^(?:di|d|a|ad|da|in|e|ed|o|od|il|lo|la|i|gli|le|l|un|uno|una|del|dello|della|dell|dei|degli|delle|al|allo|alla|all|ai|agli|alle|dal|dalla|dall|dai|dagli|dalle|nel|nello|nella|nell|nei|negli|nelle|sul|sulla|sull|per|con|\p{P}+)$/u;
+const SAME_WORD: Record<string, string> = { '€': 'euro', art: 'articolo', artt: 'articoli', ed: 'e', ad: 'a', od: 'o', d: 'di' };
+/**
+ * Words quoted almost as they stand: a letter mistyped, an article or a preposition more or less, "€" for "euro".
+ * The one passage that costs little, when no other comes near it. Figures must agree.
+ */
+function similar(ts: string[], what: string): { at: number; from: number; to: number } | undefined {
+  const cut = (s: string) => [...s.matchAll(/[\p{L}\p{N}€]+/gu)].map(m => { const w = m[0].toLowerCase(); return { w: SAME_WORD[w] ?? w, from: m.index, to: m.index + m[0].length }; });
+  const w = cut(what), weight = w.filter(x => !SMALL.test(x.w)).length; if (weight < 2 || w.length > 200 || what.length < 10) return undefined;
+  const swap = (a: string, b: string) => {
+    if (a === b) return 0;
+    if (/\d/.test(a + b)) return /^\d+$/.test(a + b) && a.length !== b.length && Math.min(a.length, b.length) === 2 && Math.max(a.length, b.length) === 4 && (a.endsWith(b) || b.endsWith(a)) ? 0.3 : 9;
+    if (SMALL.test(a) && SMALL.test(b)) return 0.4;
+    const d = distance(a, b), n = Math.min(a.length, b.length);
+    return d === 1 && n >= 3 || d === 2 && n >= 6 ? 0.5 : 9;
+  };
+  const gap = (a: string) => SMALL.test(a) ? 0.4 : 9;
+  const limit = weight >= 4 ? 1.3 : weight >= 3 ? 0.5 : 0;
+  const found: { at: number; from: number; to: number; cost: number }[] = [];
+  ts.forEach((t, at) => {
+    const x = cut(t); if (x.length < 2) return;
+    // Best alignment of all of `w` with a run of `x`, wherever it starts.
+    let row = x.map((_, j) => ({ cost: 0, from: j })); row.push({ cost: 0, from: x.length });
+    for (const a of w) {
+      const next = [{ cost: row[0]!.cost + gap(a.w), from: 0 }];
+      for (let j = 1; j <= x.length; j++) {
+        const diag = { cost: row[j - 1]!.cost + swap(a.w, x[j - 1]!.w), from: row[j - 1]!.from }, up = { cost: row[j]!.cost + gap(a.w), from: row[j]!.from }, side = { cost: next[j - 1]!.cost + (a === w[0] && next[j - 1]!.from === j - 1 ? 9 : gap(x[j - 1]!.w)), from: next[j - 1]!.from };
+        next.push([diag, up, side].reduce((p, q) => q.cost < p.cost - 1e-9 ? q : p));
+      }
+      row = next;
+    }
+    row.forEach((r, j) => { if (j > r.from && r.cost <= limit + 0.5) found.push({ at, from: x[r.from]!.from, to: x[j - 1]!.to, cost: r.cost }); });
+  });
+  found.sort((a, b) => a.cost - b.cost || (b.to - b.from) - (a.to - a.from));
+  const best = found[0];
+  if (!best || best.cost > limit || found.some(f => f !== best && f.cost < best.cost + 0.5 && (f.at !== best.at || f.from >= best.to || f.to <= best.from))) return undefined;
+  const t = ts[best.at]!, lead = /^[,;:.(]\s*/.exec(what)?.[0].trim(), end = /[,;:.')»"\]]+$/.exec(what)?.[0];
+  if (lead && t.slice(0, best.from).trimEnd().endsWith(lead)) best.from = t.slice(0, best.from).trimEnd().length - 1;
+  if (end && t.startsWith(end, best.to)) best.to += end.length;
+  return best;
 }
 /** A unit as lines, so that words running over several items can be replaced and the unit read again. */
 const rows = (n: Node): string[] => [`${n.label} ${n.text}`.trim(), ...n.kids.flatMap(rows), ...(n.tail ? [n.tail] : [])];
@@ -156,6 +224,8 @@ function across(spot: Spot, old: string, to: string | undefined, toEnd: boolean,
   spot.list.splice(spot.list.indexOf(n), 1, next[0]!);
   return true;
 }
+/** A ";" that an edit brings to the end takes the place of the full stop. */
+const ends = (old: string, now: string) => /;\s*\.$/.test(old) ? now : now.replace(/;\s*\.$/, ';');
 /** Positions where `what` stands as whole words. */
 function hits(t: string, what: string): number[] {
   const out: number[] = [];
@@ -209,6 +279,9 @@ function closeUnits(text: string, old: Node | undefined, follows: boolean): Node
   return ns;
 }
 
+/** "il primo periodo e' sostituito dal seguente: 1. Testo": the number is that of the comma itself. */
+const unlabel = (s: string, n: Node | undefined) => n?.label && s.trim().startsWith(n.label) ? s.trim().slice(n.label.length).trim() : s;
+
 export function applyOp(a: Article, path: Step[], op: Op): Applied {
   const spot = resolve(a, path);
   if (typeof spot === 'string') return fail(spot);
@@ -216,7 +289,8 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
 
   const edit = (find: string, change: (t: string, i: number) => string, every: boolean, replace?: (l: string, was: string, r: string) => string, done = (_t: string, _i: number) => false): Applied => {
     const want = squash(find);
-    let ps = pieces(spot.nodes, spot.alinea);
+    // "ovunque ricorrano" in an article reaches its heading.
+    const ps = pieces(every && !path.length ? a.nodes : spot.nodes, spot.alinea);
     for (const fold of [(s: string) => s, marks, loose]) {
       const found: { p: Piece; at: number[] }[] = [];
       for (const p of ps) {
@@ -247,7 +321,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
           if (fold === marks && !old.includes('«')) now = now.replace(/[«»]/g, '"');
           // Words put after "... delle AA.SS.LL." at the very end leave the unit without its stop.
           if (stop && now && now !== old.slice(0, -1).trimEnd() && !/[.;:,]["»)]*$/.test(now)) now += stop;
-          f.p.set(now);
+          f.p.set(ends(old, now));
         }
         if (!every) break;
       }
@@ -262,8 +336,14 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     const like = near(ts, want);
     if (like && replace) {
       const t = ts[like.at]!;
-      ps[like.at]!.set(tidy(replace(t.slice(0, like.from), t.slice(like.from, like.to), t.slice(like.to))));
+      ps[like.at]!.set(ends(t, tidy(replace(t.slice(0, like.from), t.slice(like.from, like.to), t.slice(like.to)))));
       return { ok: true, doubts: [...doubts, 'parole trovate con punteggiatura diversa'] };
+    }
+    const kin = replace && !every && similar(ts, want);
+    if (kin) {
+      const t = ts[kin.at]!;
+      ps[kin.at]!.set(tidy(replace(t.slice(0, kin.from), t.slice(kin.from, kin.to), t.slice(kin.to))));
+      return { ok: true, doubts: [...doubts, `parole trovate con qualche differenza: «${t.slice(kin.from, kin.to).slice(0, 80)}»`] };
     }
     return fail(`parole non trovate: «${want.slice(0, 80)}»`);
   };
@@ -286,7 +366,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         else end = t.length;
         let tail = t.slice(end);
         const cut = t.slice(i, end);
-        if (op.toEnd && /[.;]$/.test(cut) && !/[.;]$/.test(text)) tail = cut.slice(-1) + tail;
+        if (op.toEnd && /[.;]$/.test(cut) && !/[.;]$/.test(text) && (text || !/[.;]\s*$/.test(t.slice(0, i)))) tail = cut.slice(-1) + tail;
         return t.slice(0, i) + text + tail;
       }, false);
       return spans(missing ? fail(`parole non trovate: «${op.to!.slice(0, 80)}»`) : r);
@@ -323,19 +403,19 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       const kind = op.units[0]!.kind;
       if (kind === 'period') {
         for (const u of [...op.units].reverse()) {
-          const p = pieces(spot.nodes, spot.alinea);
-          if (p.length > 1 && !spot.alinea) doubts.push('periodo in un comma con elenco');
-          const t = p[0]?.get() ?? '', r = pick(periods(t), u.num);
+          const h = holder(spot.nodes, u.num, spot.alinea);
+          if (spot.nodes.some(n => n.kids.length) && !spot.alinea) doubts.push('periodo in un comma con elenco');
+          const t = h?.p.get() ?? '', r = h && pick(periods(t), h.num);
           if (!r) return fail('periodo non trovato');
-          if (unsureAt(t, u.num)) doubts.push(UNSURE);
-          const mid = op.t === 'replaceUnit' ? (u === op.units[0] ? hideBreaks(squash(closed(op.text))) : '') : GONE('PERIODO');
-          p[0]!.set(tidy(`${t.slice(0, r[0])}${mid} ${t.slice(r[1])}`));
+          if (unsureAt(t, h.num)) doubts.push(UNSURE);
+          const mid = op.t === 'replaceUnit' ? (u === op.units[0] ? hideBreaks(squash(closed(unlabel(op.text, spot.nodes[0]))))  : '') : GONE('PERIODO');
+          h.p.set(tidy(`${t.slice(0, r[0])}${mid} ${t.slice(r[1])}`));
         }
         return { ok: true, doubts };
       }
       if (kind === 'alinea') {
         if (op.t !== 'replaceUnit') return fail('soppressione di alinea');
-        spot.nodes[0]!.text = squash(op.text);
+        spot.nodes[0]!.text = squash(unlabel(op.text, spot.nodes[0]!));
         return { ok: true, doubts };
       }
       if (kind === 'rubric') {
@@ -350,11 +430,20 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         return { ok: true, doubts };
       }
       const found: { n: Node; list: Node[] }[] = [];
-      for (const u of op.units) {
-        const s = resolve(a, [...path, u]);
+      for (const [i, u] of op.units.entries()) {
+        const s = resolve(a, [...path, u]), prev = op.units[i - 1], after = op.units[i + 1];
+        // "i commi da 1 a 9": one in the middle may have gone long ago.
+        if (typeof s === 'string' && op.run && found.length && prev && after && steps(prev.num, u.num) === 1 && steps(u.num, after.num) === 1) continue;
         if (typeof s === 'string') return fail(s);
         if (s.unsure && !doubts.includes(s.unsure)) doubts.push(s.unsure);
         found.push({ n: s.nodes[0]!, list: s.list });
+      }
+      // ... and "4-bis" stands between 4 and 5 though nobody names it.
+      if (op.run) for (let k = found.length - 1; k > 0; k--) {
+        // "le lettere a) e b), nonche' da o) a v)": what stands between b) and o) is not in the range.
+        const x = found[k - 1]!, y = found[k]!, at = op.units.findIndex(u => u.num === x.n.num), end = op.units.findIndex(u => u.num === y.n.num);
+        const near = op.units.slice(at, end + 1).every((u, i, all) => !i || steps(all[i - 1]!.num, u.num) <= 1);
+        if (x.list === y.list && at >= 0 && end > at && near) found.splice(k, 0, ...x.list.slice(x.list.indexOf(x.n) + 1, y.list.indexOf(y.n)).map(n => ({ n, list: x.list })));
       }
       if (op.t === 'repealUnit') {
         for (const { n } of found) { n.text = GONE(GONE_NAME[n.kind]!); n.kids = []; n.tail = ''; }
@@ -374,10 +463,10 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     }
     case 'insertUnit': {
       if (op.kind === 'period') {
-        const p = pieces(spot.nodes, spot.alinea)[0]; if (!p) return fail('comma non trovato');
-        const t = p.get(), r = op.anchor ? pick(periods(t), op.anchor.num) : undefined;
+        const h = op.anchor && holder(spot.nodes, op.anchor.num, spot.alinea), p = h?.p; if (!p) return fail('comma non trovato');
+        const t = p.get(), r = pick(periods(t), h.num);
         if (!r) return fail('periodo non trovato');
-        if (unsureAt(t, op.anchor!.num)) doubts.push(UNSURE);
+        if (unsureAt(t, h.num)) doubts.push(UNSURE);
         const cut = op.where === 'after' ? r[1] : r[0];
         const add = hideBreaks(squash(closed(op.text)));
         p.set(tidy(op.where === 'after' ? `${t.slice(0, cut)}${JOIN} ${add} ${t.slice(cut)}` : `${t.slice(0, cut)}${add}${JOIN} ${t.slice(cut)}`));
@@ -440,14 +529,38 @@ export function settle(ns: Node[]) {
   for (const n of ns) { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; settle(n.kids); }
 }
 
+/** An act repealed "ad eccezione dell'articolo 5, commi 1 e 2": of that article only those commas stay. */
+function spare(a: Article, paths: Step[][]): Applied {
+  if (paths.some(p => !p.length)) return { ok: true, doubts: [] };
+  const kept = new Set<Node>();
+  for (const p of paths) {
+    const s = p.length === 1 && p[0]!.kind === 'comma' ? resolve(a, p) : 'eccezione all\'abrogazione non trovata nel testo';
+    if (typeof s === 'string') return fail(s);
+    kept.add(s.nodes[0]!);
+  }
+  for (const n of commas(a)) if (!kept.has(n)) { n.text = GONE('COMMA'); n.kids = []; n.tail = ''; }
+  return { ok: true, doubts: [] };
+}
+
 export interface ArticleResult { article?: Article; repealed?: boolean; edits: { edit: Edit; ok: boolean; doubts: string[] }[] }
+
+/** Words changed throughout by one act are changed at once: "direzione del lavoro - servizio ispettivo" before the "direzione del lavoro" inside it. */
+function longestFirst(edits: Edit[]): Edit[] {
+  const out = [...edits], words = (e: Edit) => e.op?.t === 'replaceWords' && e.op.every ? e.op.old : undefined;
+  for (let i = 0; i < out.length; i++) for (let j = out.length - 1; j > i; j--) {
+    const a = words(out[i]!), b = words(out[j]!);
+    if (a && b && b.length > a.length && b.includes(a) && JSON.stringify(out[i]!.path) === JSON.stringify(out[j]!.path)) { out.splice(i, 0, ...out.splice(j, 1)); break; }
+  }
+  return out;
+}
 
 /** Apply, in order, every edit that one act makes to one article. */
 export function applyAll(before: Article | undefined, edits: Edit[]): ArticleResult {
   let cur = before ? clone(before) : undefined, repealed = false;
   const log: ArticleResult['edits'] = [];
+  const absent: number[] = [];
   const lost = before?.lost?.map(l => `testo di partenza incompleto su Normattiva: manca «${l}»`) ?? [];
-  for (const e of edits) {
+  for (const e of longestFirst(edits)) {
     let r: Applied;
     const op = e.op;
     if (!op) r = fail(e.doubts[0] ?? 'istruzione non compresa');
@@ -461,19 +574,31 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
       if (mine) {
         const there = cur && !/^\W*ARTICOLO (?:ABROG|SOPPR)/.test(cur.raw.join(' '));
         r = { ok: true, doubts: [...(op.t === 'insertUnit' && there ? ['l\'articolo da inserire esiste gia\''] : [])] };
+        const head = op.t === 'replaceUnit' && op.untitled && cur?.nodes.find(n => n.kind === 'rubric');
+        if (head) mine.nodes.unshift(head);
         cur = mine;
       } else r = fail('articolo non leggibile nel testo nuovo');
     } else if (op.t === 'repealUnit' && op.units[0]!.kind === 'article') {
       if (cur) { cur.nodes = [node('comma', '', '', GONE('ARTICOLO'))]; repealed = true; r = { ok: true, doubts: [] }; }
       else r = fail('articolo da abrogare non trovato');
     } else if (op.t === 'repealAct') {
-      if (cur) { cur.nodes = [node('comma', '', '', GONE('ARTICOLO'))]; repealed = true; r = { ok: true, doubts: [] }; }
+      const keep = op.keep?.filter(k => k.article === e.article);
+      if (keep?.length) r = cur ? spare(cur, keep.map(k => k.path)) : { ok: true, doubts: [] };
+      else if (cur) { cur.nodes = [node('comma', '', '', GONE('ARTICOLO'))]; repealed = true; r = { ok: true, doubts: [] }; }
       else r = fail('articolo da abrogare non trovato');
     } else if (!cur) r = fail('articolo da modificare non trovato');
     else r = applyOp(cur, e.path, op);
     // Words changed throughout an act need not stand in this article.
     if (e.everywhere && !r.ok) r = { ok: true, doubts: [] };
+    // "al primo e al secondo periodo, le parole: «... Fine. Inizio ...»": one quotation across both, changed already.
+    if (!r.ok && op?.t === 'replaceWords' && /[.;] \p{Lu}/u.test(op.old) && e.path[e.path.length - 1]?.kind === 'period' && log.some(l => l.ok && l.edit.clause === e.clause && l.edit.op?.t === 'replaceWords' && l.edit.op.old === op.old && l.edit.path.length === e.path.length)) r = { ok: true, doubts: [] };
+    if (e.among && !r.ok && /^parole non trovate/.test(r.doubts[0] ?? '')) absent.push(log.length);
     log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts, ...lost])] });
+  }
+  // Words to be changed "ovunque" in several places need not stand in each of them, only somewhere in the article.
+  for (const i of absent) {
+    const a = log[i]!, mates = log.filter(l => l.ok && l.edit.clause === a.edit.clause && l.edit.op?.t === 'replaceWords');
+    if (mates.length || !a.edit.path.length) { a.ok = true; a.doubts = [...a.edit.doubts, ...lost]; }
   }
   if (cur) settle(cur.nodes);
   for (const l of log) l.doubts.push(...clauseDoubts(l.edit).filter(d => !l.doubts.includes(d)));

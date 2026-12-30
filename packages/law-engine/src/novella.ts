@@ -2,7 +2,7 @@ import { LATIN, NUM } from './model.ts';
 import { normNum } from './structure.ts';
 
 /** Heading of an article printed inside quoted text. */
-export const ART_HEAD = `Art(?:icolo|\\.)\\s*(${NUM}(?:\\. ?\\d+(?=\\s*\\())?)\\s*\\.?`;
+export const ART_HEAD = `Art(?:icolo|[.-]| (?=\\d))\\s*(${NUM}(?:\\. ?\\d+(?=\\s*\\())?)\\s*\\.?`;
 /** "98-ter. 1" is the same label as "98-ter.1". */
 export const artId = (s: string) => normNum(s.replace(/\.\s+(?=\d)/, '.'));
 /** Where each new article starts: at a line start, or after a full stop. */

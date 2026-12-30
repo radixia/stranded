@@ -14,6 +14,10 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** What an insertion says, up to its closing mark. */
 const key = (s: string) => { const e = s.indexOf('))', 2); return (e < 0 ? s : s.slice(0, e)).replace(/[\s()]+/g, '').slice(0, 40); };
 const UNIT_BREAK = /\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\s*[).]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/;
+/** A label at the head of a unit, whatever its kind. */
+const UNIT = /^[\s(]*(?:\d+(?:-\w+)?(?:\.\d+)*\s*[).]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))(?=\s|$)/;
+/** A unit of which the label alone is left. */
+const EMPTY = /^[\s(]*(\d+(?:-\w+)?(?:\.\d+)*\s*[).]|[a-z]{1,2}(?:-\w+)?\))\s*(?:\(\(\s*)?(?:\)\)\s*)?[.;,]?$/;
 const bare = (s: string) => s.replace(/[\s()]+/g, '');
 
 /** Pairs of equal items in two lists, in order: first those unique in both, then greedily between them. */
@@ -69,8 +73,11 @@ function places(lines: string[], text: string, from: number, to: number): number
   const me = kind && rank(text, kind);
   if (!kind || !me) return [];
   const out: number[] = [];
-  // An article left with its heading alone has lost its first paragraph.
-  let prev: Rank | undefined, open = kind === 'comma' && lines.length <= 2 && lines.slice(1).every(l => /^[(\s]*\(.*\)[\s).]*$/.test(l) && !COMMA.test(l));
+  // An article of which only the heading is left has lost its first paragraph.
+  let prev: Rank | undefined, open = kind === 'comma' && (/^\W*-{5,}|^$/.test(lines[1] ?? '')
+    || lines.length <= 2 && lines.slice(1).every(l => /^[(\s]*\(.*\)[\s).]*$/.test(l) && !COMMA.test(l)));
+  // An opening mark on a line of its own belongs to what follows it.
+  if (/^\W*$/.test(lines[to] ?? ' x')) to++;
   const stop = (i: number, next: Rank | undefined) => {
     // Line i ends the previous unit: the new one goes here if it fits between the two.
     if (i <= from || i > to) return;
@@ -79,7 +86,7 @@ function places(lines: string[], text: string, from: number, to: number): number
   };
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i]!;
-    if (/-{5,}|AGGIORNAMENTO/.test(l)) { stop(i, undefined); return out; }
+    if (/-{5,}|AGGIORNAMENTO|^\s*Note all'art/.test(l)) { stop(i, undefined); return out; }
     if (kind === 'letter' && COMMA.test(l) && !LETTER.test(l)) { stop(i, undefined); prev = undefined; open = /:\W*$/.test(l); continue; }
     const r = rank(l, kind);
     if (r) { stop(i, r); prev = r; }
@@ -98,7 +105,8 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
     for (let i = l.indexOf('(('); i >= 0; i = l.indexOf('((', i + 2)) marks.push({ host, line, key: key(l.slice(i) + (h.lines.slice(line + 1, line + 6).join(''))) });
   }));
   const pair = align(insertions.map(key), marks.map(m => m.key));
-  const pending: { text: string; after: { host: number; line: number }; next: number }[] = [];
+  /** `before`, `behind`: the units printed just before and after it in the same insertion. `open`: words with no label. */
+  const pending: { text: string; after: { host: number; line: number }; next: number; before?: string; behind?: string; open?: boolean }[] = [];
   let last = { host: 0, line: 0 };
   const flat = hosts.map(h => bare(h.lines.join('')));
   const whole = new Set<string>();
@@ -107,23 +115,65 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
     if (pair[i]! >= 0) last = marks[pair[i]!]!;
     const next = pair.slice(i + 1).find(j => j >= 0) ?? marks.length, to = marks[next]?.host ?? hosts.length - 1;
     // One insertion can hold several units, and the export may keep only the first or the last.
-    const parts = text.split(UNIT_BREAK).map(squash).filter(Boolean);
+    const raw = text.split(UNIT_BREAK).filter(x => x.trim()), parts = raw.map(squash);
     parts.forEach((t, n) => {
+      if (n === 0 && !UNIT.test(t)) {
+        // An article inserted whole, of which only the heading is left: the paragraphs under it.
+        const m = pair[i]! >= 0 ? marks[pair[i]!]! : undefined, h = m && m.line === 0 ? hosts[m.host] : undefined, head = h && bare(h.head);
+        if (h && head && /^\W*-{5,}|^$/.test(h.lines[1] ?? '') && bare(t).startsWith(head) && bare(t).length > head.length + 20) {
+          const ls = raw[0]!.split('\n').map(squash).filter(l => bare(l)); let seen = '';
+          while (ls.length && seen.length < head.length) seen += bare(ls.shift()!);
+          if (seen === head) { h.lines.splice(1, 0, ...ls); origin[m!.host]!.splice(1, 0, ...ls.map(() => -1)); }
+        } else if (pair[i]! < 0 && t.length > 30 && !flat.slice(last.host, to + 1).some(f => f.includes(bare(t).slice(0, 60)))) pending.push({ text: t, after: last, next, open: true });
+        return;
+      }
       // A number alone is not put back: it only makes the article doubtful.
       if (!LETTER.test(t) && !COMMA.test(t)) { if (/^[(\s]*\d+(?:\.\d+)*\)/.test(t)) unsure.push({ text: t, from: last.host, to }); return; }
       const says = bare(t).slice(0, 60);
       whole.add(bare(t).replace(/[.;:,]+$/, ''));
       if (flat.slice(last.host, to + 1).some(f => f.includes(says))) return;
-      let own = t;
+      let own = t; const first = n;
       // A letter takes its numbers along.
       while (LETTER.test(t) && n + 1 < parts.length && /^\d+(?:-\w+)?\)/.test(parts[n + 1]!)) own += `\n${parts[++n]!}`;
-      pending.push({ text: own, after: last, next });
+      pending.push({ text: own, after: last, next, before: first > 0 ? parts[first - 1] : undefined, behind: parts[n + 1] });
     });
   });
   // The same units, when present, may have lost their closing marks and the stop after them.
   for (const h of hosts) h.lines = h.lines.map(l => /[.;:,)]$/.test(l) || !whole.has(bare(l)) ? l : `${l}))`);
+  /** The one line that holds this unit, among the articles the insertion can belong to. */
+  const find = (t: string, from: number, to: number): { host: number; at: number } | undefined => {
+    const says = bare(t).slice(0, 60), out: { host: number; at: number }[] = [];
+    if (says.length < 12) return undefined;
+    for (let h = from; h <= to && h < hosts.length; h++) hosts[h]!.lines.forEach((l, at) => { if (bare(at ? l : hosts[h]!.head).includes(says)) out.push({ host: h, at }); });
+    return out.length === 1 ? out[0] : undefined;
+  };
+  const insert = (host: number, at: number, own: string[]) => {
+    const h = hosts[host]!;
+    lostLog.push({ id: normNum(/\d+(?:[ -]\w+)?(?:\.\d+)?/.exec(h.lines[0] ?? '')?.[0] ?? ''), text: own[0]! });
+    h.lines.splice(at, 0, ...own); origin[host]!.splice(at, 0, ...own.map(() => -1));
+  };
   for (const p of pending) {
     const end = marks[p.next] ?? { host: hosts.length - 1, line: Infinity };
+    if (p.open) {
+      // "2. ((...))" came out as "2. .": the words go there, if no other words are missing around it.
+      if (pending.some(q => q !== p && q.open && q.next === p.next)) continue;
+      const empty: { host: number; at: number }[] = [];
+      for (let h = p.after.host; h <= end.host && h < hosts.length; h++) hosts[h]!.lines.forEach((l, at) => {
+        const o = origin[h]![at]!;
+        if (at && EMPTY.test(l) && (h > p.after.host || o >= p.after.line) && (h < end.host || o <= end.line)) empty.push({ host: h, at });
+      });
+      if (empty.length === 1) { const { host, at } = empty[0]!; hosts[host]!.lines[at] = `${EMPTY.exec(hosts[host]!.lines[at]!)![1]} ${p.text}`; }
+      continue;
+    }
+    // Units printed one after the other in the insertion stand so in the law.
+    const prev = p.before && find(p.before, p.after.host, end.host);
+    if (prev) {
+      const ls = hosts[prev.host]!.lines, whole = bare(p.before!); let at = prev.at + 1;
+      while (at < ls.length && !UNIT.test(ls[at]!) && bare(ls[at]!).length > 0 && whole.includes(bare(ls[at]!))) at++;
+      insert(prev.host, at, p.text.split('\n')); continue;
+    }
+    const foll = p.behind && find(p.behind, p.after.host, end.host);
+    if (foll && foll.at) { insert(foll.host, foll.at, p.text.split('\n')); continue; }
     const spots: { host: number; at: number }[] = [];
     for (let h = p.after.host; h <= end.host && h < hosts.length; h++) {
       const from = h === p.after.host ? p.after.line : 0, to = h === end.host ? end.line : Infinity;
@@ -133,11 +183,7 @@ export function restoreLost(hosts: Host[], insertions: string[]): void {
       for (const s of places(lines, p.text, now(from), now(to))) spots.push({ host: h, at: s });
     }
     if (spots.length === 1) {
-      const { host, at: i } = spots[0]!, h = hosts[host]!;
-      const own = p.text.split('\n');
-      lostLog.push({ id: normNum(/\d+(?:[ -]\w+)?(?:\.\d+)?/.exec(h.lines[0] ?? '')?.[0] ?? ''), text: own[0]! });
-      h.lines.splice(i, 0, ...own);
-      origin[host]!.splice(i, 0, ...own.map(() => -1));
+      insert(spots[0]!.host, spots[0]!.at, p.text.split('\n'));
     } else {
       const near = [...new Set(spots.length ? spots.map(s => s.host) : hosts.map((_, h) => h).filter(h => h >= p.after.host && h <= end.host))];
       if (spots.length || near.length <= 3) for (const h of near) (hosts[h]!.lost ??= []).push(squash(p.text).slice(0, 60));

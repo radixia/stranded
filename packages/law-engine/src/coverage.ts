@@ -63,17 +63,17 @@ const SPAN = (n: number) => `(?:(?!(?<![\\p{L}'])(?:e'|è|sono|ha|hanno|si|puo'|
 const IS = `(?:e'|è|sono|viene|vengono|resta|restano) (?:\\p{L}+(?:mente)? |altresi',? |cosi' ){0,3}`;
 /** A new subject, such as "le disposizioni del presente decreto", takes the verb away from the reference. */
 const OWN = `(?![^;]{0,400}?(?<![\\p{L}])(?:present[ei] (?:decreto|legge|articolo|comma)|(?:disposizion|norm|misur)\\p{L}+ di cui (?:al|ai) comm)[^;]{0,200}?(?:VERB))`;
-const after = (verb: string, n = 400) => new RegExp(`^${OWN.replace('VERB', verb)}${SPAN(n)}(?<![\\p{L}'])(?:${verb})(?![\\p{L}])`, 'iu');
+const after = (verb: string, n = 700) => new RegExp(`^${OWN.replace('VERB', verb)}${SPAN(n)}(?<![\\p{L}'])(?:${verb})(?![\\p{L}])`, 'iu');
 const before = (verb: string, n = 160) => new RegExp(`(?<![\\p{L}'])(?:${verb})(?![\\p{L}])${SPAN(n)}$`, 'iu');
 const MOVED = `(?:prorogat|differit|rinviat|sospes|posticipat|anticipat|spostat|riapert|prolungat|rifissat|rimess)[aeio]`;
 const SET = `(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|innalzat|abbassat|raddoppiat|dimezzat|stabilit|fissat|integrat|definanziat|ampliat|abbattut|ridefinit)[aeio]`;
 const GONE = `(?:abrogat|soppress|revocat|annullat|disapplicat)[aeio]`;
-const LATER = `(?:[^;.]{0,120}(?<![\\p{L}])(?:anche|fino|sino|a decorrere|a partire|dal|dall'|per l'anno|per gli anni|limitatamente|esclusivamente|con le seguenti|nei confronti|ai|agli|alle|alla|al|all'))`;
+const LATER = `(?:[^;.]{0,120}(?<![\\p{L}])(?:anche|fino|sino|altresi'|a decorrere|a partire|dal|dall'|(?:per l'|nell')anno|per gli anni|limitatamente|esclusivamente|con le seguenti|nei confronti|ai|agli|alle|alla|al|all'))`;
 /** A sign is looked for right after the reference ("l'articolo 5 ... e' prorogato") or right before it ("in deroga all'articolo 5"). */
 const SIGNS: { signal: Signal; after?: RegExp; before?: RegExp }[] = [
   { signal: 'meaning', after: new RegExp(`^[^;]*?(?<![\\p{L}'])(?:si interpreta(?:no)?|(?:va|vanno|deve|devono) (?:essere )?interpretat[aeio]|(?:si|deve|devono) (?:\\p{L}+ )?intend(?:e|ono|ersi) (?:\\p{L}+ )?(?:riferit|sostituit|prorogat|modificat|estes|nel senso|applicabil)\\p{L}*)`, 'iu'), before: before('interpretazione autentica') },
   { signal: 'ends', after: after(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre|applicarsi)|l'efficacia|gli effetti)|perd(?:e|ono) (?:di )?efficacia|${IS}priv[aeio] di effett[oi]`), before: before(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre) \\p{L}+|di applicarsi)`) },
-  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`, 320) },
+  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:puo'|possono) proseguire|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`, 320) },
   { signal: 'amount', after: after(`${IS}${SET}`), before: before(`${IS}(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|definanziat|ampliat)[aeio]`, 120) },
   { signal: 'derogation', before: before(`in deroga|derogando|non opera(?:no)?|oltre (?:i|il|al|ai) limit[ei]|in luogo d\\p{L}+'?|(?:superament|esclusion)[aeio]`) },
   { signal: 'scope', after: after(`(?:si applica(?:no)?|trova(?:no)? applicazione|ha(?:nno)? effetto|ha(?:nno)? efficacia)${LATER}|non (?:si applica(?:no)?|trova(?:no)? applicazione)|${IS}(?:estes|esclus|esonerat|esentat)[aeio]|(?:puo'|possono) essere applicat[aeio]`), before: new RegExp(`(?<![\\p{L}'])(?:non (?:si applica(?:no)?|trova(?:no)? applicazione)|si applica(?:no)? (?:fino|sino|a decorrere))(?![\\p{L}])(?:(?!(?<!di cui )(?<![\\p{L}])(?:ai|agli|alle|alla) )[^;]){0,200}?$`, 'iu') },
@@ -135,7 +135,7 @@ export function refs(t: string, cites: Citations): Ref[] {
   for (const a of acts) {
     const act = { urn: a.urn, annex: a.annex }, own: Ref[] = [];
     const s = t.slice(from, a.at);
-    let state: 'art' | 'one' | 'many' | '' = '', plural = false, group: { id: string; at: number }[] = [], last = 0;
+    let state: 'art' | 'one' | 'many' | '' = '', plural = false, over = false, group: { id: string; at: number }[] = [], last = 0;
     const groups: { ids: { id: string; at: number }[]; end: number; start: number }[] = [];
     for (const m of s.matchAll(TOKEN)) {
       const g = m.groups!;
@@ -146,7 +146,10 @@ export function refs(t: string, cites: Citations): Ref[] {
         if (state === 'art' && groups.length && LINK.test(s.slice(last, m.index))) { group.push({ id: normNum(g.num), at: from + m.index }); groups[groups.length - 1]!.end = m.index + m[0].length; if (!plural) state = ''; }
         // "agli articoli 1, 2, ad esclusione del comma 4, 3 e 5": after one comma the articles go on.
         else if (state === 'one') state = plural ? 'art' : '';
-      }
+        // "agli articoli 23, commi 1, 3 e 7, e 24": a list closed by "e" is over, and a second "e" goes back to the articles.
+        else if (state === 'many' && plural && over && /^, (?:e|ed) $/.test(s.slice(last, m.index)) && groups.length) { group.push({ id: normNum(g.num), at: from + m.index }); groups[groups.length - 1]!.end = m.index + m[0].length; state = 'art'; }
+        over = state === 'many' && / (?:e|ed) $/.test(s.slice(last, m.index));
+      } else over = false;
       last = m.index + m[0].length;
     }
     // From the act backwards, as long as one list of articles leads to the next.
@@ -199,7 +202,7 @@ export function secondLook(act: Act, edits: Edit[]): Finding[] {
   cites.learn(act.title);
   for (const a of act.articles) if (!a.annex) look(act, a, edits.filter(e => e.from.article === a.id), cites, out);
   // What the reader itself already doubts needs no second doubt.
-  return out.filter(f => !edits.some(e => e.doubts.length && e.from.article === f.from.article && e.target?.urn === f.target?.urn && e.article === f.article));
+  return out.filter(f => !edits.some(e => e.doubts.length && e.from.article === f.from.article && e.target?.urn === f.target?.urn && (e.article === f.article || !e.op && e.clause.includes(f.text.slice(-50).trim()))));
 }
 
 function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Finding[]) {
@@ -242,10 +245,12 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
       for (const r of mine) if (free(r)) {
         const left = line.slice(c.index, Math.max(c.index, r.from)), right = line.slice(r.end, c.index + c[0].length);
         const above = AUTHORITY.test(left), off = above || aside(left);
+        // "Per le societa' di cui all'articolo 5, le disposizioni ivi previste continuano ad applicarsi", "Il termine per X, ai sensi dell'articolo 5, e' prorogato".
+        const there = /^[^;]{0,300}(?:disposizion|norm)\p{L}+ ivi (?:previst|contenut)/iu.test(right), end = /^\s*(?:\S+[.)] )?(?:il|i) termin[ei] /i.test(left);
         /** An act named without an article counts only when the sentence is about its provisions as a whole. */
         const sure = !!r.article || BARE.test(left);
         if (!above && ORDERS.test(s) && r.from === first) add('verb', r);
-        for (const x of SIGNS) if (sure && (x.after?.test(right) && (!off || x.signal === 'meaning') || !above && x.before?.test(left))) add(x.signal, r);
+        for (const x of SIGNS) if (sure && (x.after?.test(right) && (!off || x.signal === 'meaning' || there && !above || end && x.signal === 'term') || !above && x.before?.test(left))) add(x.signal, r);
       }
     }
     // "I termini di cui all'allegato A sono prorogati": what is changed is named in the annex.
@@ -254,7 +259,7 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
       const label = l.groups!.label?.toLowerCase(), of = act.articles.filter(a => a.annex && (!label || new RegExp(`(?<![\\p{L}\\d])${label}(?![\\p{L}\\d])`, 'iu').test(a.annex)));
       const names = new Citations();
       for (const x of of) for (const row of x.raw) {
-        for (const r of refs(row, names)) if (r.act.urn && r.article) out.push({ signal: 'list', from: { article: art.id, path }, text: `${line.trim()} | ${row}`, target: r.act, article: r.article, why: WHY.list });
+        for (const r of refs(row, names)) if (r.act.urn && r.article && !edits.some(e => e.op && e.target?.urn === r.act.urn && e.article === r.article)) out.push({ signal: 'list', from: { article: art.id, path }, text: `${line.trim()} | ${row}`, target: r.act, article: r.article, why: WHY.list });
         names.learn(row);
       }
     }

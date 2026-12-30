@@ -52,7 +52,8 @@ const AND = `,? (?:nonche'|e|ed|o|ovvero) ${DET}?`;
 /** "1, 3 e da 5 a 7": after "e" the list is closed, so "commi 4 e 5, 6-bis" goes back to the articles. */
 const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:, ?${DET}?${y})*(?:${AND}${y})${/\\\)$/.test(x) ? '*' : '?'}`; };
 /** After a singular noun only "e" can add another. */
-const ONE = (x: string) => `${x}(?:${AND}${x}(?!\\s*(?:${O})))?`;
+/** "articoli 13, comma 1, e 17, comma 4": the 17 is an article. */
+const ONE = (x: string) => `${x}(?:${AND}${x}(?![\\w-]|\\.\\d|\\s*(?:${O})|,? comm[ai] ))?`;
 const OL = `(?:${O})(?:${SEP}(?:${O}))*`;
 const RANK: Record<UnitKind, number> = { article: 0, rubric: 1, comma: 1, alinea: 1.5, letter: 2, number: 3, sub: 4, period: 5 };
 export const rank = (k: UnitKind) => RANK[k];
@@ -177,6 +178,8 @@ export function atoms(t: string, cites: Citations): Atom[] {
 const JOINED = /^[\s,;:]*(?:\([^()]*\))?[\s,]*(?:e successive modificazioni[\s,]*)?(?:(?:e|ed|nonche'|ovvero|o)?(?: altresi'| anche)?)[\s,]*$/i;
 
 const HOLDS = /(?:codice|tariffa|testo unico|statuto|ordinamento|regolamento|disposizioni|norme|legge|leggi)(?![\p{L}])[^.;:]*di cui ?$/iu;
+/** "il decreto A, recante il regolamento di attuazione del codice X, adottato con decreto B": B belongs to the title of A. */
+const TITLED = /(?:recante|concernente)(?![\p{L}]).*(?:adottat|emanat|approvat)[oaie] con(?: il| la)? ?$/isu;
 /** "l'articolo 5 e il comma 3 dell'articolo 6" are two places; "l'articolo 5, il comma 3" is one. */
 const apart = (a: Atom, last: Atom, next: Atom | undefined) =>
   /\b(?:e|ed|nonche')\b/.test(a.gap) || /,/.test(a.gap) && (next?.tie === 'of' || RANK[a.kind as UnitKind] <= RANK[last.kind as UnitKind]);
@@ -210,7 +213,7 @@ export function places(t: string, cites: Citations): Place[] {
       // An act of the preamble, with nothing of its own, gives way to the act that is named next.
       if (holds && !open.units.length && !open.other && open.act?.tie === 'of' && !JOINED.test(gap)) { open = { units: [], own: false }; dirty = false; }
       if (a.tie === 'ref' && (open.own && dirty || !holds)) continue;
-      if (open.own && dirty) { if (a.tie === 'of' && !JOINED.test(gap)) continue; flush(); open = { units: [], own: false }; }
+      if (open.own && dirty) { if (a.tie === 'of' && !JOINED.test(gap) || TITLED.test(gap)) continue; flush(); open = { units: [], own: false }; }
       open.held = holds && a.tie === 'ref' && !open.units.length && /(?:^|[|,;] ?)(?:il|lo|la|i|le|gli)? ?(?:regolamento|codice|testo unico|statuto|legge)[^,;|]*,? di cui ?$/i.test(gap);
       open.act = open.annex && a.act ? { ...a, act: { ...a.act, annex: a.act.annex || open.annex } } : a; open.own = true; open.stays = holds || a.tie === 'at' || a.tie === 'the' || a.tie === ''; dirty = true; gap = '';
       // "gli articoli 1 e 2, e l'articolo 5 della legge B"
@@ -236,6 +239,11 @@ export function places(t: string, cites: Citations): Place[] {
     } else if (last && !within(a, last) && (RANK[kind] <= RANK[last.kind as UnitKind] || same || a.tie === 'the' && last.tie === 'the' && apart(a, last, as[n + 1]))) {
       flush();
       open = { units: us.filter(u => RANK[u.kind as UnitKind] < RANK[kind] && !(a.tie === 'the' && last.tie === 'the' && u.tie === 'the' && apart(a, last, as[n + 1]))), act: open.act, own: false, other: undefined };
+    }
+    // "al comma 6, alinea, ... e alle lettere c) e d)": the letters stand beside the opening words, not in them.
+    if ((kind === 'letter' || kind === 'number') && !within(a, last ?? a) && open.units.some(u => u.kind === 'alinea') && a.tie !== 'of') {
+      if (dirty) { flush(); open = { ...open, own: false, other: undefined }; }
+      open.units = open.units.filter(u => u.kind !== 'alinea');
     }
     // "articoli 10, 12, comma 2": the comma belongs to the last article only.
     const top = open.units[open.units.length - 1];
