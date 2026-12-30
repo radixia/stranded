@@ -168,9 +168,9 @@ const RULES: Rule[] = [
     (m, q) => ({ t: 'insertUnit', kind: kindOf(m[2]!), where: 'end', text: q(m[3]) })],
   [rx(`(?:(?:e'|è|sono) )?premess[aeio],? (?:l[ae]|il|i|gli) seguent[ei] (comm[ai]|letter[ae]|numer[oi]|articol[oi]):? ?%Q`),
     (m, q) => ({ t: 'insertUnit', kind: kindOf(m[1]!), where: 'start', text: q(m[2]) })],
-  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,80}?|(?:(?:${O})(?:, | e )?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? ${SOST}(?: ${UNIT})?:? ?%Q`),
+  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,80}?|(?:(?:${O})(?:, | e )?(?:il |la )?)+ ?(?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? ${SOST}(?: ${UNIT})?:? ?%Q`),
     (m, q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'replaceUnit', units: u, text: q(m[2]) } : undefined; }],
-  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,400}?|(?:(?:${O})(?:, | e )?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? (?:e'|sono|è) (abrogat|soppress)[aeio]`),
+  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,400}?|(?:(?:${O})(?:, | e )?(?:il |la )?)+ ?(?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? (?:e'|sono|è) (abrogat|soppress)[aeio]`),
     (m, _q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'repealUnit', units: u, how: /^abr/i.test(m[2]!) ? 'abrogato' : 'soppresso' } : undefined; }],
 ];
 /** Signs of an instruction in text that no rule consumed. */
@@ -239,8 +239,15 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       }
       if (!best) break;
       any = true;
+      // "sono inseriti i seguenti: «5-bis. ...»; «5-ter. ...»": the quotes that follow belong to the same edit.
+      let more: RegExpExecArray | null, used = 0;
+      const tail = rest.slice(best.m.index + best.m[0].length);
+      if (best.op.t === 'insertUnit' || best.op.t === 'replaceUnit')
+        while ((more = new RegExp(`^[\\s;,.]*(?:e )?${QRE}`).exec(tail.slice(used))) && labelOf(q(more[1]))) { best.op = { ...best.op, text: `${best.op.text}\n${q(more[1])}` }; used += more[0].length; }
       const doubts: string[] = m.broken ? ['virgolette non bilanciate'] : [];
       if (new RegExp(QRE).test(best.pre) || UNREAD.test(best.pre)) doubts.push('parte dell\'istruzione non letta');
+      // "il primo e il | secondo periodo": the place was read only from its last item.
+      if (new RegExp(`(?:\\b(?:${O})|\\d|\\b[a-z]\\))(?:,? e | ed )(?:il |la |l'|i |le |lo )?$`, 'i').test(best.pre)) doubts.push('elenco letto solo in parte');
       // The location is what precedes the action, plus what the action itself names.
       const inner = 'units' in best.op || best.op.t === 'insertUnit' ? best.m[0].replace(new RegExp(QRE, 'g'), '') : '';
       const next = cur.flatMap(c => narrow(c, best.pre, cites));
@@ -297,7 +304,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
         }
       }
       cur = after;
-      rest = rest.slice(best.m.index + best.m[0].length);
+      rest = tail.slice(used);
     }
     const whole = /(?:e'|è|sono) abrogat[aeio]/i.test(rest) || ctx.repeal;
     if (!any && !hasKids && whole && !locate(rest).length) {
@@ -321,6 +328,8 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       return cur;
     }
     const quoted = new RegExp(QRE).test(rest);
+    // Text the act quotes and no edit uses: something was ordered and not read.
+    if (any && quoted) for (const e of out) if (e.from.article === art.id && e.from.path === path && !e.doubts.includes('testo tra virgolette non usato')) e.doubts.push('testo tra virgolette non usato');
     if (LOOKS_LIKE_EDIT.test(rest) && quoted && !(hasKids && !any)) {
       out.push({ id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(rest.trim()),
         target: cur[0]!.target, article: cur[0]!.article, path: cur[0]!.path, doubts: ['istruzione non compresa'] });

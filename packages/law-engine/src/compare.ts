@@ -12,6 +12,8 @@ export function canon(a: Article | undefined): string {
     .replace(PLACE, '[$1 ABROGATO]').replace(/\[+(\w+ ABROGATO)\]+/g, '[$1]')
     .replace(/\[PROVVEDIMENTO/g, '[ARTICOLO').replace(/\](?: ?[.;])/g, ']')
     .replace(/\s*"\s*/g, '"')
+    // Spacing: "artistico,i cui" and "dell' Unita'" are how a line was typed, not what the law says.
+    .replace(/([,;:])(?=\p{L})/gu, '$1 ').replace(/(\p{L})' (?=\p{Lu})/gu, "$1'")
     .replace(/\s+/g, ' ').replace(/ ([,;.:)])/g, '$1').replace(/([(«]) /g, '$1').replace(/ »/g, '»').trim();
 }
 

@@ -8,17 +8,15 @@ export const QRE = '\u27e6(\\d+)\u27e7';
 export function mask(src: string): Masked {
   const quotes: string[] = [];
   let out = '', buf = '', depth = 0, broken = false;
-  const guill = src.includes('«');
-  const open = guill ? '«' : src.includes('“') ? '“' : '"';
-  const close = guill ? '»' : src.includes('“') ? '”' : '"';
+  // Acts mix «...» with "..."; whichever opens first at the top level must close.
+  const PAIR: Record<string, string> = { '«': '»', '“': '”', '"': '"' };
+  let open = '', close = '';
   for (let i = 0; i < src.length; i++) {
     const c = src[i]!;
-    if (open === close && c === open) {
-      if (depth) { depth = 0; quotes.push(buf); out += Q(quotes.length - 1); buf = ''; } else depth = 1;
-    } else if (c === open) { if (depth++) buf += c; }
-    else if (c === close && depth) {
-      if (--depth) buf += c; else { quotes.push(buf); out += Q(quotes.length - 1); buf = ''; }
-    } else if (depth) buf += c; else out += c;
+    if (!depth) {
+      if (PAIR[c] && (c !== '"' || src.includes('"', i + 1))) { open = c; close = PAIR[c]!; depth = 1; } else out += c;
+    } else if (c === close && !--depth) { quotes.push(buf); out += Q(quotes.length - 1); buf = ''; }
+    else { if (c === open && open !== close) depth++; buf += c; }
   }
   if (depth) { broken = true; quotes.push(buf); out += Q(quotes.length - 1); }
   return { text: out, quotes: quotes.map(q => q.trim()), broken };

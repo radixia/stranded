@@ -25,6 +25,8 @@ export interface Article {
   raw: string[];
   /** Numbers of Normattiva's update notes, whose inline markers are not law. */
   notes: string[];
+  /** Units that Normattiva's export left out and whose place is not certain. */
+  lost?: string[];
 }
 export interface Act {
   urn: string;

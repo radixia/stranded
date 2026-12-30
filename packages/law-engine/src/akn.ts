@@ -1,8 +1,9 @@
+import { restoreLost, type Host } from './lost.ts';
 import { normNum, buildTree } from './structure.ts';
 import { NUM, node, type Act, type Article } from './model.ts';
 import { all, find, isEl, kid, kids, parseXml, text, type El } from './xml.ts';
 
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+const squash = (s: string) => /\s\s|[^\S ]|^\s|\s$/.test(s) ? s.replace(/\s+/g, ' ').trim() : s;
 const NOTE_START = /^\s*-{5,}\s*$|^\s*AGGIORNAMENTO\s*\(/;
 /** Reading notes that the Gazzetta prints under an article. They are not law. */
 const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
@@ -20,8 +21,9 @@ export function lines(e: El): string[] {
         const parts = text(k).replace(/\r/g, '')
           .split(/\n[ \t\u00a0]*\n+|\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/);
         for (const p of parts) {
-          if (!squash(p) && !pending) continue;
-          out.push(squash(`${pending} ${p}`)); pending = '';
+          const q = squash(p);
+          if (!q && !pending) continue;
+          out.push(pending ? `${pending} ${q}`.trim() : q); pending = '';
         }
       } else { walk(k, pending); pending = ''; }
     }
@@ -78,7 +80,7 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   const m = ART.exec(clean[0] ?? '');
   if (!m) return undefined;
   const first = clean[0]!.slice(m[0].length);
-  const body = [first, ...clean.slice(1)].filter(l => squash(l));
+  const body = [first, ...clean.slice(1)].filter(l => l.trim());
   const h = stripEditorial([heading], true).lines.join(' ');
   const nodes = buildTree(body);
   if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
@@ -90,31 +92,46 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   return { annex, id: normNum(m[1]!), label: m[0].trim(), nodes, raw: h ? [h, ...body] : body, notes };
 }
 
-export function parseAkn(xml: string): Act {
+/** Read a file. With `only`, articles with other numbers are left out: large codes take seconds. */
+export function parseAkn(xml: string, only?: ReadonlySet<string>): Act {
   const act = find(parseXml(xml), 'act') ?? (() => { throw new Error('no <act>'); })();
-  const urn = [...all(act, 'FRBRalias')].find(a => a.attrs.name === 'urn:nir')?.attrs.value ?? '';
+  const alias = all(find(act, 'meta') ?? act, 'FRBRalias');
+  const urn = alias.find(a => a.attrs.name === 'urn:nir')?.attrs.value ?? '';
   const pub = find(act, 'publication');
-  const eli = [...all(act, 'FRBRalias')].find(a => a.attrs.name === 'eli')?.attrs.value ?? '';
+  const eli = alias.find(a => a.attrs.name === 'eli')?.attrs.value ?? '';
   const articles: Article[] = [];
   const body = find(act, 'body');
+  const hosts: Host[] = [];
   if (body) for (const a of all(body, 'article')) {
     const num = squash(text(kid(a, 'num') ?? { name: '', attrs: {}, kids: [] }));
     const head = kid(a, 'heading');
     const rest: El = { ...a, kids: a.kids.filter(k => !isEl(k) || (k.name !== 'num' && k.name !== 'heading')) };
-    const art = article('', [num, ...lines(rest)], head ? text(head) : '');
-    if (art) articles.push(art);
+    hosts.push({ head: head ? text(head) : '', lines: [num, ...lines(rest)] });
   }
+  const docs: { name: string; host: Host }[] = [];
   const att = find(act, 'attachments');
   if (att) for (const d of all(att, 'doc')) {
     const main = kid(d, 'mainBody');
-    if (!main) continue;
-    const annex = squash(d.attrs.name ?? '').replace(/-art\..*$/i, '');
-    const art = article(annex, lines(main));
-    if (art) articles.push(art);
-    else {
-      const c = stripEditorial(lines(main));
-      articles.push({ annex: squash(d.attrs.name ?? 'allegato'), id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: c.notes });
+    if (main) docs.push({ name: squash(d.attrs.name ?? ''), host: { head: '', lines: lines(main) } });
+  }
+  const mods = find(act, 'passiveModifications');
+  if (mods) restoreLost([...hosts, ...docs.map(d => d.host)], [...all(mods, 'textualMod')].filter(m => m.attrs.type === 'insertion' && kid(m, 'destination')?.attrs.href?.startsWith('#ins'))
+    .map(m => text(kid(m, 'new') ?? m)));
+  const skip = (first: string) => { const m = only && ART.exec(first.replace(/^[(\s]+/, '')); return !!m && !only.has(normNum(m[1]!)); };
+  for (const h of hosts) {
+    if (skip(h.lines[0] ?? '')) continue;
+    const art = article('', h.lines, h.head);
+    if (art) { if (h.lost) art.lost = h.lost; articles.push(art); }
+  }
+  for (const { name, host } of docs) {
+    if (skip(host.lines[0] ?? '')) continue;
+    let art = article(name.replace(/-art\..*$/i, ''), host.lines);
+    if (!art) {
+      const c = stripEditorial(host.lines);
+      art = { annex: name || 'allegato', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: c.notes };
     }
+    if (host.lost) art.lost = host.lost;
+    articles.push(art);
   }
   const concl = find(act, 'conclusions');
   const pm = /eli\/id\/(\d{4})\/(\d\d)\/(\d\d)/.exec(eli);

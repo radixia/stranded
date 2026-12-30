@@ -1,8 +1,8 @@
 import type { Edit, Op, Step } from './directives.ts';
-import { clone, node, type Article, type Kind, type Node } from './model.ts';
-import { ART_HEAD, ART_SPLIT } from './novella.ts';
+import { clone, node, type Article, type Node } from './model.ts';
+import { ART_HEAD, ART_SPLIT, artId } from './novella.ts';
 import { closed } from './quotes.ts';
-import { buildTree, normNum } from './structure.ts';
+import { buildTree } from './structure.ts';
 
 export interface Applied { ok: boolean; doubts: string[] }
 const fail = (why: string): Applied => ({ ok: false, doubts: [why] });
@@ -20,18 +20,31 @@ export const GONE = (k: string) => `[${k} ABROGATO]`;
 const GONE_NAME: Record<string, string> = { comma: 'COMMA', letter: 'LETTERA', number: 'NUMERO', sub: 'NUMERO', period: 'PERIODO', article: 'ARTICOLO', rubric: 'RUBRICA' };
 
 const ABBR = /(?:\b(?:n|nn|art|artt|lett|co|c|p|pag|cfr|ss|s|d|l|lgs|r|cod|proc|civ|pen|num|cpv|S\.p|a|Sig|dott|prof|ecc|es|all|cit|sez|reg|G|U)|\b[A-Z])\.$/;
-/** Split into sentences, keeping offsets. */
-export function periods(t: string): [number, number][] {
-  const out: [number, number][] = [];
+/** "dell'allegato I. Se ...": the capital names a unit and the full stop closes the sentence. */
+const NAMED = /\b(?:allegat[oi]|titol[oi]|cap[oi]|part[ei]|sezion[ei]|tabell[ae]|livello|fascia|categori[ae]|class[ei]|grupp[oi]|punto|lettera|colonna|quadro) [A-Z]{1,4}\.$/i;
+/** Split into sentences, keeping offsets. `unsure` lists stops that may belong to an abbreviation. */
+export function sentences(t: string): { spans: [number, number][]; unsure: number[] } {
+  const spans: [number, number][] = [], unsure: number[] = [];
   let from = 0;
   for (const m of t.matchAll(/[.](?=["»)]*\s+["«(]*[A-ZÈÀ\[])/g)) {
-    const end = m.index + 1;
-    if (ABBR.test(t.slice(0, end)) && !/\)\.$/.test(t.slice(0, end))) continue;
+    const end = m.index + 1, before = t.slice(0, end);
+    if (ABBR.test(before) && !/\)\.$/.test(before) && !NAMED.test(before)) {
+      // "S.p.A. Fermo quanto ...": it may close the sentence too. "n. A" or "G. Rossi" cannot.
+      if (/(?:\b[A-Za-z]\.){2,}$|\becc\.$/.test(before) && /^\s+(?:[A-ZÈÀ][a-zà-ù']+|E' )/.test(t.slice(end))) unsure.push(end);
+      continue;
+    }
     let e = end; while (/["»)]/.test(t[e] ?? '')) e++;
-    out.push([from, e]); from = e; while (t[from] === ' ') from++;
+    spans.push([from, e]); from = e; while (t[from] === ' ') from++;
   }
-  if (from < t.length) out.push([from, t.length]);
-  return out;
+  if (from < t.length) spans.push([from, t.length]);
+  return { spans, unsure };
+}
+export const periods = (t: string) => sentences(t).spans;
+/** The sentence count could be off by one before the place named. */
+const UNSURE = 'un\'abbreviazione potrebbe chiudere un periodo: conteggio dei periodi incerto';
+function unsureAt(t: string, num: string): boolean {
+  const { spans, unsure } = sentences(t), r = pick(spans, num);
+  return !!r && unsure.some(u => num[1] === '-' ? u > r[0] : u < r[1]);
 }
 
 const pick = <T>(xs: T[], num: string): T | undefined => {
@@ -119,12 +132,21 @@ function addAtEnd(t: string, add: string): string {
   return tidy(`${t.slice(0, m.index)} ${add}`.replace(/[.;:,]\s*$/, '') + end);
 }
 
-function units(text: string, kind: Kind): Node[] {
-  const ls = text.split('\n').flatMap(l => l.split(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/));
-  const ns = buildTree(ls);
-  const flatKind = (n: Node): Node[] => n.kind === kind ? [n] : [n];
-  return ns.flatMap(flatKind);
+/** Break quoted text into units: at line ends, and where a label follows a stop on the same line. */
+export function unitLines(text: string): string[] {
+  return text.split('\n').flatMap(l => {
+    const out: string[] = [];
+    let from = 0;
+    for (const m of l.matchAll(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/g)) {
+      // "della legge n. 104. La stessa": a number after an abbreviation is not a label.
+      if (ABBR.test(l.slice(from, m.index)) && !/\)\.$/.test(l.slice(from, m.index))) continue;
+      out.push(l.slice(from, m.index)); from = m.index + m[0].length;
+    }
+    out.push(l.slice(from));
+    return out;
+  });
 }
+const units = (text: string): Node[] => buildTree(unitLines(text));
 
 export function applyOp(a: Article, path: Step[], op: Op): Applied {
   const spot = resolve(a, path);
@@ -141,6 +163,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         let at = hits(fold(t), fold(want));
         if (spot.period) {
           const r = pick(periods(t), spot.period);
+          if (at.length && unsureAt(t, spot.period)) doubts.push(UNSURE);
           at = r ? at.filter(i => i >= r[0] && i < r[1]) : [];
         }
         if (at.length) found.push({ p, at });
@@ -152,7 +175,11 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       for (const f of found) {
         for (const i of [...f.at].reverse()) {
           if (!every && (f !== found[0] || i !== f.at[0])) continue;
-          f.p.set(tidy(change(f.p.get(), i)));
+          const old = f.p.get(), stop = /[.;:]$/.exec(old)?.[0];
+          let now = tidy(change(old, i));
+          // Words put after "... delle AA.SS.LL." at the very end leave the unit without its stop.
+          if (stop && now && !/[.;:,]["»)]*$/.test(now)) now += stop;
+          f.p.set(now);
         }
         if (!every) break;
       }
@@ -204,6 +231,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       if (spot.period) {
         const r = pick(periods(last.text), spot.period);
         if (!r) return fail('periodo non trovato');
+        if (unsureAt(last.text, spot.period)) doubts.push(UNSURE);
         last.text = tidy(`${last.text.slice(0, r[0])}${join(last.text.slice(r[0], r[1]))} ${last.text.slice(r[1])}`);
       } else last[field] = join(last[field]);
       return { ok: true, doubts };
@@ -216,6 +244,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
           if (p.length > 1 && !spot.alinea) doubts.push('periodo in un comma con elenco');
           const t = p[0]?.get() ?? '', r = pick(periods(t), u.num);
           if (!r) return fail('periodo non trovato');
+          if (unsureAt(t, u.num)) doubts.push(UNSURE);
           const mid = op.t === 'replaceUnit' ? (u === op.units[0] ? hideBreaks(squash(closed(op.text))) : '') : GONE('PERIODO');
           p[0]!.set(tidy(`${t.slice(0, r[0])}${mid} ${t.slice(r[1])}`));
         }
@@ -229,7 +258,9 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       if (kind === 'rubric') {
         const r = a.nodes.find(n => n.kind === 'rubric');
         if (!r || op.t !== 'replaceUnit') return fail('rubrica non trovata');
-        const t = squash(op.text);
+        // Consolidated acts print the source of a rule after its heading; a new heading leaves it.
+        const source = /\S\s*(\((?:legge|decreto|regio|testo unico|r\.|d\.)[^]*\))$/i.exec(r.text)?.[1] ?? '';
+        const t = squash(`${op.text}${source && !/\(/.test(op.text) ? ` ${source}` : ''}`);
         r.text = /^\(.*\)\.?$/.test(r.text) && !/^\(/.test(t) ? `(${t})${r.text.endsWith('.') && !t.endsWith('.') ? '.' : ''}` : t;
         return { ok: true, doubts };
       }
@@ -243,7 +274,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         for (const { n } of found) { n.text = GONE(GONE_NAME[n.kind]!); n.kids = []; n.tail = ''; }
         return { ok: true, doubts };
       }
-      const fresh = units(closed(op.text), found[0]!.n.kind);
+      const fresh = units(closed(op.text));
       if (fresh.length === 0) return fail('testo sostitutivo vuoto');
       const first = found[0]!;
       if (first.n.label && !fresh[0]!.label) {
@@ -260,12 +291,13 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         const p = pieces(spot.nodes, spot.alinea)[0]; if (!p) return fail('comma non trovato');
         const t = p.get(), r = op.anchor ? pick(periods(t), op.anchor.num) : undefined;
         if (!r) return fail('periodo non trovato');
+        if (unsureAt(t, op.anchor!.num)) doubts.push(UNSURE);
         const cut = op.where === 'after' ? r[1] : r[0];
         const add = hideBreaks(squash(closed(op.text)));
         p.set(tidy(op.where === 'after' ? `${t.slice(0, cut)}${JOIN} ${add} ${t.slice(cut)}` : `${t.slice(0, cut)}${add}${JOIN} ${t.slice(cut)}`));
         return { ok: true, doubts };
       }
-      const fresh = units(closed(op.text), 'comma');
+      const fresh = units(closed(op.text));
       if (!fresh.length) return fail('testo da inserire vuoto');
       let list: Node[], at: number;
       if (op.anchor) {
@@ -285,18 +317,32 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
 }
 
 const HEAD = new RegExp(`^\\s*"?${ART_HEAD}\\s*`, 'i');
+/** Heading of an article, "(Titolo). - " or "- (Titolo)" or "Titolo. - ", and what follows it. */
+function heading(body: string): { h: string; rest: string; doubt?: string } {
+  const lead = /^[\s.–-]*/.exec(body)![0].length, t = body.slice(lead);
+  const after = (i: number) => t.slice(i).replace(/^[\s.–-]+/, '');
+  if (t[0] === '(') {
+    let depth = 0;
+    for (let i = 0; i < t.length && i < 1500; i++) {
+      if (t[i] === '(') depth++;
+      // "lettera a)" inside a heading closes nothing.
+      else if (t[i] === ')' && !(/[\s(](?:[a-z]{1,2}(?:-\w+)?|\d+)$/.test(t.slice(0, i)) && depth === 1 && /^\)[^\n]*?\)\.?\s*(?:[-–]|1\.|\n)/.test(t.slice(i))) && !--depth)
+        return { h: t.slice(0, i + 1), rest: after(i + 1) };
+    }
+    const m = /[.]?\s*[-–]\s*(?=1\.\s)|\s*\n/.exec(t);
+    if (m) return { h: t.slice(0, m.index), rest: after(m.index), doubt: 'parentesi della rubrica non chiusa' };
+  }
+  const m = /^([^\n]{3,250}?)\.?\s*[-–]\s*(?=1\.\s)/.exec(t);
+  return m && !/^\d/.test(t) ? { h: m[1]!, rest: after(m[0].length) } : { h: '', rest: t };
+}
 /** Read whole articles out of quoted text ("Art. 5-bis. (Titolo). - 1. ..."). */
-export function readArticles(text: string, annex: string): Article[] {
+export function readArticles(text: string, annex: string): (Article & { doubt?: string })[] {
   const parts = text.split(ART_SPLIT).filter(p => HEAD.test(p));
   return parts.map(p => {
-    const m = HEAD.exec(p)!;
-    const body = p.slice(m[0].length);
-    const h = /^\s*(\((?:[^()]|\([^()]*\))*\)\.?)\s*(?:[-–.]+\s*)*/.exec(body);
-    const rest = (h ? body.slice(h[0].length) : body.replace(/^\s*[-–]\s*/, ''));
-    const ls = rest.split('\n').flatMap(l => l.split(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?\))\s)/));
-    const nodes = buildTree(ls);
-    if (h) nodes.unshift(node('rubric', '', '', squash(h[1]!).replace(/\)\.$/, ')')));
-    return { annex, id: normNum(m[1]!), label: `Art. ${m[1]}.`, nodes, raw: ls, notes: [] };
+    const m = HEAD.exec(p)!, { h, rest, doubt } = heading(p.slice(m[0].length));
+    const ls = unitLines(rest), nodes = buildTree(ls);
+    if (h) nodes.unshift(node('rubric', '', '', squash(h)));
+    return { annex, id: artId(m[1]!), label: `Art. ${m[1]}.`, nodes, raw: ls, notes: [], ...(doubt ? { doubt } : {}) };
   });
 }
 
@@ -306,6 +352,7 @@ export interface ArticleResult { article?: Article; repealed?: boolean; edits: {
 export function applyAll(before: Article | undefined, edits: Edit[]): ArticleResult {
   let cur = before ? clone(before) : undefined, repealed = false;
   const log: ArticleResult['edits'] = [];
+  const lost = before?.lost?.map(l => `testo di partenza incompleto su Normattiva: manca «${l}»`) ?? [];
   for (const e of edits) {
     let r: Applied;
     const op = e.op;
@@ -313,7 +360,11 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     else if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
       const arts = readArticles(closed(op.text), e.target?.annex ?? '');
       const mine = arts.find(x => x.id === e.article);
-      if (mine) { cur = mine; r = { ok: true, doubts: [] }; } else r = fail('articolo non leggibile nel testo nuovo');
+      if (mine) {
+        const there = cur && !/^\W*ARTICOLO (?:ABROG|SOPPR)/.test(cur.raw.join(' '));
+        r = { ok: true, doubts: [...(mine.doubt ? [mine.doubt] : []), ...(op.t === 'insertUnit' && there ? ['l\'articolo da inserire esiste gia\''] : [])] };
+        cur = mine;
+      } else r = fail('articolo non leggibile nel testo nuovo');
     } else if (op.t === 'repealUnit' && op.units[0]!.kind === 'article') {
       if (cur) { cur.nodes = [node('comma', '', '', GONE('ARTICOLO'))]; repealed = true; r = { ok: true, doubts: [] }; }
       else r = fail('articolo da abrogare non trovato');
@@ -322,7 +373,7 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
       else r = fail('articolo da abrogare non trovato');
     } else if (!cur) r = fail('articolo da modificare non trovato');
     else r = applyOp(cur, e.path, op);
-    log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts])] });
+    log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts, ...lost])] });
   }
   const clean = (n: Node) => { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; n.kids.forEach(clean); };
   cur?.nodes.forEach(clean);

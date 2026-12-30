@@ -1,0 +1,129 @@
+import { LATIN } from './model.ts';
+import { normNum } from './structure.ts';
+
+/**
+ * Normattiva's export forgets units. In the version that first shows a letter
+ * inserted whole, the text of the law often lacks it: the letter stands only in
+ * the file's own list of insertions, "((d-bis) ...))". The next version has it back.
+ * The list and the "((" marks in the text run in the same order, so a forgotten
+ * unit is known to lie between two marks, and its label says where it fits.
+ */
+/** One article: its number, its heading, then its lines. */
+export interface Host { head: string; lines: string[]; lost?: string[] }
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** What an insertion says, up to its closing mark. */
+const key = (s: string) => { const e = s.indexOf('))', 2); return (e < 0 ? s : s.slice(0, e)).replace(/[\s()]+/g, '').slice(0, 40); };
+const bare = (s: string) => s.replace(/[\s()]+/g, '');
+
+/** Pairs of equal items in two lists, in order: first those unique in both, then greedily between them. */
+function align(a: string[], b: string[]): number[] {
+  const once = (xs: string[]) => { const m = new Map<string, number>(); xs.forEach((x, i) => m.set(x, m.has(x) ? -1 : i)); return m; };
+  const ua = once(a), ub = once(b);
+  const pairs = a.map((x, i) => [i, x && ua.get(x) === i ? ub.get(x) ?? -1 : -1] as const).filter(p => p[1] >= 0);
+  // Longest increasing run, so one displaced item cannot throw off the rest.
+  const tails: number[] = [], back = pairs.map(() => -1);
+  pairs.forEach(([, j], n) => {
+    let lo = 0, hi = tails.length;
+    while (lo < hi) { const mid = lo + hi >> 1; if (pairs[tails[mid]!]![1] < j) lo = mid + 1; else hi = mid; }
+    if (lo) back[n] = tails[lo - 1]!;
+    tails[lo] = n;
+  });
+  const out = a.map(() => -1);
+  for (let n = tails[tails.length - 1] ?? -1; n >= 0; n = back[n]!) out[pairs[n]![0]] = pairs[n]![1];
+  let from = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (out[i]! >= 0) { from = out[i]! + 1; continue; }
+    let next = i; while (next < a.length && out[next]! < 0) next++;
+    const j = a[i] ? b.indexOf(a[i]!, from) : -1;
+    if (j >= 0 && j < (next < a.length ? out[next]! : b.length)) { out[i] = j; from = j + 1; }
+  }
+  return out;
+}
+const SUFFIX = LATIN.split('|');
+const LETTER = new RegExp(`^[(\\s]*([a-z]{1,2})(?:-(${LATIN}))?(?:\\.(\\d+))?\\)`, 'i');
+const COMMA = new RegExp(`^[(\\s]*(\\d+)(?:-(${LATIN}))?(?:\\.(\\d+))?\\s*\\.\\s*(?=\\D|$)`, 'i');
+const ORDER = ['', 'bis', 'ter', 'quater', 'quinquies', 'sexies', 'septies', 'octies', 'novies', 'decies', 'undecies', 'duodecies', 'terdecies', 'quaterdecies', 'quinquiesdecies', 'sexiesdecies', 'septiesdecies', 'octiesdecies', 'noviesdecies', 'vicies'];
+const ALIAS: Record<string, string> = { nonies: 'novies', quindecies: 'quinquiesdecies', sexdecies: 'sexiesdecies', septdecies: 'septiesdecies', octodecies: 'octiesdecies', novodecies: 'noviesdecies' };
+type Rank = [number, number, number];
+const suffix = (s: string | undefined) => { const w = (s ?? '').toLowerCase(), i = ORDER.indexOf(ALIAS[w] ?? w); return i >= 0 ? i : 100 + SUFFIX.indexOf(w); };
+const letters = (s: string) => [...s.toLowerCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 96, 0);
+function rank(line: string, kind: 'letter' | 'comma'): Rank | undefined {
+  const m = (kind === 'letter' ? LETTER : COMMA).exec(line);
+  if (!m) return undefined;
+  // "ii)" and "zz)" repeat one letter; both forms sort after "z".
+  return [kind === 'letter' ? letters(m[1]!) : +m[1]!, suffix(m[2]), +(m[3] ?? 0)];
+}
+const cmp = (a: Rank, b: Rank) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+/** "d-bis" follows "d"; "e" follows "d" or "d-bis"; "l" follows "i". */
+function follows(p: Rank, n: Rank): boolean {
+  if (cmp(p, n) >= 0) return false;
+  if (p[0] === n[0]) return n[1] === p[1] ? n[2] > 0 : n[1] === p[1] + 1 || n[2] > 0;
+  if (n[1] || n[2]) return false;
+  return n[0] === p[0] + 1 || p[0] === 9 && n[0] === 12 || p[0] === 22 && n[0] === 26 || p[0] === 26 && (n[0] === 27 || n[0] % 27 === 0);
+}
+
+/** Places where a unit with this label fits, as line numbers to insert before. */
+function places(lines: string[], text: string, from: number, to: number): number[] {
+  const kind = LETTER.test(text) ? 'letter' : COMMA.test(text) ? 'comma' : undefined;
+  const me = kind && rank(text, kind);
+  if (!kind || !me) return [];
+  const out: number[] = [];
+  let prev: Rank | undefined, open = false;
+  const stop = (i: number, next: Rank | undefined) => {
+    // Line i ends the previous unit: the new one goes here if it fits between the two.
+    if (i <= from || i > to) return;
+    const first = me[0] === 1 && !me[1] && !me[2];
+    if (prev ? follows(prev, me) && (!next || cmp(me, next) < 0) : open && first && (!next || cmp(me, next) < 0)) out.push(i);
+  };
+  for (let i = 1; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (/-{5,}|AGGIORNAMENTO/.test(l)) { stop(i, undefined); return out; }
+    if (kind === 'letter' && COMMA.test(l) && !LETTER.test(l)) { stop(i, undefined); prev = undefined; open = /:\W*$/.test(l); continue; }
+    const r = rank(l, kind);
+    if (r) { stop(i, r); prev = r; }
+    else if (!prev && /:\W*$/.test(l)) open = true;
+  }
+  stop(lines.length, undefined);
+  return out;
+}
+
+export const lostLog: { id: string; text: string }[] = [];
+/** Put forgotten units back where they fit; name those that cannot be placed. */
+export function restoreLost(hosts: Host[], insertions: string[]): void {
+  const marks: { host: number; line: number; key: string }[] = [];
+  const origin = hosts.map(h => h.lines.map((_, i) => i));
+  hosts.forEach((h, host) => [`${h.head} ${h.lines[0] ?? ''}`, ...h.lines.slice(1)].forEach((l, line) => {
+    for (let i = l.indexOf('(('); i >= 0; i = l.indexOf('((', i + 2)) marks.push({ host, line, key: key(l.slice(i) + (h.lines.slice(line + 1, line + 6).join(''))) });
+  }));
+  const pair = align(insertions.map(key), marks.map(m => m.key));
+  const pending: { text: string; after: { host: number; line: number }; next: number }[] = [];
+  let last = { host: 0, line: 0 };
+  insertions.forEach((text, i) => {
+    if (pair[i]! >= 0) last = marks[pair[i]!]!;
+    // Without a label nothing says where the words go.
+    else if (LETTER.test(text) || COMMA.test(text)) pending.push({ text, after: last, next: pair.slice(i + 1).find(j => j >= 0) ?? marks.length });
+  });
+  for (const p of pending) {
+    const end = marks[p.next] ?? { host: hosts.length - 1, line: Infinity };
+    const spots: { host: number; at: number }[] = [];
+    // Marked differently, not forgotten.
+    const says = bare(p.text).slice(0, 60);
+    if (hosts.slice(p.after.host, end.host + 1).some(h => bare(h.lines.join('')).includes(says))) continue;
+    for (let h = p.after.host; h <= end.host && h < hosts.length; h++) {
+      const from = h === p.after.host ? p.after.line : 0, to = h === end.host ? end.line : Infinity;
+      // Units already put back count as neighbours of the next one.
+      const now = (x: number) => x === Infinity ? x : origin[h]!.indexOf(x);
+      const lines = hosts[h]!.lines;
+      for (const s of places(lines, p.text, now(from), now(to))) spots.push({ host: h, at: s });
+    }
+    if (spots.length === 1) {
+      const { host, at: i } = spots[0]!, h = hosts[host]!;
+      const own = p.text.split(/\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)))/).map(squash).filter(Boolean);
+      lostLog.push({ id: normNum(/\d+(?:[ -]\w+)?(?:\.\d+)?/.exec(h.lines[0] ?? '')?.[0] ?? ''), text: own[0]! });
+      h.lines.splice(i, 0, ...own);
+      origin[host]!.splice(i, 0, ...own.map(() => -1));
+    } else if (end.host === p.after.host || spots.length) {
+      for (const h of new Set(spots.length ? spots.map(s => s.host) : [p.after.host])) (hosts[h]!.lost ??= []).push(squash(p.text).slice(0, 60));
+    }
+  }
+}

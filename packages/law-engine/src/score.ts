@@ -61,11 +61,13 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
   const { act, start, groups } = plan(await n.original(key), key.gu);
   const units: Unit[] = [];
   const cache = new Map<string, Act | 'missing' | 'later'>();
+  const ids = new Map<string, Set<string>>();
+  for (const g of groups) (ids.get(g.urn) ?? ids.set(g.urn, new Set()).get(g.urn)!).add(g.id);
   const load = async (urn: string, date: string) => {
     const k = `${urn}@${date}`;
     if (!cache.has(k)) {
       let v: Act | 'missing' | 'later';
-      try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
+      try { v = parseAkn(await n.akn(await n.resolve(urn), date), ids.get(urn)); } catch (e) {
         if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
       }
       cache.set(k, v);
