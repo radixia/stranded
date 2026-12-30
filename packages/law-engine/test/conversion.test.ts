@@ -56,6 +56,8 @@ test('another act\'s change is replayed on other commas and refused on the same 
   const own = art('4', ['1. Uno.', '2. Due.']), now = art('4', ['1. Uno.', '2. Due bis.', '3. Tre.']);
   assert.equal(canon(replay(own, now, art('4', ['1. Uno nuovo.', '2. Due.']))), '1. Uno nuovo. 2. Due bis. 3. Tre.');
   assert.equal(replay(own, now, art('4', ['1. Uno.', '2. Due nuovo.'])), undefined);
+  // The editors dropped a full stop on the decree-law's day: it stays dropped.
+  assert.equal(canon(replay(own, art('4', ['1. Uno', '2. Due']), art('4', ['1. Uno.', '2. Due nuovo.']), art('4', ['1. Uno', '2. Due']))), '1. Uno 2. Due nuovo.');
 });
 test('new articles are placed when the annex speaks of chapters', () => {
   const r = run("Nel capo I, all'articolo 2 e' premesso il seguente: «Art. 1-bis (Moli). - 1. I moli sono puliti».", "Dopo il capo I sono inseriti i seguenti: «CAPO I-bis SCOGLI Art. 3-bis (Scogli). - 1. Gli scogli sono segnati».");

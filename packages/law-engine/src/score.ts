@@ -199,6 +199,7 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
   return { act: act.urn, start, units, left };
 }
 
+const bare = (a: Article | undefined) => canon(a).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const effect = (e: Edit, base: string) => e.effective && e.effective > base ? e.effective : base;
 /** Texts that scoring a conversion needs, and the acts whose edits it undoes. */
 async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: Start, load: Load) {
@@ -296,7 +297,8 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
         // Compare with what the undone edits alone would have left, then with the official text of their day.
         const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id), alone = applyAll(from, t.undo.map(x => x.e)).article;
         if (canon(alone) !== canon(now)) {
-          const again = now && mine && (alone && replay(alone, now, mine) || as && replay(as, now, mine));
+          const again = now && mine && alone && replay(alone, now, mine, as);
+          if (as && bare(alone) !== bare(as)) doubts.push('il testo del decreto-legge applicato dal motore non era quello ufficiale');
           if (again) mine = again; else doubts.push('articolo modificato da un altro atto prima della conversione');
         }
       } else { const r = applyAll(from, t.now); log = r.edits; doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article; }

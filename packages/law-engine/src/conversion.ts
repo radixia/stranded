@@ -416,15 +416,17 @@ const parts = (a: Article) => {
 /**
  * Replay another act's changes. `own` is the article as this decree-law left it,
  * `now` the same article later, `mine` the article with the converted edits.
- * Works comma by comma; two changes to one comma cannot be replayed.
+ * `seen` is the official article on the decree-law's day, which may differ from
+ * `own` in what the editors touched. Works comma by comma; two changes to one
+ * comma cannot be replayed.
  */
-export function replay(own: Article, now: Article, mine: Article): Article | undefined {
-  const o = parts(own), n = parts(now), m = parts(mine), t = (x: typeof o, k: string) => x.find(p => p.key === k)?.text;
+export function replay(own: Article, now: Article, mine: Article, seen: Article = own): Article | undefined {
+  const o = parts(own), n = parts(now), m = parts(mine), s = parts(seen), t = (x: typeof o, k: string) => x.find(p => p.key === k)?.text;
   const out: Node[] = [];
   const order = [...n.map(p => p.key)];
   for (const [i, p] of m.entries()) if (!order.includes(p.key)) { const prev = i ? order.indexOf(m[i - 1]!.key) : -1; order.splice(prev + 1, 0, p.key); }
   for (const k of order) {
-    const a = t(o, k), b = t(n, k), c = t(m, k), src = a === b ? m : a === c || b === c ? n : undefined;
+    const a = t(o, k), b = t(n, k), c = t(m, k), src = a === c || b === c ? n : a === b || b === t(s, k) ? m : undefined;
     if (!src) return undefined;
     const x = src.find(p => p.key === k); if (x) out.push(clone(x.n));
   }

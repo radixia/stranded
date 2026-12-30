@@ -11,6 +11,8 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
  * Instructions count sentences and paragraphs as they stood before the act.
  * JOIN hides the sentence breaks of new text, so "il sesto periodo" still means the old sixth.
  */
+/** The editors copy new commas and articles as printed: 131 of 171 without a closing full stop stay so. */
+const asPrinted = (s: string, kind: string) => kind === 'comma' ? s : closed(s);
 const hideBreaks = (s: string) => s.replace(/([.]["»)]*) (?=["«(]*[A-ZÈÀ\[])/g, `$1${JOIN} `);
 const tidy = (s: string) => squash(s).replace(/ ([,;.:)»])/g, '$1').replace(/([(«]) /g, '$1');
 
@@ -248,7 +250,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         for (const { n } of found) { n.text = GONE(GONE_NAME[n.kind]!); n.kids = []; n.tail = ''; }
         return { ok: true, doubts };
       }
-      const fresh = units(closed(op.text), found[0]!.n.kind);
+      const fresh = units(asPrinted(op.text, found[0]!.n.kind), found[0]!.n.kind);
       if (fresh.length === 0) return fail('testo sostitutivo vuoto');
       const first = found[0]!;
       if (first.n.label && !fresh[0]!.label) {
@@ -270,7 +272,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         p.set(tidy(op.where === 'after' ? `${t.slice(0, cut)}${JOIN} ${add} ${t.slice(cut)}` : `${t.slice(0, cut)}${add}${JOIN} ${t.slice(cut)}`));
         return { ok: true, doubts };
       }
-      const fresh = units(closed(op.text), 'comma');
+      const fresh = units(asPrinted(op.text, op.kind), 'comma');
       if (!fresh.length) return fail('testo da inserire vuoto');
       let list: Node[], at: number;
       if (op.anchor) {
@@ -321,7 +323,7 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     const op = e.op;
     if (!op) r = fail(e.doubts[0] ?? 'istruzione non compresa');
     else if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
-      const arts = readArticles(closed(op.text), e.target?.annex ?? '');
+      const arts = readArticles(op.text, e.target?.annex ?? '');
       const mine = arts.find(x => x.id === e.article);
       if (mine) { cur = mine; r = { ok: true, doubts: [] }; } else r = fail('articolo non leggibile nel testo nuovo');
     } else if (op.t === 'repealUnit' && op.units[0]!.kind === 'article') {
