@@ -87,7 +87,7 @@ export function findAnnex(all: Article[], key: string, inner: Slot[] = [], alone
 const words = (s: string) => s.toUpperCase().replace(/[’`]/g, "'").replace(/\bPER L'ATTUAZIONE\b/g, 'DI ATTUAZIONE').replace(/[^A-Z0-9]+/g, ' ').trim();
 /** Whether a named collection of articles ("codice civile", "allegato 1") is this document. */
 export function sameBook(want: string, name: string): boolean {
-  if (isAnnexKey(want)) { const s = segments(name); return want.split('/').every(w => s.includes(w)); }
+  if (isAnnexKey(want)) { const s = segments(name); return want.split('/').every(w => s.includes(w) || !isDoc(w) && s.every(isDoc)); }
   return words(name).startsWith(words(want));
 }
 /**

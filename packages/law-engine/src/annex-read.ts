@@ -90,6 +90,8 @@ export function join(base: Spot, found: Loc[], t: string): Spot {
     const link = t.slice(prev.end, f.at), wide = f.kind === 'part' || f.kind === 'section' || f.kind === 'title';
     const up = /(?:^|[ ,)])(?:del|della|dello|dell'|dei|degli|delle|nel|nell'|nella) ?(?:(?:medesim|citat|predett|stess)[oa] )?$/.test(link) && RANK[f.kind] < 6 && (RANK[f.kind] < RANK[prev.kind] || wide && link.length < 24)
       || /^\)? (?:al|alla|all'|allo) ?$/.test(link) && RANK[f.kind] < 6
+      // "il quadro X della tabella 2": the table is the annex, the other a part of it.
+      || f.kind === 'doc' && prev.kind === 'doc' && INSIDE.test(prev.word) && f.word !== prev.word && /^ (?:del|della|dell') ?$/.test(link)
       || /^\)?, ?$/.test(link) && wide && prev.kind !== 'doc' && prev.kind !== 'article' && RANK[f.kind] < RANK[prev.kind];
     if (!up) { chain.push(f); return; }
     let j = chain.indexOf(prev);
@@ -130,13 +132,16 @@ const mine = () => rules ??= [
 const DOCREF = `(?:${DOCS})`;
 const DAL = `(?:da|dal|dalla|dallo|dall'|dagli|dalle|dai|con|con la|con l'|con il)`;
 const OWN = rx(`(?:l'|la |il |lo |gli |le |i )?(?:${DOCREF})([^\u27e6;]{0,260}?),? (?:e'|è|sono)(?: integralmente| interamente|, [^,;]{0,40},)? sostituit[aeio],? (?:integralmente )?${DAL} ?(?:quell[aoie] |corrispondent[ei] )?([^\u27e6;]{0,60}?(?:${DOCREF})[^\u27e6;.]{0,120}?(?:present[ei]|anness[aoie]\\b|allegat[aoie]\\b|di cui all'[Aa]llegato (?:${AID}))[^\u27e6;.]{0,40})`);
-const NEW = rx(`(?:dopo (?:l'|la |il )(${DOCREF}) ?(?:n\\. ?)?(${AID})?[^\u27e6;]{0,200}?)?,? ?(?:e'|è|sono) (?:aggiunt|inserit)[aeio],?(?: in fine,?)? (?:l'|la |il |i |gli |le )?(?:seguente )?(${DOCREF}) (?:n\\. ?)?(${AID})[^\u27e6;.]{0,30}?(?:di cui|riportat[ao]|contenut[ao]|previst[ao]|allegat[ao]|anness[ao])[^\u27e6;.]{0,20}?(?:all'|alla |nell'|nella |al |nel )(${DOCREF})(?: (?:n\\. ?)?(${AID}))?`);
+const NEW = rx(`(?:dopo (?:l'|la |il )(${DOCREF}) ?(?:n\\. ?)?(${AID})?[^\u27e6;]{0,200}?)?,? ?(?:e'|è|sono) (?:aggiunt|inserit)[aeio],?(?: in fine,?)? (?:l'|la |il |i |gli |le )?(?:seguente )?(${DOCREF}) (?:n\\. ?)?(${AID})[^\u27e6;.]{0,30}?(?:di cui|riportat[ao]|contenut[ao]|previst[ao]|allegat[ao]|anness[ao])[^\u27e6;.]{0,20}?(?:all' ?|alla |nell'|nella |al |nel )(${DOCREF})(?: (?:n\\. ?)?(${AID}))?`);
+const NEWS = rx(`sono (?:aggiunt|inserit)[aei],?(?: in fine,?)? (?:le |i |gli )?(?:seguenti )?(${DOCREF}) (${LIST(`${AID}(?!\\w)`)}),? (?:di cui|riportat[aei]|contenut[aei]|allegat[aei]|anness[aei]) (?:agli |alle |ai |negli |nelle )(${DOCREF}) (${LIST(`${AID}(?!\\w)`)})`);
 const NEWQ = rx(`(?:dopo (?:l'|la |il )(${DOCREF}) ?(?:n\\. ?)?(${AID})?[^\u27e6;]{0,200}?),? ?(?:e'|è|sono) (?:aggiunt|inserit)[aeio],? (?:il|la|l'|i|le) ?seguent[ei](?: ${DOCREF})?:? ?%Q`);
 const QUOTED = rx(`(?:l'|la |il )?(${DOCREF})[^\u27e6;]{0,260}?,? ${VERB}sostituit[aeio],? (?:dal|dalla|dai|dalle)l?a?(?: seguent[ei])?:? ?%Q`);
 const DROP = new RegExp(`(?:l'|la |il |gli |le |i )?(?:${DOCREF})[^\u27e6;]{0,260}? ${VERB}(?:abrogat|soppress)[aeio]`, 'i');
 
 /** A text that names what the items under it change. An act cited in any other text is only a reference. */
 const HEADER = /(?:modific|integrazion|variazion|abrogat|soppress|sostituit|inserit|aggiunt)[^.]*:?\s*$|^(?:all'|allo |alla |alle |agli |al |ai |nel|l'|la |il |le |i ).{0,400}:\s*$/i;
+
+const CHANGED = /(?:e'|è|sono)(?: \w+mente| altresi'|,[^,]{0,60},)? (?:incrementat|aumentat|ridott|rideterminat|ridefinit|adeguat|aggiornat|modificat|integrat|sostituit|inserit|aggiunt|soppress)[aeio](?!\w)/i;
 
 interface Ctx { target?: ActRef; spot: Spot; repeal?: 'abrogato' | 'soppresso'; effective?: string }
 /** Where the reader found an annex: the instruction, and the edits it gives. */
@@ -167,6 +172,7 @@ export function ownAnnex(act: Act, names: string, wanted = ''): { raw?: string[]
   if (open) {
     const inside = body.slice(open.index + open[0].length), end = Math.max(inside.lastIndexOf('»'), inside.lastIndexOf('”'), open[0][0] === '"' ? inside.lastIndexOf('"') : -1);
     if (end < 0) doubts.push('virgolette del nuovo allegato non chiuse');
+    if (end >= 0 && /^\s*\.\s*$/.test(inside.slice(end + 1)) && !/[.;:]\s*$/.test(inside.slice(0, end))) doubts.push('punto finale fuori dalle virgolette: non e\' certo che sia dell\'allegato');
     // Text after the last closing mark belongs to the annex too: the mark closes something else, or is out of place.
     const out = end >= 0 && inside.slice(end + 1).replace(/[\s.;»”"]/g, '').length > 3;
     if (out) doubts.push('virgolette del nuovo allegato chiuse prima della fine');
@@ -256,6 +262,15 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
       push(path, said(), c, g.raw && { t: 'setAnnex', raw: g.raw }, g.doubts, { outer: c.spot.outer, doc: `${docWord(x[3]!)}-${normId(x[4]!)}`, inner: [] });
       return true;
     }
+    if ((x = exec(NEWS))) {
+      const c = at(/sono (?:aggiunt|inserit)/i), names = cut(x[2]!), from = cut(x[4]!);
+      if (names.length < 2 || names.length !== from.length || c.spot.inner.length || self(c)) return false;
+      names.forEach((d, i) => {
+        const g = own(`${x![3]} ${from[i]}`, `${docWord(x![1]!)}-${normId(d)}`);
+        push(path, said(), c, g.raw && { t: 'setAnnex', raw: g.raw }, g.doubts, { outer: c.spot.outer, doc: `${docWord(x![1]!)}-${normId(d)}`, inner: [] });
+      });
+      return true;
+    }
     if ((x = exec(NEWQ))) {
       const c = at(/(?:e'|è|sono) (?:aggiunt|inserit)/i), raw = closed(q(x[3])).split('\n'), name = segments(raw[0]!.slice(0, 60));
       if (c.spot.inner.length || !name.length || !isAnnexKey(name[0]!) || !new RegExp(`^\\W*(?:${DOCS})`).test(raw[0]!)) return false;
@@ -274,6 +289,21 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
       return true;
     }
     return false;
+  };
+
+  /** A sentence that changes an annex without giving its new text, or in words no rule reads, is handed to a person. */
+  const unsaid = (all: string, ctx: Ctx, path: string) => {
+    if (out.edits.some(e => e.from.article === art.id && show(all).includes(e.clause))) return;
+    for (const part of all.split(/(?<!\b(?:n|art|artt|lett|co|nn|d|l|r|lgs|p))[.;] (?=[A-Z])/i)) {
+      // "la dotazione di cui alla tabella A e' incrementata": here the table is what changes, not a reference.
+      const s = /incrementat|aumentat|ridott|rideterminat/i.test(part) ? part.replace(/(dotazion[ei] organic(?:a|he)\b[^,.;]{0,80}?) di cui all/i, '$1 dell') : part;
+      const v = CHANGED.exec(s), f = v ? locs(s.slice(0, v.index + v[0].length)) : [], d = f.find(x => x.kind === 'doc');
+      if (!v || !d || d.at > v.index || !(cites.all(s.slice(d.at, v.index))[0] || ctx.target && /^\W*(?:\w{1,6}[).] )?(?:all'|alla |nell'|nella |l'|la |il |dopo )/i.test(s))) continue;
+      const c = step(ctx, s.slice(0, v.index));
+      if (!c.spot.doc || c.spot.article || !c.target) continue;
+      push(path, part, c, undefined, [/increment|aument|ridott|ridetermin|ridefin|adeguat|aggiornat/i.test(v[0]) ? 'l\'atto dice di quanto cambia l\'allegato, non il nuovo testo: da ricalcolare a mano' : 'istruzione sull\'allegato non compresa']);
+      out.claimed.pop();
+    }
   };
 
   const visit = (n: Node, ctx: Ctx, path: string) => {
@@ -327,6 +357,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
         article: [...here.spot.outer, here.spot.doc].join('/'), path: [], place: here.spot.inner, effective: here.effective, doubts: ['istruzione sull\'allegato non compresa'] });
       out.claimed.push({ article: art.id, text: show(rest.trim()) });
     }
+    if (!any) unsaid(t, ctx, path);
     return hasKids ? any || HEADER.test(t) ? here : ctx : cur;
   };
   for (const n of buildTree(m.text.split('\n'))) visit(n, { spot: { outer: [], inner: [] } }, '');
@@ -334,14 +365,21 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
 
 /** Put the annex readings in the place of what the general reader made of the same instructions. */
 export function mergeAnnex(act: Act, general: Edit[]): Edit[] {
+  // "Il decreto n. 9 e' abrogato. ... Gli uffici istituiti dal decreto n. 9 continuano ad operare": the text may stay published.
+  for (const e of general) if (e.op?.t === 'repealAct' && e.target) {
+    const num = e.target.urn.split(';').pop()!, from = act.articles.find(a => a.id === e.from.article && !a.annex);
+    if (/^\d+$/.test(num) && from?.raw.some(l => new RegExp(`\\bn\\. ?${num}\\b`).test(l) && /\bcontinua(?:no)? ad? (?:applicar|operar|trovare)/.test(l)))
+      e.doubts.push('atto abrogato ma richiamato da una norma transitoria: verificare che cosa resta applicabile');
+  }
   const r = readAnnexes(act);
-  if (!r.claimed.length && !r.books.length) return general;
+  if (!r.edits.length && !r.claimed.length && !r.books.length) return general;
   const same = (a: string, b: string) => a.includes(b) || b.includes(a);
   const kept = general.filter(e => !r.claimed.some(c => c.article === e.from.article && same(c.text, e.clause)));
   for (const e of kept) {
     const b = e.target && r.books.find(b => same(b.clause, e.clause));
     if (!b) continue;
-    if (!e.target!.annex) e.target = { ...e.target!, annex: b.doc };
+    // "Testo unico" may already be there: the annex the clause names says more.
+    e.target = { ...e.target!, annex: b.doc };
     // A note under an article has commas of its own: look for the words in the whole article instead.
     if (b.note && (e.op?.t === 'replaceWords' || e.op?.t === 'insertWords')) e.path = [];
   }
