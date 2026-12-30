@@ -428,7 +428,8 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
 export interface Converted {
   act: Act;
   /** Changes by article of the decree-law, with what is not certain. */
-  log: { edit: Edit; ok: boolean; doubts: string[] }[];
+  /** `at`: the places the instruction may mean. */
+  log: { edit: Edit; ok: boolean; doubts: string[] ; at?: DecreeEdit['at'] }[];
   before: Map<string, Article>;
 }
 /** Quotation marks that do not match up. */
@@ -454,7 +455,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
   let last: string | undefined;
   for (const { edit, at } of edits) {
     const given = edit.op, id = edit.article, op = given && 'text' in given ? { ...given, text: shield(given.text) } : given;
-    const put = (r: Tried) => { log.push({ edit, ok: r.ok, doubts: [...new Set([...edit.doubts, ...r.doubts])] }); };
+    const put = (r: Tried) => { log.push({ edit, at, ok: r.ok, doubts: [...new Set([...edit.doubts, ...r.doubts])] }); };
     if (!op || !id) { put({ ok: false, doubts: edit.doubts.length ? [] : ['istruzione non compresa'] }); continue; }
     const cur = get(id);
     if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
@@ -528,6 +529,17 @@ export interface Turn { urn: string; annex: string; id: string; was: Edit[]; now
 const sig = (e: Edit) => JSON.stringify([e.path, e.op, e.effective ?? '']);
 /** Acts are known by type, year and number: a decree-law may cite a wrong day that the conversion corrects. */
 export const sameAct = (urn: string) => urn.replace(/(\d{4})-\d\d-\d\d(?=;)/, '$1');
+/** Whether a change to the decree-law touches, or may touch, the clause that gives an edit. In doubt, it does. */
+function concerns(l: Converted['log'][number], e: Edit): boolean {
+  if (e.from.article !== l.edit.article) return false;
+  const op = l.edit.op, num = (p: Step[], k: UnitKind) => { const n = p.find(s => s.kind === k)?.num; return n && n[0] !== '#' ? n : undefined; };
+  const [, comma, letter] = /^(?:comma )?(\d+(?:-[a-z]+)?(?:\.\d+)*)\b\.?(?:\s+([a-z]{1,2}(?:-[a-z]+)?(?:\.\d+)?)\))?/.exec(e.from.path) ?? [];
+  return (l.at ?? [{ path: l.edit.path }]).some(({ path }) => {
+    const c = num(path, 'comma'), x = num(path, 'letter');
+    if (!c && !path.length && op?.t === 'insertUnit' && op.kind === 'comma') return !comma || new RegExp(`(?:^|\\n)\\s*${comma.replace('.', '\\.')}\\.`).test(op.text);
+    return (!c || !comma || c === comma) && (!x || !letter || x === letter);
+  });
+}
 /** Articles of other laws that the decree-law edits, before and after conversion. Only those with `altered` change. */
 export function turns(decree: Act, c: Converted, read: { was: Edit[]; now: Edit[] } = { was: readEdits(decree), now: readEdits(c.act) }): Turn[] {
   const map = new Map<string, Turn>();
@@ -539,19 +551,17 @@ export function turns(decree: Act, c: Converted, read: { was: Edit[]; now: Edit[
     }
   };
   put(read.was, 'was'); put(read.now, 'now');
-  const unsure = new Map<string, string[]>();
   // A change to the decree-law that could not be made may concern an edit that now looks untouched.
-  const failed = c.log.filter(l => !l.ok && (l.edit.article || l.doubts.some(d => /^istruzione/.test(d)))), top = (e: Edit) => e.path.find(s => s.kind === 'comma')?.num, own = (e: Edit) => /^(?:comma )?(\d+(?:-[a-z]+)?(?:\.\d+)*)\b/.exec(e.from.path)?.[1];
-  for (const l of c.log) if (l.doubts.length && l.edit.article) unsure.set(l.edit.article, [...(unsure.get(l.edit.article) ?? []), ...l.doubts]);
+  const failed = c.log.filter(l => !l.ok && (l.edit.article || l.doubts.some(d => /^istruzione/.test(d)))), unsure = c.log.filter(l => l.doubts.length && l.edit.article);
   const out: Turn[] = [];
   for (const t of map.values()) {
     t.altered = t.was.map(sig).join() !== t.now.map(sig).join();
     if (!t.altered) {
-      for (const l of failed) if (t.now.some(e => e.from.article === l.edit.article && (!top(l.edit) || !own(e) || top(l.edit) === own(e))))
+      for (const l of failed) if (t.now.some(e => concerns(l, e)))
         t.doubts.push(`testo convertito dell'art. ${l.edit.article}: ${l.doubts[0] ?? 'modifica non applicata'}`);
       t.doubts = [...new Set(t.doubts)]; out.push(t); continue;
     }
-    for (const a of new Set([...t.was, ...t.now].map(e => e.from.article))) for (const d of unsure.get(a) ?? []) t.doubts.push(`testo convertito dell'art. ${a}: ${d}`);
+    for (const l of unsure) if ([...t.was, ...t.now].some(e => concerns(l, e))) for (const d of l.doubts) t.doubts.push(`testo convertito dell'art. ${l.edit.article}: ${d}`);
     t.doubts = [...new Set(t.doubts)];
     out.push(t);
   }
