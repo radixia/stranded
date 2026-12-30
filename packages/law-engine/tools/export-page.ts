@@ -34,7 +34,7 @@ for (const y of years) if (existsSync(`.data/build/acts-${y}.tsv`)) for (const l
   const units = [];
   for (const u of ready) {
     if (!u.trace) continue;
-    const { title, edits } = u.trace, same = u.trace.official === u.trace.mine, [before, mine, official] = clip([u.trace.before, u.trace.mine, u.trace.official]) as [string, string, string];
+    const { title, edits } = u.trace, same = u.trace.official === u.trace.shown, [before, mine, official] = clip([u.trace.before, same ? u.trace.mine : u.trace.shown, u.trace.official]) as [string, string, string];
     units.push({ target: name(u.target), urn: u.target, annex: u.annex, title: title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 200), article: u.article, date: u.date, status: u.status === 'missed' && !u.flagged ? 'unseen' : u.status, kind: u.kind,
       before, mine, ...(same ? {} : { official }), edits: edits.map(x => ({ from: x.edit.from, clause: x.edit.clause, ok: x.ok, doubts: x.doubts })) });
     delete u.trace;
