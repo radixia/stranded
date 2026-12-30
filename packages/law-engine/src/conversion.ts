@@ -153,7 +153,9 @@ function changes(law: Act): string {
   const annex = law.articles.filter(a => a.annex || !a.id).flatMap(a => a.raw)
     .flatMap(l => { const h = /^(?:allegato\s+)?modificazioni apportate[^«]*?decreto-legge [^«]*?\d{4}, n\. ?\d+\.?/i.exec(l); return h ? [h[0].replace(/^allegato\s+/i, ''), l.slice(h[0].length).trim()].filter(Boolean) : [l]; });
   const title = annex.findIndex(l => /^modificazioni apportate/i.test(l.trim()));
-  const at = title >= 0 ? title + 1 : annex.findIndex(l => /^(?:all'|dopo |l'articolo|gli articoli|prima del|all[ae] |al |nel)/i.test(l.trim()) && !ANNEX.test(l.trim()));
+  // The title may be printed over several lines, all in capitals.
+  let after = title + 1; while (title >= 0 && after < annex.length && !/\p{Ll}/u.test(annex[after]!) && !/n\. ?\d+\.?$/i.test(annex[after - 1]!.trim())) after++;
+  const at = title >= 0 ? after : annex.findIndex(l => /^(?:all'|dopo |l'articolo|gli articoli|prima del|all[ae] |al |nel)/i.test(l.trim()) && !ANNEX.test(l.trim()));
   if (at >= 0) return annex.slice(at).join('\n');
   const body = law.articles.filter(a => !a.annex).map(a => a.raw.join('\n')).join('\n');
   const m = /convertito in legge[^«]{0,400}?con le seguenti modificazioni\s*:/i.exec(body);

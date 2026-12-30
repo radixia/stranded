@@ -1,3 +1,4 @@
+import { conversionOf, readConversion, type DecreeEdit } from './conversion.ts';
 import { entryIntoForce } from './dates.ts';
 import { readAll } from './coverage.ts';
 import type { Edit } from './directives.ts';
@@ -10,7 +11,10 @@ export interface ReadAct {
   seenAt: string; readAt?: string;
   start?: { date: string; why: string; effect?: string; effectWhy?: string };
   targets: { urn: string; annex: string; articles: string[]; edits: number }[];
-  edits: (Edit & { starts: string })[];
+  /** `at`, on the changes a conversion law makes to its decree-law: the places meant, most likely first. */
+  edits: (Edit & { starts: string; at?: DecreeEdit['at'] })[];
+  /** The decree-law that this law converts. */
+  converts?: string;
   doubts: string[];
   /** Set when the text could not be read: the act then needs a person. */
   error?: string;
@@ -28,9 +32,17 @@ export interface Daily {
 const CHANGES = /(?:sono|e') (?:sostituit|soppress|inserit|aggiunt|abrogat)[aeio]|modificazioni/i;
 
 /** What one act orders, from its text alone. */
-export function readAct(e: Entry, act: Act, doubts: string[]): Pick<ReadAct, 'start' | 'targets' | 'edits' | 'doubts'> {
+export function readAct(e: Entry, act: Act, doubts: string[]): Pick<ReadAct, 'start' | 'targets' | 'edits' | 'doubts' | 'converts'> {
   const s = entryIntoForce(act), base = s.effect ?? s.date, d = [...doubts, ...s.doubts];
-  const edits = readAll(act).map(x => ({ ...x, starts: x.effective && x.effective > s.date ? x.effective : base }));
+  const edits: ReadAct['edits'] = readAll(act).map(x => ({ ...x, starts: x.effective && x.effective > s.date ? x.effective : base }));
+  // A conversion law orders its changes to the decree-law in an annex, in a style of its own.
+  const law = conversionOf(act), read = law?.amended ? readConversion(act, law.urn) : [];
+  edits.push(...read.map(x => ({ ...x.edit, starts: base, at: x.at })));
+  if (law?.amended) {
+    if (!read.length) d.push('modifiche al decreto-legge convertito non lette');
+    // The laws that the decree-law amends change with it: that needs the text of the decree-law.
+    d.push(`da ricalcolare sul testo convertito le modifiche che il decreto-legge fa ad altri atti: ${law.urn}`);
+  }
   const t = new Map<string, ReadAct['targets'][0]>();
   for (const x of edits) if (x.target) {
     const k = `${x.target.urn}|${x.target.annex}`;
@@ -38,10 +50,10 @@ export function readAct(e: Entry, act: Act, doubts: string[]): Pick<ReadAct, 'st
     g.edits++; if (x.article && !g.articles.includes(x.article)) g.articles.push(x.article);
   }
   // The reader of instructions looks at the articles only.
-  for (const a of act.articles) if (a.annex && CHANGES.test(a.raw.join(' '))) d.push(`allegato con possibili modifiche non lette: ${a.annex}${/^\d/.test(a.id) ? ` art. ${a.id}` : ''}`);
+  for (const a of act.articles) if (a.annex && !read.length && CHANGES.test(a.raw.join(' '))) d.push(`allegato con possibili modifiche non lette: ${a.annex}${/^\d/.test(a.id) ? ` art. ${a.id}` : ''}`);
   if (!edits.length && act.articles.some(a => !a.annex && /[«"].*[»"]/s.test(a.raw.join(' ')) && /(?:sono|e') (?:sostituit|soppress|inserit|aggiunt)[aeio]/i.test(a.raw.join(' ')))) d.push('possibili modifiche non lette');
   const { doubts: _, ...start } = s;
-  return { start, targets: [...t.values()], edits, doubts: [...new Set(d)] };
+  return { start, ...(law ? { converts: law.urn } : {}), targets: [...t.values()], edits, doubts: [...new Set(d)] };
 }
 
 /** Read a day's issues. `before` is an earlier result for the same day, whose first times are kept. */
