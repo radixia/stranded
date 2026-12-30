@@ -19,8 +19,8 @@ async function main() {
   const envFile = join(dir, '.env')
   if (existsSync(envFile)) process.loadEnvFile(envFile)
   if (roadmap)
-    return roadmapMain(args.slice(1), (config) => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features) =>
-        runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: role === 'developer', maxCost, price }, cwd, prompt))
+    return roadmapMain(args.slice(1), (config, { roles }) => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features) =>
+        runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: role === 'developer', instructions: roles[role].instructions, maxCost, price }, cwd, prompt))
   if (args[0] === '--record') {
     const repo = process.env.INIT_CWD || process.cwd()
     const templates = join(dir, 'records')

@@ -72,7 +72,7 @@ roadmap:
   attempts: 6          # failed attempts before a feature stops
   climbAfter: 2        # failures before moving to the next developer route
   faults: 5            # retries after a temporary fault
-  budgetUsd: 20        # required, with a cost on every route of all three roles
+  budgetUsd: 20        # required, with a cost on every route of every role
   routes:              # also set architect and reviewer, with one route each
     developer:         # cheapest first
       - { name: small, runner: strands, cli: strands, provider: anthropic, model: claude-haiku-4-5, cost: 0.1 }
@@ -80,6 +80,8 @@ roadmap:
   # landing: [[npm, test]]
   # additive: [CHANGELOG.md]
 ```
+
+Who each agent is comes from the files in `roles/`: instructions, steps, models and number of agents. A file of the same name in a `roles` folder next to your settings replaces the one that comes with Stranded, and a new name adds a role. Product owner, functional analyst and UX designer are included but turned off.
 
 `protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs and ADRs, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 

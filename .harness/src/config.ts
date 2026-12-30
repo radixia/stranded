@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
 import { z } from 'zod'
+import { isCore, loadRoles } from './roles.js'
 
 // Config, hooks and tools stay relative to the installed harness, even with --repo.
 export const dir = resolve(import.meta.dirname, '..')
@@ -58,7 +59,7 @@ export type Route = z.infer<typeof route> & { name: string }
 const places = z.number().int().min(1).max(1000)
 export const roadmap = z.strictObject({
   // One number is shared by every role. With one for each role, none can take the places of another.
-  agents: z.union([places, z.strictObject({ architect: places, developer: places, reviewer: places })]).default(4),
+  agents: z.union([places, z.record(z.string(), places)]).default(4),
   // Features between their first developer step and landing. Without it, finished ones can pile up in the queue.
   openFeatures: places.optional(),
   checks: z.number().int().min(1).max(256).default(2),
@@ -70,12 +71,7 @@ export const roadmap = z.strictObject({
   faults: z.number().int().min(0).max(20).default(5),
   budgetUsd: z.number().positive().optional(),
   routes: z
-    .strictObject({
-      // Checks tell when a developer's route is not good enough. Nothing does that for the other two.
-      architect: z.array(route).length(1).optional(),
-      developer: z.array(route).min(1).optional(),
-      reviewer: z.array(route).length(1).optional(),
-    })
+    .record(z.string(), z.array(route).min(1))
     .default({}),
   developer: commands.min(1).optional(),
   landing: commands.min(1).optional(),
@@ -251,6 +247,8 @@ export function configure(args: string[]) {
     session: name.parse(process.env.HARNESS_SESSION || config.session),
     repo: values.repo ? resolve(base, values.repo) : resolve(dir, '..'),
     merge: !!values.merge,
+    // Roles next to the settings file replace the ones that come with the harness.
+    roleFolders: [join(dir, 'roles'), join(dirname(file), 'roles')],
     check: !!values.check,
     requirement: positionals.join(' ').trim(),
   }
@@ -260,8 +258,15 @@ export type Config = ReturnType<typeof configure>
 // Without a roadmap section, use the active profile and the existing gates.
 export function roadmapSettings(config: Config) {
   const settings = config.roadmap ?? roadmap.parse({})
-  const routes = (role: 'architect' | 'developer' | 'reviewer', fallback: Role): Route[] => {
-    const list = (settings.routes[role] ?? [config.nodes[fallback]]).map((r) => {
+  const roles = loadRoles(config.roleFolders, route)
+  for (const id of Object.keys(settings.routes)) if (!roles[id]) throw Error('routes: ' + id + ' is not a role that is turned on')
+  // The settings file decides, then the role's own file, then the role that usually takes this step.
+  const routes = (role: string, fallback: Role): Route[] => {
+    const like = roles[role].steps[0] === 'advise' ? 'architect' : 'reviewer'
+    const own = settings.routes[role] ?? roles[role].routes ?? (isCore(role) ? undefined : (settings.routes[like] ?? roles[like].routes))
+    // Checks tell when a developer's route is not good enough. Nothing does that for the others.
+    if (role !== 'developer' && own && own.length > 1) throw Error('roadmap ' + role + ': give exactly one route')
+    const list = (own ?? [config.nodes[fallback]]).map((r) => {
       const { name: _name, cost: _cost, maxCost: _maxCost, price: _price, ...rest } = r as z.infer<typeof route>
       checkSpec('roadmap ' + role, rest, config.agentcore)
       const given = r as z.infer<typeof route>
@@ -272,15 +277,32 @@ export function roadmapSettings(config: Config) {
     if (new Set(list.map((r) => r.name)).size !== list.length) throw Error(role + ': give each route its own name')
     return list
   }
-  return {
+  const checked = {
     ...settings,
+    roles,
     routes: {
+      ...Object.fromEntries(Object.values(roles).filter((r) => !isCore(r.id))
+        .map((r) => [r.id, routes(r.id, r.steps[0] === 'advise' ? 'architect' : 'verifier')])),
       architect: routes('architect', 'architect'),
       developer: routes('developer', 'backend'),
       reviewer: routes('reviewer', 'verifier'),
-    },
+    } as Record<string, Route[]>,
     developer: settings.developer ?? config.gates.backend.commands,
     landing: settings.landing ?? config.gates.verifier.commands,
   }
+  placesOf(checked)
+  return checked
+}
+// How many agents of each role work at once. A role without a number of its own takes from the shared one.
+export function placesOf({ agents, roles }: { agents: number | Record<string, number>; roles: Record<string, { agents?: number }> }) {
+  const shared = typeof agents === 'number' ? agents : undefined
+  const given = typeof agents === 'number' ? {} : agents
+  for (const id of Object.keys(given)) if (!roles[id]) throw Error('agents: ' + id + ' is not a role that is turned on')
+  const own: Record<string, number | undefined> = {}
+  for (const [id, role] of Object.entries(roles)) {
+    own[id] = given[id] ?? role.agents
+    if (own[id] === undefined && shared === undefined) throw Error('agents: give a number for ' + id + ' too')
+  }
+  return { shared, own }
 }
 export type Settings = ReturnType<typeof roadmapSettings>

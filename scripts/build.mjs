@@ -1,5 +1,5 @@
 // Bundle the same runtime this repository runs. Never copy a checkout wholesale.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
@@ -10,12 +10,13 @@ const { parse, stringify } = createRequire(join(harness, 'package.json'))('yaml'
 const files = {}
 for (const file of [
   'pipeline.ts', 'tsconfig.json', 'package-lock.json', '.env.example', 'start-herdr.sh',
-  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts', 'src/planning.ts',
+  'src/config.ts', 'src/pipeline.ts', 'src/git.ts', 'src/process.ts', 'src/runner.ts', 'src/scratch.ts', 'src/planning.ts', 'src/roles.ts',
   'src/strands-coder.ts', 'src/agentcore/protocol.ts', 'src/agentcore/checkout.ts',
   'src/agentcore/client.ts', 'src/agentcore/worker.ts', 'agentcore/Dockerfile',
   'agentcore/Dockerfile.dockerignore', 'agentcore/README.md', 'agentcore/execution-policy.json',
   'agentcore/trust-policy.json', 'agentcore/controller-policy.json',
   ...['model', 'journal', 'state', 'checkout', 'engine', 'simulate', 'compare', 'cli'].map((name) => `src/roadmap/${name}.ts`),
+  ...readdirSync(join(harness, 'roles')).map((name) => 'roles/' + name),
   'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs',
 ]) files[file] = read(file)
 

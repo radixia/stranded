@@ -158,20 +158,23 @@ export function clock(work = WORK) {
 type Options = {
   model?: Model; region?: string; ollama?: string; execute?: Execute; signal?: AbortSignal
   cap?: { maxCost: number; price: { input: number; output: number } }
+  // Who the agent is. The rules every agent follows stay in front.
+  instructions?: string
 }
 export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: boolean, options: Options = {}) =>
   interruptible((interrupt) => work(spec, cwd, prompt, writable, options, interrupt))
 
 async function work(
   spec: Spec, cwd: string, prompt: string, writable: boolean,
-  { model, region, ollama, execute, signal, cap }: Options, interrupt: AbortSignal,
+  { model, region, ollama, execute, signal, cap, instructions }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
   const agent = new Agent({
     model: model ?? (await createModel(spec, region, ollama)),
     tools: [...workspaceTools(cwd, writable, spec.customHarness, execute, time.waited)],
     systemPrompt:
-      'Work only in this checkout. The controller handles Git and runs the test suite. Follow the requested response format.',
+      'Work only in this checkout. The controller handles Git and runs the test suite. Follow the requested response format.' +
+      (instructions ? '\n\n' + instructions : ''),
     printer: false,
     retryStrategy: new Retries(time.waited),
   })

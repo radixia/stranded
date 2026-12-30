@@ -2,10 +2,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface, type Interface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { configure, dir, roadmapSettings, type Config } from '../config.js'
+import { configure, dir, roadmapSettings, type Config, type Settings } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
 import { approvedRecords, skip } from '../planning.js'
+import { isCore } from '../roles.js'
 import { compare, renderComparison } from './compare.js'
 import { Engine, Halt, type Deps, type Worker } from './engine.js'
 import { readJournal } from './journal.js'
@@ -156,7 +157,7 @@ async function drive(engine: Engine, screen: Console, lasting = true) {
   }
 }
 
-export async function roadmapMain(args: string[], worker: (config: Config) => Worker) {
+export async function roadmapMain(args: string[], worker: (config: Config, settings: Settings) => Worker) {
   const [command, ...given] = args
   if (!command || args.includes('--help')) return console.log(usage)
   const take = (flag: string, value = true) => {
@@ -170,8 +171,8 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
   const open = Number(take('--open')[0] ?? 0)
   const skipped = command === 'run' && take(skip, false).length > 0
   const screen = new Console()
-  const deps = (config: Config): Deps => ({
-    worker: worker(config), approve: screen.approve, watch: progress((text) => screen.log(text)),
+  const deps = (config: Config, settings: Settings): Deps => ({
+    worker: worker(config, settings), approve: screen.approve, watch: progress((text) => screen.log(text)),
   })
   if (command === 'status') {
     const state = summary(fold(readJournal(file(given[0] ?? latest(false))).events))
@@ -193,8 +194,9 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
       const count = Number(given[0] ?? 8)
       if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error('Give a number of features from 1 to 1000')
       const config = { ...configure(['--repo', repo]), setup: [] }
+      const sample = roadmapSettings(config)
       const settings = {
-        ...roadmapSettings(config), agents: agents || count, openFeatures: open || undefined, checks: 4,
+        ...sample, roles: Object.fromEntries(Object.entries(sample.roles).filter(([id]) => isCore(id)).map(([id, r]) => [id, { ...r, agents: undefined, writes: undefined }])), agents: agents || count, openFeatures: open || undefined, checks: 4,
         developer: [['npm', 'test']], landing: [['npm', 'test']],
       }
       const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
@@ -223,11 +225,11 @@ export async function roadmapMain(args: string[], worker: (config: Config) => Wo
     const path = resolve(process.env.INIT_CWD || process.cwd(), config.requirement)
     const plan = readRoadmap(readFileSync(path, 'utf8'))
     console.log(chainLine(longestChain(plan.features), plan.features.length))
-    await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config),
+    await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config, settings),
       async (base) => (skipped ? [] : approvedRecords(config.repo, base, plan))), screen)
   } else if (command === 'resume') {
     const run = config.requirement || latest(true)
     if (!existsSync(file(run))) throw Error('Unknown run ' + run)
-    await drive(Engine.resume(config, settings, run, runs, retry, deps(config)), screen)
+    await drive(Engine.resume(config, settings, run, runs, retry, deps(config, settings)), screen)
   } else throw Error(usage)
 }

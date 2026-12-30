@@ -208,7 +208,7 @@ With `--merge`, a complete run then moves `mainBranch` under the same lock as `s
 
 ### Limits on agents and features
 
-Each role takes its places from one shared limit, or from its own if `agents` names the three roles. A review of something about to land goes before the review of a single feature. `openFeatures` is a separate limit. A feature takes its place when its build starts and keeps it until it lands or fails, so this also bounds the landing queue. After a restart, features that were open take their places first, even above a lowered limit: a new one could otherwise wait for a conflict that only an old one can resolve.
+Each role takes its places from one shared limit, or from its own if `agents` or the role's file gives it a number. [Role files](../../.harness/src/roles.ts) are validated when a run starts, and the journal records the hash of each. Advisers run side by side before the architect. Reviewers run side by side on the same commit, and one refusal is enough to send it back. A review of something about to land goes before the review of a single feature. `openFeatures` is a separate limit. A feature takes its place when its build starts and keeps it until it lands or fails, so this also bounds the landing queue. After a restart, features that were open take their places first, even above a lowered limit: a new one could otherwise wait for a conflict that only an old one can resolve.
 
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
 

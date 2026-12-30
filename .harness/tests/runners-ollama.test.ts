@@ -101,6 +101,7 @@ test('pi may not edit files in a review, and takes no code or settings from the 
   const headless = cliArgs(pi, '- look', false)
   assert.deepEqual(headless.slice(headless.indexOf('--exclude-tools')), ['--exclude-tools', 'edit,write', '--mode', 'json', '--', '- look'])
   for (const flag of ['--no-session', '--no-extensions', '--no-approve']) assert.ok(headless.includes(flag))
+  assert.match(cliArgs(pi, 'the task', true, undefined, 'the role').at(-1)!, /^the role\n[^]*the task$/)
   const pane = cliArgs({ ...pi, runner: 'herdr', effort: 'high' }, 'x', true)
   assert.ok(!pane.includes('--mode') && !pane.includes('--exclude-tools') && pane.join(' ').includes('--thinking high'))
 })
