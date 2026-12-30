@@ -156,8 +156,8 @@ function placesOf(a: Article): Place[] {
     if (n.tail) out.push({ node: { ...n, text: n.tail, kids: [] }, path: here, up: [] });
   };
   // An article may quote with two kinds of marks: hide the second kind too.
-  const text = mask(a.raw.join('\n')).text.replace(/“[^“”]*”/g, '«»'), even = (text.match(/"/g)?.length ?? 0) % 2 === 0;
-  for (const n of buildTree((even ? text.replace(/"[^"]*"/g, '«»') : text).split('\n'))) walk(n, '', []);
+  const text = mask(a.raw.join('\n')).text.replace(/“[^“”]*”/g, '«»').replace(/(?<=^|[\s(:'])"(?=[^\s;.,:)])[^"]*"(?=[\s;.,:)]|$)/gm, '«»');
+  for (const n of buildTree(text.split('\n'))) walk(n, '', []);
   seen.set(a, out);
   return out;
 }
@@ -227,7 +227,7 @@ function readSentence(s: string, art: Article, p: Place, b: Base, cites: Citatio
       const o = head ? own(lead.slice(head.index)) : { scopes: [] };
       if (o.scopes.length) { st.scopes = o.scopes; st.target = o.target; }
       else if (head && SELF_ARTICLE.test(lead.slice(head.index))) st.scopes = [self];
-      else if ((head || /\bpresente (?:comma|articolo)\b/i.test(lead)) && (SELF_COMMA.test(lead) || SELF_ARTICLE.test(lead))) st.scopes = [SELF_ARTICLE.test(lead) ? self : here];
+      else if (head && (SELF_COMMA.test(lead) || SELF_ARTICLE.test(lead))) st.scopes = [SELF_ARTICLE.test(lead) ? self : here];
       else if (head && /commi precedenti/i.test(lead) && here.comma) st.scopes = [{ ...self, comma: { from: '0', to: here.comma.from } }];
       else if (head && CHAPTER.test(lead.slice(head.index))) st.scopes = [];
       else if (WHOLE.test(lead)) st.scopes = 'whole';
