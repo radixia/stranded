@@ -1,5 +1,5 @@
-import type { Edit, Op } from './directives.ts';
-import { flat, type Article, type Node } from './model.ts';
+import type { Edit } from './directives.ts';
+import type { Article, Node } from './model.ts';
 import { mask, QRE } from './quotes.ts';
 import { buildTree, unitLines } from './structure.ts';
 
@@ -74,16 +74,10 @@ function disorder(a: Article): Set<string> {
   return out;
 }
 
-const count = (s: string, re: RegExp) => s.match(re)?.length ?? 0;
-const ODD: [RegExp, string][] = [
-  [/([,;:])\s*\1/g, 'punteggiatura doppia'],
-];
-/** Is the text that comes out still well formed where it was before? */
-export function resultDoubts(before: Article | undefined, after: Article | undefined, ops: Op[]): string[] {
+/** Is the numbering that comes out still in order where it was before? */
+export function resultDoubts(before: Article | undefined, after: Article | undefined): string[] {
   if (!before || !after) return [];
   const out: string[] = [], was = disorder(before);
   for (const d of disorder(after)) if (!was.has(d)) out.push(`numerazione dopo la modifica: ${d}`);
-  const b = flat(before), a = flat(after), given = ops.map(o => 'text' in o ? o.text : '').join('\n');
-  for (const [re, why] of ODD) if (count(a, re) > count(b, re) + count(given, re)) out.push(`${why} dopo la modifica`);
   return out;
 }

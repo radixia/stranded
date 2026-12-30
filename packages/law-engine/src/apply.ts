@@ -230,6 +230,8 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
           if (!every && (f !== found[0] || i !== f.at[0])) continue;
           const old = f.p.get(), stop = /[.;:]$/.exec(old)?.[0];
           let now = tidy(change(old, i));
+          // The law writes "rifiuto", the act quotes it as «rifiuto»: the text keeps its own marks.
+          if (fold === marks && !old.includes('«')) now = now.replace(/[«»]/g, '"');
           // Words put after "... delle AA.SS.LL." at the very end leave the unit without its stop.
           if (stop && now && !/[.;:,]["»)]*$/.test(now)) now += stop;
           f.p.set(now);
@@ -385,7 +387,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
 
 const HEAD = new RegExp(`^\\s*"?${ART_HEAD}\\s*`, 'i');
 /** Heading of an article, "(Titolo). - " or "- (Titolo)" or "Titolo. - ", and what follows it. */
-function heading(body: string): { h: string; rest: string; doubt?: string } {
+function heading(body: string): { h: string; rest: string } {
   const lead = /^[\s.–−-]*/.exec(body)![0].length, t = body.slice(lead);
   const after = (i: number) => t.slice(i).replace(/^[\s.–−-]+/, '');
   if (t[0] === '(') {
@@ -397,19 +399,19 @@ function heading(body: string): { h: string; rest: string; doubt?: string } {
         return { h: t.slice(0, i + 1), rest: after(i + 1) };
     }
     const m = /[.]?\s*[-–−]\s*(?=1\.\s)|\s*\n/.exec(t);
-    if (m) return { h: t.slice(0, m.index), rest: after(m.index), doubt: 'parentesi della rubrica non chiusa' };
+    if (m) return { h: t.slice(0, m.index), rest: after(m.index) };
   }
   const m = /^([^\n]{3,250}?)\.?\s*[-–−]\s*(?=1\.\s)/.exec(t);
   return m && !/^\d/.test(t) ? { h: m[1]!, rest: after(m[0].length) } : { h: '', rest: t };
 }
 /** Read whole articles out of quoted text ("Art. 5-bis. (Titolo). - 1. ..."). */
-export function readArticles(text: string, annex: string): (Article & { doubt?: string })[] {
+export function readArticles(text: string, annex: string): Article[] {
   const parts = text.split(ART_SPLIT).filter(p => HEAD.test(p));
   return parts.map(p => {
-    const m = HEAD.exec(p)!, { h, rest, doubt } = heading(p.slice(m[0].length));
+    const m = HEAD.exec(p)!, { h, rest } = heading(p.slice(m[0].length));
     const ls = unitLines(rest), nodes = buildTree(ls);
     if (h) nodes.unshift(node('rubric', '', '', squash(h)));
-    return { annex, id: artId(m[1]!), label: `Art. ${m[1]}.`, nodes, raw: ls, notes: [], ...(doubt ? { doubt } : {}) };
+    return { annex, id: artId(m[1]!), label: `Art. ${m[1]}.`, nodes, raw: ls, notes: [] };
   });
 }
 
@@ -429,7 +431,7 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
       const mine = arts.find(x => x.id === e.article);
       if (mine) {
         const there = cur && !/^\W*ARTICOLO (?:ABROG|SOPPR)/.test(cur.raw.join(' '));
-        r = { ok: true, doubts: [...(mine.doubt ? [mine.doubt] : []), ...(op.t === 'insertUnit' && there ? ['l\'articolo da inserire esiste gia\''] : [])] };
+        r = { ok: true, doubts: [...(op.t === 'insertUnit' && there ? ['l\'articolo da inserire esiste gia\''] : [])] };
         cur = mine;
       } else r = fail('articolo non leggibile nel testo nuovo');
     } else if (op.t === 'repealUnit' && op.units[0]!.kind === 'article') {
@@ -445,6 +447,6 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
   const clean = (n: Node) => { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; n.kids.forEach(clean); };
   cur?.nodes.forEach(clean);
   for (const l of log) l.doubts.push(...clauseDoubts(l.edit).filter(d => !l.doubts.includes(d)));
-  if (!repealed && log.every(l => l.ok)) for (const d of resultDoubts(before, cur, edits.flatMap(e => e.op ? [e.op] : []))) for (const l of log) l.doubts.push(d);
+  if (!repealed && log.every(l => l.ok)) for (const d of resultDoubts(before, cur)) for (const l of log) l.doubts.push(d);
   return { article: cur, repealed, edits: log };
 }

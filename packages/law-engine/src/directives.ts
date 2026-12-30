@@ -117,7 +117,7 @@ interface Ctx {
 const REPEAL_LIST = /(?:sono|e'|è|restano) (abrogat|soppress)[aeio](?: (?:i|le|gli|la|il) seguent[ei][^:]*| altresi'[^:]*)?\s*:?\s*$/i;
 
 const UNIT = `(?:comm[ai]|letter[ae]|numer[oi]|articol[oi]|period[oi]|alinea|rubrica|capovers[oi])`;
-const SOST = `(?:e'|sono|è) sostituit[aeio] (?:dal(?:la|le)?|dai|dagli)(?: seguent[ei])?`;
+const SOST = `(?:e'|sono|è) sostitui?t[aeio] (?:dal(?:la|le)?|dai|dagli)(?: seguent[ei])?`;
 const INS = `(?:(?:e'|è|sono) )?(?:inserit|aggiunt)[aeio](?:,? (?:in fine|infine))?`;
 /** A quoted text that opens with a label is a new unit, whatever the verb around it. */
 function asUnit(op: Op): Op {
@@ -174,8 +174,8 @@ const RULES: Rule[] = [
     (m, _q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'repealUnit', units: u, how: /^abr/i.test(m[2]!) ? 'abrogato' : 'soppresso' } : undefined; }],
 ];
 /** Signs of an instruction in text that no rule consumed. */
-const UNREAD = /\b(?:sostituit|inserit|aggiunt|soppress|premess|spostat|rinumerat|differit)[aeio]\b/i;
-const LOOKS_LIKE_EDIT = /sostituit|inserit|aggiunt|soppress|abrogat|premess|modificazioni|eliminat/i;
+const UNREAD = /\b(?:sostitui?t|inserit|aggiunt|soppress|premess|spostat|rinumerat|differit)[aeio]\b/i;
+const LOOKS_LIKE_EDIT = /sostitui?t[aeio]|inserit|aggiunt|soppress|abrogat|premess|modificazioni|eliminat/i;
 
 const steps = (f: Found[]): Step[] => {
   if (!f.length) return [];

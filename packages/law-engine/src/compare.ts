@@ -9,7 +9,7 @@ const PLACE = /\b(COMMA|LETTERA|NUMERO|PERIODO|ARTICOLO|RUBRICA|CAPOVERSO|PUNTO|
 export function canon(a: Article | undefined): string {
   if (!a) return '';
   return elide(flat(a))
-    .replace(PLACE, '[$1 ABROGATO]').replace(/\[+(\w+ ABROGATO)\]+/g, '[$1]')
+    .replace(PLACE, '[$1 ABROGATO] ').replace(/\[+(\w+ ABROGATO)\]+/g, '[$1]')
     .replace(/\[PROVVEDIMENTO/g, '[ARTICOLO').replace(/\](?: ?[.;])/g, ']')
     .replace(/\s*"\s*/g, '"')
     // Spacing: "artistico,i cui" and "dell' Unita'" are how a line was typed, not what the law says.

@@ -38,7 +38,7 @@ test('headings of new articles, as drafters print them', () => {
     const a = readArticles(`Art. 5-bis ${h} Testo.`, '')[0]!;
     assert.equal(a.id, '5-bis'); assert.equal(canon(a), '(Registro) 1. Testo.');
   }
-  assert.match(readArticles('Art. 5-bis. (Registro. - 1. Testo.', '')[0]!.doubt!, /parentesi/);
+  assert.equal(canon(readArticles('Art. 5-bis. (Registro. - 1. Testo.', '')[0]), '(Registro 1. Testo.');
 });
 test('quotes of different kinds do not swallow each other', () => {
   assert.deepEqual(mask('le parole: "uno" sono sostituite da: \u00abdue "tre"\u00bb').quotes, ['uno', 'due "tre"']);

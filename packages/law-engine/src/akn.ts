@@ -110,6 +110,44 @@ export function stripEditorial(ls: string[], heading = false): { lines: string[]
   };
 }
 
+/**
+ * A law that amends another quotes new units, with labels of their own. While a
+ * quotation is open they are its words, not units of this article.
+ */
+export function joinQuoted(ls: string[]): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < ls.length) {
+    let text = ls[i]!, depth = 0, close = '';
+    const scan = (l: string) => {
+      for (let k = 0; k < l.length; k++) {
+        const c = l[k]!;
+        if (!close) {
+          if (c === '«' || c === '“') { close = c === '«' ? '»' : '”'; depth = 1; }
+          else if (c === '"' && /[\s:(]$/.test(l.slice(0, k) || ' ') && /\S/.test(l[k + 1] ?? '')) { close = '"'; depth = 1; }
+        } else if (c === close) { if (!--depth) close = ''; }
+        else if (close === '»' && c === '«') depth++;
+      }
+    };
+    scan(text);
+    let j = i + 1;
+    // Never closed: a mark was lost, and nothing is joined.
+    if (close) { while (j < ls.length && close) { text += ` ${ls[j]!}`; scan(ls[j++]!); } if (close) { text = ls[i]!; j = i + 1; } }
+    out.push(text); i = j;
+  }
+  return out;
+}
+
+const SUFFIXES = ['bis', 'ter', 'quater', 'quinquies', 'sexies', 'septies', 'octies', 'novies', 'decies', 'undecies', 'duodecies'];
+/** Labels that can follow this one: "a-ter" and "b" after "a-bis". */
+function successors(l: string): string[] {
+  const m = /^(\d+|[a-z])(?:-([a-z]+))?$/.exec(l);
+  if (!m) return [];
+  const next = /\d/.test(m[1]!) ? `${+m[1]! + 1}` : m[1] === 'i' ? '(?:j|l)' : String.fromCharCode(m[1]!.charCodeAt(0) + 1);
+  const s = SUFFIXES[m[2] ? SUFFIXES.indexOf(m[2]) + 1 : 0];
+  return [next, ...(s && (!m[2] || SUFFIXES.includes(m[2])) ? [`${m[1]}-${s}`] : [])];
+}
+
 const LINE_LABEL = new RegExp(`^(?:(\\d+(?:-(?:${LATIN}))?)((?:\\.\\d+)*)\\s*\\.(?=\\s+\\D|\\s*$)|([a-z]{1,2}(?:-(?:${LATIN}))?)((?:\\.\\d+)*)\\)|(\\d+)\\))`);
 /**
  * Labels the export leaves in the middle of a line: "10.1." and "c-bis.1)" stay
@@ -135,8 +173,8 @@ export function splitLabels(ls: string[]): string[] {
         const x = new RegExp(`:\\s+(?=${a}\\)\\s)`).exec(l.slice(from));
         if (x && !/["«]/.test(l.slice(from, from + x.index)) && (new RegExp(`^${b}\\)`).test(next) || new RegExp(`[;.]\\s+${b}\\)\\s`).test(l.slice(from + x.index)))) spots.push(from + x.index + x[0].length);
       }
-      const item = m?.[5] ?? (m?.[3]?.length === 1 ? m[3] : undefined);
-      if (item) seek(new RegExp(`;\\s+(?=${/\d/.test(item) ? +item + 1 : String.fromCharCode(item.charCodeAt(0) + 1)}\\)\\s)`));
+      // "a-bis) uno; a-ter) due; b) tre" on one line.
+      for (const next of successors(m?.[5] ?? m?.[3] ?? '')) seek(new RegExp(`^[^"«]*?;\\s+(?=${next}\\)\\s)`));
       if (!spots.length) break;
       const at = Math.min(...spots);
       out.push(l.slice(0, at).trim()); l = l.slice(at);
@@ -158,7 +196,7 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   const one = annex && !heading && /^(\((?:[^()]|\([^()]*\))*\))\.?\s*(?=(?:\d+\.\s*)?["«]?\p{Lu})/u.exec(body[0] ?? '');
   if (one && one[0].length < body[0]!.length) body.splice(0, 1, one[1]!, body[0]!.slice(one[0].length));
   const h = stripEditorial([heading], true).lines.join(' ');
-  const nodes = buildTree(body);
+  const nodes = buildTree(joinQuoted(body));
   if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
   // Codes print the heading as a first line without brackets.
   else if (nodes.length > 1 && (annex || nodes[1]!.num === '1' && !/[.;:]$/.test(nodes[0]!.text)) && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
