@@ -75,9 +75,9 @@ const card=u=>`<article><h3>${esc(u.target)}${u.annex?', '+esc(u.annex.toLowerCa
 ${u.edits.length?`<p class="law">${diff(u.before,u.mine)||'(no text)'}</p>`:''}
 ${u.official!==undefined?`<details${u.status==='exact'?'':' open'}><summary>Engine text compared with the official text</summary><p class="law">${diff(u.mine,u.official)}</p></details>`:''}
 <details><summary>The instruction${u.edits.length===1?'':'s'} behind it (${u.edits.length})</summary>${u.edits.map(src).join('')||'<p>The editors list a change here that the engine did not find in the act.</p>'}</details></article>`;
-let index={acts:[]},cur;
+let index={acts:[]},cur;const packs={};
 async function open(id){cur=id;list();const a=index.acts.find(x=>x.id===id);$('view').innerHTML='<p>Loading the act…</p>';
- const us=await fetch(`acts/${id}.json`).then(r=>r.json());if(cur!==id)return;
+ const us=(await (packs[a.pack]??=fetch(`packs/${a.pack}.json`).then(r=>r.json())))[id];if(cur!==id)return;
  $('view').innerHTML=`<h3 style="font-size:24px">${esc(a.name)}</h3><p>${esc(a.title)}</p><p class="mute">Published ${day(a.published)}, in force from ${day(a.start)}. <a href="https://www.normattiva.it/uri-res/N2Ls?${esc(a.urn)}">Read it on Normattiva</a></p><p><b>${a.exact} of ${a.articles}</b> amended articles match exactly.</p>`+us.map(card).join('');}
 function list(){const q=$('find').value.toLowerCase();$('acts').innerHTML=index.acts.filter(a=>(a.name+a.title).toLowerCase().includes(q)).map(a=>`<button data-id="${esc(a.id)}" aria-current="${a.id===cur}"><b>${esc(a.name)}</b><small>${esc(a.title.slice(0,130))}</small><small>${a.exact} of ${a.articles} articles exact</small></button>`).join('')||'<p>No act matches.</p>'}
 $('acts').onclick=e=>{const b=e.target.closest('button');if(b)open(b.dataset.id)};$('find').oninput=list;
