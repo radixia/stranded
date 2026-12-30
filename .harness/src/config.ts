@@ -11,9 +11,9 @@ export type Role = (typeof roles)[number]
 const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
 const spec = z.strictObject({
   runner: z.enum(['herdr', 'headless', 'strands', 'agentcore']),
-  cli: z.enum(['claude', 'codex', 'agy', 'strands']),
+  cli: z.enum(['claude', 'codex', 'agy', 'pi', 'strands']),
   model: name,
-  provider: z.enum(['anthropic', 'openai', 'bedrock']).optional(),
+  provider: z.enum(['anthropic', 'openai', 'bedrock', 'ollama']).optional(),
   customHarness: z.string().min(1).optional(),
   account: name.optional(),
   effort: z.enum(['low', 'medium', 'high', 'xhigh']).optional(),
@@ -36,6 +36,14 @@ const agentcore = z
   })
   .refine((value) => value.runtimeArn.split(':')[3] === value.region, 'agentcore: region and runtimeArn disagree')
 export type AgentCore = z.infer<typeof agentcore>
+// The part before /v1. Another machine may serve the models, but a login has no place in this file.
+const ollama = z.strictObject({
+  url: z.url({ protocol: /^https?$/ }).refine((value) => {
+    const url = new URL(value)
+    return !url.username && !url.password && !url.search && !url.hash && url.pathname === '/'
+  }, 'ollama.url must look like http://127.0.0.1:11434').transform((value) => new URL(value).origin),
+})
+export const ollamaUrl = (settings?: z.infer<typeof ollama>) => settings?.url ?? 'http://127.0.0.1:11434'
 const commands = z.array(z.array(z.string().min(1)).min(1))
 const gate = z.strictObject({ commands: commands.min(1), maxRetries: z.number().int().min(0).max(10) })
 // A route is one way to run a step. `price` is in USD per million tokens, `cost` a rough USD estimate per call.
@@ -77,7 +85,7 @@ export const roadmap = z.strictObject({
       // Instructions that the reviewing agent would load from the checkout.
       '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
       // The folders, and a link that takes the place of one.
-      ...['.claude', '.codex', '.gemini'].flatMap((folder) => ['**/' + folder, '**/' + folder + '/**']),
+      ...['.claude', '.codex', '.gemini', '.pi'].flatMap((folder) => ['**/' + folder, '**/' + folder + '/**']),
       // Settings that make a package manager run code during setup or tests.
       '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts']),
 })
@@ -88,6 +96,7 @@ const schema = z.strictObject({
   profiles: z.record(name, z.record(z.enum(roles), spec)),
   accounts: z.record(name, z.string()),
   agentcore: agentcore.optional(),
+  ollama: ollama.optional(),
   setup: commands,
   gates: z.strictObject({ backend: gate, ui: gate, verifier: gate }),
   roadmap: roadmap.optional(),
@@ -111,8 +120,16 @@ export function checkSpec(label: string, value: unknown, settings?: AgentCore): 
   const checked = spec.parse(value)
   const { runner, cli, model, provider } = checked
   const native = nativeRunner(runner)
-  const inferred = inferProvider(model)
+  // Ollama serves models with names such as gpt-oss:20b, so a name says nothing there.
+  const inferred = provider === 'ollama' ? undefined : inferProvider(model)
   if (native !== (cli === 'strands')) throw Error(label + ': conflicting CLI and runner')
+  if (cli === 'pi') {
+    if (!provider || provider === 'bedrock') throw Error(label + ': pi needs provider anthropic, openai or ollama')
+    if (inferred && provider !== inferred) throw Error(label + ': model and provider disagree')
+    if (checked.planMode) throw Error(label + ': pi has no plan mode')
+    return checked
+  }
+  if (!native && provider === 'ollama') throw Error(label + ': use Ollama with cli pi or runner strands')
   if (native && (!provider || /^(opus|sonnet|haiku)$/.test(model) || /^gemini-/.test(model)))
     throw Error(label + ': supply a supported full native model ID and provider')
   if (native && inferred && provider !== inferred) throw Error(label + ': model and provider disagree')
@@ -189,7 +206,9 @@ export function configure(args: string[]) {
       (original.cli === 'strands' && !native
         ? original.provider === 'openai'
           ? 'codex'
-          : 'claude'
+          : original.provider === 'ollama'
+            ? 'pi'
+            : 'claude'
         : original.cli)
     if (requestedCli && native !== (requestedCli === 'strands'))
       throw Error(role + ': conflicting CLI and runner')
@@ -201,15 +220,17 @@ export function configure(args: string[]) {
     const model =
       flag('model') ??
       (native && Object.hasOwn(aliases, original.model) ? aliases[original.model] : original.model)
-    const provider = flag('provider') ?? inferProvider(model) ?? original.provider
-    if (!native && flag('provider')) throw Error(role + ': supply a matching CLI and model')
+    const kept = original.provider === 'ollama' && !flag('model') ? original.provider : undefined
+    const provider = flag('provider') ?? kept ?? inferProvider(model) ?? original.provider
+    const named = native || cli === 'pi'
+    if (!named && flag('provider')) throw Error(role + ': supply a matching CLI and model')
     const local = runner === 'strands' ? process.env.DEFAULT_CUSTOM_HARNESS : undefined
     const settings = {
       ...original,
       runner,
       cli: native ? 'strands' : cli,
       model,
-      provider: native ? provider : undefined,
+      provider: named ? provider : undefined,
       customHarness: native
         ? values['custom-harness'] || original.customHarness || local
         : undefined,

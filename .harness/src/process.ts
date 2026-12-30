@@ -37,6 +37,8 @@ export async function run(
   { signal, failed }: Extra = {},
 ) {
   const running = exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
+  // Nobody will type anything. Some programs, such as Pi, wait for the end of their input first.
+  running.child.stdin?.end()
   try {
     return (await running).stdout.trim()
   } catch (error) {

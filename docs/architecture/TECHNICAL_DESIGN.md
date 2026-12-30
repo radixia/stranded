@@ -69,6 +69,7 @@ The bundled [harness.yaml](../../.harness/harness.yaml) is for developing Strand
 | `setup` | Commands that run before development in each checkout and before integration checks. The list may be empty. |
 | `gates.<role>.commands` | Nonempty list of argument arrays. The controller runs each program in sequence in the role's checkout. |
 | `maxRetries` | Between 0 and 10 additional attempts. A value of 2 allows up to three development attempts. QA retries apply to the verdict, not the integration commands. |
+| `ollama` | Optional. `url` is the address of the Ollama server, without `/v1`. |
 | `agentcore` | Optional. `runtimeArn`, `region`, and optionally `qualifier` or a local `endpoint`. Required by the `agentcore` runner. |
 | `roadmap` | Optional limits, routes, checks and protected files for roadmap runs. The [quickstart](../../QUICKSTART.md#settings) lists every field. |
 
@@ -79,9 +80,11 @@ The `--profile` flag overrides the active profile. A role-specific setting such 
 | Headless | Claude and Antigravity receive the prompt with `-p`. Codex uses `exec`. The controller captures stdout. Claude answers in JSON, which adds tokens and cost. | Login from a temporary home and separation of final answers from diagnostic messages. |
 | Herdr | The [launcher](../../.harness/start-herdr.sh) opens the session. The controller creates a workspace, uses the returned pane and waits for CLI exit. The architect and QA save their response to the designated temporary file. | Leaving plan mode, early closure and custom session selection. |
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
+| Pi | `cli: pi` with `headless` or `herdr`, and provider `anthropic`, `openai` or `ollama`. The controller reads the JSON events, which carry tokens and cost. Pi loads no extensions or settings from the checkout. In a review it has no edit tools, and the sandbox is read-only. | Checked with Pi 1.12.0 against a stand-in server, without a model. `maxCost` is refused, because Pi has no option that stops at an amount. |
+| Ollama | `provider: ollama` with `runner: strands` or `cli: pi`. The address is `ollama.url` in the settings, by default `http://127.0.0.1:11434`. It costs nothing in the budget. | Checked against a stand-in server only. Give the model a context window that holds a whole step: Ollama cuts longer prompts. |
 | AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
-Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
+Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer (256 MiB for Pi, which writes all its events to stdout). The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
 
 ## 4. Decisions and failure cases
 

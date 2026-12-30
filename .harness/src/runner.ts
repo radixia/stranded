@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
-import { checkCap, checkSpec, dir, type Cap, type Config, type Role, type Spec } from './config.js'
+import { checkCap, checkSpec, dir, ollamaUrl, type Cap, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
 import { clip, environment, fenced, interruptible, redact, run, StepError, type Job } from './process.js'
@@ -57,6 +57,16 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?:
       ]
     case 'agy':
       return ['agy', ...model, interactive ? '-i' : '-p', prompt]
+    case 'pi':
+      return [
+        'pi', '--provider', spec.provider!, ...model,
+        ...(spec.effort ? ['--thinking', spec.effort] : []),
+        // The checkout must not bring code or settings of its own into the agent.
+        '--no-session', '--no-extensions', '--no-approve',
+        ...(writable ? [] : ['--exclude-tools', 'edit,write']),
+        ...(interactive ? [] : ['--mode', 'json']),
+        '--', prompt,
+      ]
     default:
       throw Error('Expected external CLI')
   }
@@ -174,6 +184,44 @@ export function claudeResult(raw: string): StepResult {
   return { output: data.result.trim(), usage }
 }
 
+// One JSON event per line. Each finished message of the agent carries the tokens and the cost of its own request.
+const message = z.object({
+  type: z.literal('message_end'),
+  message: z.object({
+    role: z.literal('assistant'),
+    content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+    stopReason: z.string(),
+    errorMessage: z.string().optional(),
+    usage: z.object({
+      input: count, output: count, cacheRead: count.default(0), cacheWrite: count.default(0),
+      cost: z.object({ total: z.number().min(0) }),
+    }),
+  }),
+})
+export function piResult(raw: string): StepResult {
+  const messages = raw.split('\n').filter((line) => line.startsWith('{"type":"message_end"')).flatMap((line) => {
+    // The process may have ended in the middle of a line.
+    try {
+      return message.safeParse(JSON.parse(line)).data?.message ?? []
+    } catch {
+      return []
+    }
+  })
+  const last = messages.at(-1)
+  if (!last) throw new StepError('pi ended without an answer')
+  const usage = messages.reduce((sum, { usage: u }) => ({
+    inputTokens: sum.inputTokens + u.input + u.cacheRead + u.cacheWrite,
+    outputTokens: sum.outputTokens + u.output,
+    costUsd: sum.costUsd + u.cost.total,
+  }), { inputTokens: 0, outputTokens: 0, costUsd: 0 })
+  if (last.stopReason === 'length') throw new StepError('Agent stopped: length', { usage, kind: 'stopped' })
+  if (last.stopReason !== 'stop') {
+    const text = redact(last.errorMessage || last.stopReason)
+    throw new StepError('pi\n' + clip(text, 2000), { usage, ...busy(text) })
+  }
+  return { output: last.content.filter((part) => part.type === 'text').map((part) => part.text).join('').trim(), usage }
+}
+
 // The CLIs report a busy service or a used-up plan in words only, after their own retries.
 export function busy(text: string): Pick<StepError, 'kind' | 'retryAfterMs'> {
   if (!/\b(?:429|529)\b|\brate.?limit|too many requests|\boverloaded|usage limit reached|hit your (?:usage )?limit/i.test(text)) return {}
@@ -189,12 +237,22 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
     } catch (error) {
       if (error instanceof StepError) return error
     }
-  return new StepError(message, timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000)))
+  let usage: StepResult['usage']
+  if (cli === 'pi')
+    try {
+      usage = piResult(stdout).usage
+    } catch (error) {
+      if (error instanceof StepError && error.usage) {
+        if (!timedOut) return error
+        usage = error.usage
+      }
+    }
+  return new StepError(message, { usage, ...(timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000))) })
 }
 
 export type Step = { label: string; spec: Spec; writable: boolean } & Cap
 // `paneStart` is how long a Herdr pane may take to run its first command.
-type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'> & { paneStart?: number }
+type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore' | 'ollama'> & { paneStart?: number }
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
 export async function runStep(config: StepConfig, step: Step, cwd: string, prompt: string): Promise<StepResult> {
   try {
@@ -212,7 +270,7 @@ async function perform(
   checkCap(label, { ...spec, maxCost, price })
   const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
   if (spec.runner === 'strands')
-    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, cap })
+    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, ollama: ollamaUrl(config.ollama), cap })
   if (spec.runner === 'agentcore') {
     checkSpec(label, spec, config.agentcore)
     return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap }, cwd)
@@ -246,7 +304,7 @@ async function external(
       console.log('Save the final response to', answer)
     }
     const argv = cliArgs(spec, prompt, writable || isPane, maxCost)
-    if (isPane && !writable) argv.splice(1, 0, '--add-dir', responseDir)
+    if (isPane && !writable && spec.cli !== 'pi') argv.splice(1, 0, '--add-dir', responseDir)
     const job = fenced(cwd, scratch, argv, writable)
     if (isPane && !writable) job.env.HARNESS_RESPONSE = answer
     if (isPane) delete job.env.CI
@@ -267,10 +325,28 @@ async function external(
       job.env.CODEX_HOME = join(scratch, '.codex')
       copyLogin(process.env.CODEX_HOME || join(homedir(), '.codex'), job.env.CODEX_HOME, ['auth.json'])
       if (process.env.OPENAI_API_KEY) job.env.CODEX_API_KEY = process.env.OPENAI_API_KEY
+    } else if (spec.cli === 'pi') {
+      job.env.PI_CODING_AGENT_DIR = join(scratch, '.pi')
+      job.env.PI_OFFLINE = '1'
+      if (spec.provider === 'ollama') {
+        const url = ollamaUrl(config.ollama)
+        mkdirSync(job.env.PI_CODING_AGENT_DIR)
+        writeFileSync(join(job.env.PI_CODING_AGENT_DIR, 'models.json'), JSON.stringify({
+          providers: { ollama: { baseUrl: url + '/v1', api: 'openai-completions', apiKey: 'ollama', models: [{ id: spec.model }] } },
+        }))
+        // Pi sends plain HTTP through a configured proxy too, which cannot reach this address.
+        const direct = [job.env.NO_PROXY ?? job.env.no_proxy, new URL(url).hostname].filter(Boolean).join(',')
+        Object.assign(job.env, { NO_PROXY: direct, no_proxy: direct })
+      } else {
+        copyLogin(process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi/agent'), job.env.PI_CODING_AGENT_DIR, ['auth.json'])
+        const key = spec.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'
+        if (process.env[key]) job.env[key] = process.env[key]
+      }
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
     if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer, config.paneStart) }
-    const output = await run(job, undefined, undefined, { signal: interrupt, failed: failure(spec.cli) })
-    return spec.cli === 'claude' ? claudeResult(output) : { output }
+    // Pi writes every step of its work to stdout, some of it more than once.
+    const output = await run(job, undefined, spec.cli === 'pi' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli) })
+    return spec.cli === 'claude' ? claudeResult(output) : spec.cli === 'pi' ? piResult(output) : { output }
   } finally {
     discardOwn(scratch)
   }

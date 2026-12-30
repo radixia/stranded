@@ -9,7 +9,7 @@ import { AnthropicModel } from '@strands-agents/sdk/models/anthropic'
 import { OpenAIModel } from '@strands-agents/sdk/models/openai'
 import { APIConnectionError as OpenAIConnectionError } from 'openai'
 import { z } from 'zod'
-import { dir, type Spec } from './config.js'
+import { dir, ollamaUrl, type Spec } from './config.js'
 import { Gate, interruptible, isolated, StepError } from './process.js'
 
 export const fsTool = resolve(dir, 'tools/fs.sh')
@@ -66,8 +66,11 @@ export function workspaceTools(
 
 // The provider SDKs also retry by themselves. Two layers multiply the requests to a service that already has
 // too many, so only Retries below does it.
-async function createModel(spec: Spec, region?: string): Promise<Model> {
+async function createModel(spec: Spec, region?: string, ollama = ollamaUrl()): Promise<Model> {
   const clientConfig = { maxRetries: 0 }
+  // Without a key of its own, the client would send the one for OpenAI to this server.
+  if (spec.provider === 'ollama')
+    return new OpenAIModel({ api: 'chat', modelId: spec.model, apiKey: 'ollama', clientConfig: { ...clientConfig, baseURL: ollama + '/v1' } })
   if (spec.provider === 'openai') return new OpenAIModel({ modelId: spec.model, clientConfig })
   if (spec.provider !== 'bedrock') return new AnthropicModel({ modelId: spec.model, clientConfig })
   region ??= process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION
@@ -153,7 +156,7 @@ export function clock(work = WORK) {
 }
 
 type Options = {
-  model?: Model; region?: string; execute?: Execute; signal?: AbortSignal
+  model?: Model; region?: string; ollama?: string; execute?: Execute; signal?: AbortSignal
   cap?: { maxCost: number; price: { input: number; output: number } }
 }
 export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: boolean, options: Options = {}) =>
@@ -161,11 +164,11 @@ export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: bo
 
 async function work(
   spec: Spec, cwd: string, prompt: string, writable: boolean,
-  { model, region, execute, signal, cap }: Options, interrupt: AbortSignal,
+  { model, region, ollama, execute, signal, cap }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
   const agent = new Agent({
-    model: model ?? (await createModel(spec, region)),
+    model: model ?? (await createModel(spec, region, ollama)),
     tools: [...workspaceTools(cwd, writable, spec.customHarness, execute, time.waited)],
     systemPrompt:
       'Work only in this checkout. The controller handles Git and runs the test suite. Follow the requested response format.',
@@ -181,6 +184,8 @@ async function work(
   // Failed steps cost money too. Zero means that nothing was used, and undefined that we cannot tell.
   const usage = () => {
     const { inputTokens, outputTokens } = agent.metrics.accumulatedUsage
+    // Nobody sends a bill for a model on a machine of your own.
+    if (spec.provider === 'ollama') return { inputTokens, outputTokens, costUsd: 0 }
     return inputTokens || outputTokens || !unknown ? { inputTokens, outputTokens } : undefined
   }
   let capped = false
