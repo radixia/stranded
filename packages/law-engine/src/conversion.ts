@@ -382,6 +382,9 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     const texts = new Set(good.filter(x => !x.r.doubts.length).map(x => linesOf(x.c.nodes).join(' ')));
     put(best ? { ok: true, doubts: [...best.r.doubts, ...(texts.size > 1 ? ['posizione letta in due modi'] : [])] } : tries[0]!.r);
   }
+  // Marks left open by a change would cut the law quoted after them.
+  const open = (x: Article | undefined) => { const t = x ? linesOf(x.nodes).join(' ') : '', c = (r: RegExp) => t.match(r)?.length ?? 0; return c(/"/g) % 2 > 0 || c(/«/g) !== c(/»/g); };
+  for (const id of touched) if (before.has(id) && open(get(id)) && !open(before.get(id))) log.push({ edit: { id: 'conv:marks', from: { article: 'Allegato', path: '' }, clause: '', article: id, path: [], doubts: [] }, ok: true, doubts: ['virgolette non bilanciate nel testo convertito'] });
   for (const id of touched) { const a = get(id); if (a) { settle(a.nodes); a.raw = linesOf(a.nodes).filter(l => !/^(?:\S+ )?\[\w+ ABROGATO\]$/.test(l)); } }
   return { act, log, before };
 }
