@@ -62,12 +62,17 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   const first = clean[0]!.slice(m[0].length);
   const body = [first, ...clean.slice(1)].filter(l => squash(l));
   const h = stripEditorial([heading]).lines.join(' ');
-  const nodes = buildTree(body);
-  if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
-  // Codes print the heading as a first line without brackets.
-  else if (annex && nodes.length > 1 && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
-    && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
-  return { annex, id: normNum(m[1]!), label: m[0].trim(), nodes, raw: h ? [h, ...body] : body, notes };
+  let made: Article['nodes'] | undefined;
+  const tree = () => {
+    const nodes = buildTree(body);
+    if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
+    // Codes print the heading as a first line without brackets.
+    else if (annex && nodes.length > 1 && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
+      && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
+    return nodes;
+  };
+  // An act has hundreds of articles and an edit needs one: the tree is built when first read.
+  return { annex, id: normNum(m[1]!), label: m[0].trim(), get nodes() { return made ??= tree(); }, set nodes(v) { made = v; }, raw: h ? [h, ...body] : body, notes };
 }
 
 export function parseAkn(xml: string): Act {

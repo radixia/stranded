@@ -138,14 +138,16 @@ export function loader(n: Normattiva): Load {
   const cache = new Map<string, Text>();
   return async (urn, date) => {
     const k = `${urn}@${date}`;
-    if (!cache.has(k)) {
-      let v: Text;
-      try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
-        if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
-      }
-      cache.set(k, v);
+    const have = cache.get(k);
+    if (have) { cache.delete(k); cache.set(k, have); return have; }
+    let v: Text;
+    try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
+      if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
     }
-    return cache.get(k)!;
+    // Budget laws are large: keep only the few texts in use.
+    if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+    cache.set(k, v);
+    return v;
   };
 }
 const LATER = 'non ancora scaricato', NONE = 'testo ufficiale non disponibile', PAST = 'in vigore dopo la data limite', HOLE = 'testo ufficiale incompleto nell\'esportazione XML';
@@ -172,6 +174,7 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
   };
   const { act, start, groups, left } = plan(await n.original(key), key.gu);
   const units: Unit[] = [], load = loader(n);
+  groups.sort((a, b) => a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0);
   const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act, officialEdits(await n.original(key))) : undefined;
   if (turned && turned > n.cutoff && left[LEFT.converted]) { left[LEFT.late] = left[LEFT.converted]!; delete left[LEFT.converted]; }
   for (const g of groups) {
@@ -268,7 +271,7 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     add(o, o.n.pointer); left[LEFT.pointer]! -= o.n.pointer; if (!left[LEFT.pointer]) delete left[LEFT.pointer];
   }
   for (const [k, t] of map) if (t.altered && t.id !== '*' && !third.has(k)) third.set(k, { urn: t.urn, annex: t.annex, id: t.id, count: 0 });
-  for (const [k, g] of third) {
+  for (const [k, g] of [...third].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
     const t = map.get(k) ?? map.get(`${sameAct(g.urn)}|*`);
     const last = (t?.now ?? []).reduce((d, e) => effect(e, day) > d ? effect(e, day) : d, day);
     const u: Unit = { act: act.urn, kind: 'conversion', target: g.urn, annex: g.annex, article: g.id, date: last,
