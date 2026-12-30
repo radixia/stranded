@@ -11,8 +11,10 @@ export interface Unit {
   act: string; target: string; annex: string; article: string; date: string;
   /** Edits the editors list for this article; at least one. */
   ordered: number;
-  status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
+  status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unproven' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
+  /** The engine changed nothing and only asks a person to look. Such a unit is "exact" when the official text did not change either. */
+  onlyDoubt?: boolean;
 }
 export interface ActScore { act: string; start: Start; units: Unit[] }
 
@@ -23,6 +25,7 @@ export const pickArt = (a: Act | undefined, annex: string, id: string): Article 
 /** Edits named in one of the editors' notes: one for each "(con l'art. ...)". */
 const count = (note: string) => Math.max(1, note.match(/\(con (?:l'|gli |il )/g)?.length ?? 1);
 
+export interface Plan { act: Act; start: Start; groups: Group[]; /** First doubt the engine raised about each act it could name. */ doubted: Map<string, string> }
 export interface Group {
   urn: string; annex: string; id: string; ordered: number; edits: Edit[];
   /** First day any of these edits applies, and the first day all do. */
@@ -31,7 +34,7 @@ export interface Group {
   book: string;
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string): { act: Act; start: Start; groups: Group[] } {
+export function plan(xml: string, published: string): Plan {
   const act = parseAkn(xml);
   act.published ||= published;
   const start = entryIntoForce(act), base = start.effect ?? start.date;
@@ -49,23 +52,27 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
   const edits = readEdits(act);
-  for (const e of edits) if (e.op?.t === 'repealAct' && !e.article)
+  for (const e of edits) if (e.op?.t === 'repealAct' && !e.article || e.everywhere)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
   for (const e of edits) if (e.target && e.article) {
+    // A mere doubt on an article nobody lists is no edit: counting it would add easy "exact" units.
     // An annex can be named more or less fully: "tabella A, parte III" for a document called "Tabella A".
     const id = e.place ? looseKey(e.article, e.place, [...groups.values()].filter(g => g.urn === e.target!.urn).map(g => g.id)) : e.article;
+    if (!e.op && !groups.has(`${e.target.urn}|${id}`)) continue;
     const g = at(e.target.urn, e.target.annex, id);
-    g.edits.push(e); g.book ||= e.target.annex;
+    g.edits.push(e); g.book ||= e.target.annex || e.target.book || '';
   }
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
     g.first = days[0]!; g.last = days[days.length - 1]!;
   }
-  return { act, start, groups: [...groups.values()] };
+  const doubted = new Map<string, string>();
+  for (const e of edits) if (e.target && !e.op && e.doubts.length && !doubted.has(e.target.urn)) doubted.set(e.target.urn, e.doubts[0]!);
+  return { act, start, groups: [...groups.values()], doubted };
 }
 
 export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
-  const { act, start, groups } = plan(await n.original(key), key.gu);
+  const { act, start, groups, doubted } = plan(await n.original(key), key.gu);
   const units: Unit[] = [];
   const cache = new Map<string, Act | 'missing' | 'later'>();
   const load = async (urn: string, date: string) => {
@@ -75,10 +82,13 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
       try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
         if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
       }
+      // Budget laws are large: keep only the few texts in use.
+      if (cache.size >= 6) cache.delete(cache.keys().next().value!);
       cache.set(k, v);
     }
     return cache.get(k)!;
   };
+  groups.sort((a, b) => a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0);
   for (const g of groups) {
     const u: Unit = { act: act.urn, target: g.urn, annex: g.annex, article: g.id, date: g.last,
       ordered: Math.max(1, g.ordered), status: 'missed', flagged: true, reasons: [] };
@@ -87,14 +97,21 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
     if (before === 'later' || after === 'later') { u.status = 'unscorable'; u.reasons = ['non ancora scaricato']; continue; }
     if (after === 'missing') { u.status = 'unscorable'; u.reasons = ['testo ufficiale non disponibile']; continue; }
-    if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
+    if (!g.edits.length) {
+      // On publication day there is no editors' list, so a miss is flagged only if the engine itself doubted something about that act.
+      const own = doubted.get(g.urn);
+      u.flagged = !!own; u.reasons = [own ?? 'modifica non letta']; continue;
+    }
     // The text to change is chosen from the instruction alone; the editors' list only says what to compare it with.
     const from = before === 'missing' ? {} : isAnnexKey(g.id) ? findAnnex(before.articles, g.id) : findArticle(before.articles, g.book, g.id);
-    const r = applyAll(from.article, g.edits);
-    u.reasons = [...new Set([...(from.doubt?.startsWith('allegato non trovato') ? [] : [from.doubt ?? ''].filter(Boolean)), ...r.edits.flatMap(x => x.doubts)])];
+    const old = before === 'missing' ? undefined : pickArt(before, g.annex, g.id), r = applyAll(from.article, g.edits);
+    u.reasons = [...new Set([...(from.doubt && !from.doubt.startsWith('allegato non trovato') ? [from.doubt] : []), ...r.edits.flatMap(x => x.doubts)])];
     u.flagged = u.reasons.length > 0;
+    if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
     const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
-    if (mine && mine === off) u.status = 'exact';
+    // The official text of the day before already had the edit: matching it proves nothing, and our date is in doubt.
+    if (mine && mine === off && canon(old) === off) u.status = 'unproven';
+    else if (mine && mine === off) u.status = 'exact';
     else { u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(mine, off); }
   }
   return { act: act.urn, start, units };
@@ -106,7 +123,9 @@ export function totals(scores: ActScore[]) {
   const all = sum(() => true);
   return {
     acts: scores.length, articles: us.length, articlesExact: us.filter(u => u.status === 'exact').length,
-    edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.status === 'wrong-flagged' || u.status === 'missed'),
-    silent: sum(u => u.status === 'wrong-silent'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
+    edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
+    /** Never read, and nothing told a person to look: only the editors' list reveals them. */
+    unseen: sum(u => u.status === 'missed' && !u.flagged),
+    silent: sum(u => u.status === 'wrong-silent'), unproven: sum(u => u.status === 'unproven'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
   };
 }

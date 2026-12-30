@@ -1,7 +1,8 @@
 import { AID, docWord, findAnnex, HEADING, isAnnexKey, normId, sameBook, segments, TABLE, type Slot } from './annex.ts';
-import { Citations, type ActRef } from './cite.ts';
+import { Citations, refOf, type ActRef } from './cite.ts';
 import { clauseDate } from './dates.ts';
-import { REFERS, RULES, UNIT, UNREAD, type Edit, type Op, type Step } from './directives.ts';
+import { REFERS, RULES, UNIT, UNREAD } from './annex-rules.ts';
+import type { Edit, Op, Step } from './directives.ts';
 import { LATIN, type Act, type Article, type Node } from './model.ts';
 import { closed, mask, QRE } from './quotes.ts';
 import { buildTree } from './structure.ts';
@@ -207,9 +208,9 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
   const own = (names: string, wanted?: string): { raw?: string[]; doubts: string[] } => ownAnnex(act, names, wanted);
   const push = (path: string, clause: string, c: Ctx, op: Op | undefined, extra: string[] = [], spot = c.spot) => {
     const key = [...spot.outer, spot.doc].filter(Boolean).join('/');
-    const doubts = [...(m.broken ? ['virgolette non bilanciate'] : []), ...extra, ...(c.target ? [] : ['atto da modificare non identificato'])];
+    const doubts = [...([...clause.matchAll(new RegExp(QRE, 'g'))].some(x => m.bad.has(+x[1]!)) ? ['virgolette non bilanciate'] : []), ...extra, ...(c.target ? [] : ['atto da modificare non identificato'])];
     out.edits.push({ id: `${art.id}:a${out.edits.length + 1}`, from: { article: art.id, path }, clause: show(clause.trim()),
-      target: c.target && { ...c.target, annex: '' }, article: key, path: [], place: spot.inner, op, effective: c.effective, doubts });
+      target: c.target && { urn: c.target.urn, annex: '' }, article: key, path: [], place: spot.inner, op, effective: c.effective, doubts });
     out.claimed.push({ article: art.id, text: show(clause.trim()) });
   };
   /** The act a text names as the one to change, passing over the present one and references. */
@@ -220,7 +221,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
   };
   const step = (c: Ctx, t: string): Ctx => {
     const f = locs(t), a = act0(t, f);
-    const base: Ctx = a ? { target: { urn: a.urn, annex: a.annex }, spot: { outer: [], inner: [] }, repeal: c.repeal, effective: c.effective } : c;
+    const base: Ctx = a ? { target: refOf(a), spot: { outer: [], inner: [] }, repeal: c.repeal, effective: c.effective } : c;
     return { ...base, spot: join(base.spot, f, t), effective: clauseDate(t) ?? c.effective };
   };
   const places = (l: Loc[]): Slot[] => {
@@ -337,7 +338,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
       if (inner) {
         const l = locs(inner), low = l.length ? Math.max(...l.map(f => RANK[f.kind])) : 0;
         spot = join(spot, l.filter(f => RANK[f.kind] < low), inner);
-        const a = cites.all(inner)[0]; if (a) next.target = { urn: a.urn, annex: a.annex };
+        const a = cites.all(inner)[0]; if (a) next.target = refOf(a);
         if (l.length) spot = { ...spot, inner: spot.inner.filter(p => RANK[p.kind] < low) };
       }
       const clauseText = best.pre + best.m[0];
@@ -357,7 +358,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
     }
     const here = step(cur, any ? '' : rest);
     if (!any && here.spot.doc && !here.spot.article && !hasKids && new RegExp(QRE).test(rest) && /sostituit|inserit|aggiunt|soppress|premess/i.test(rest)) {
-      out.edits.push({ id: `${art.id}:a${out.edits.length + 1}`, from: { article: art.id, path }, clause: show(rest.trim()), target: here.target && { ...here.target, annex: '' },
+      out.edits.push({ id: `${art.id}:a${out.edits.length + 1}`, from: { article: art.id, path }, clause: show(rest.trim()), target: here.target && { urn: here.target.urn, annex: '' },
         article: [...here.spot.outer, here.spot.doc].join('/'), path: [], place: here.spot.inner, effective: here.effective, doubts: ['istruzione sull\'allegato non compresa'] });
       out.claimed.push({ article: art.id, text: show(rest.trim()) });
     }
@@ -384,6 +385,8 @@ export function mergeAnnex(act: Act, general: Edit[]): Edit[] {
     if (!b) continue;
     // "Testo unico" may already be there: the annex the clause names says more.
     e.target = { ...e.target!, annex: b.doc };
+    // The general reader could not place the annex; now it has a name.
+    e.doubts = e.doubts.filter(d => !d.startsWith('parte dell\'atto non gestita'));
     // A note under an article has commas of its own: look for the words in the whole article instead.
     if (b.note && (e.op?.t === 'replaceWords' || e.op?.t === 'insertWords')) e.path = [];
   }

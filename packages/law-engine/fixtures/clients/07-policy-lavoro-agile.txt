@@ -1,0 +1,38 @@
+---
+id: policy-lavoro-agile
+client: Nembo Software S.r.l. (società inventata)
+kind: policy
+title: Policy sul lavoro agile e sull'uso degli strumenti aziendali
+date: 2021-07-01
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Finalità
+La policy regola il lavoro agile dei dipendenti di Nembo Software S.r.l. e l'uso degli strumenti informatici messi a disposizione.
+
+2. Accesso al lavoro agile
+2.1 L'accesso è volontario e richiede un accordo individuale scritto, a termine o a tempo indeterminato, ai sensi dell'art. 19 della legge n. 81/2017.
+2.2 Possono chiederlo i dipendenti con almeno tre mesi di anzianità, per un massimo di tre giorni la settimana.
+2.3 Se le richieste superano i posti disponibili, hanno priorità le lavoratrici nei tre anni successivi al congedo di maternità e i lavoratori con figli in condizioni di disabilità, come stabilito dall'art. 18, comma 3-bis, L. 81/2017.
+
+3. Luogo e orario
+3.1 Il dipendente sceglie un luogo idoneo per sicurezza e riservatezza.
+3.2 La fascia di contattabilità va dalle 9:30 alle 12:30 e dalle 14:30 alle 16:30. Fuori da essa il dipendente ha diritto alla disconnessione.
+
+4. Salute e sicurezza
+4.1 Ogni anno la società consegna al dipendente e al rappresentante dei lavoratori un'informativa scritta sui rischi generali e specifici, come richiede l'art. 22, co. 1, della L. 22 maggio 2017 n. 81.
+
+5. Strumenti aziendali
+5.1 Computer, telefono e posta elettronica sono strumenti di lavoro. L'uso personale è tollerato se non interferisce con l'attività.
+5.2 I log di accesso alla rete sono conservati per novanta giorni per ragioni di sicurezza informatica.
+5.3 Gli strumenti dai quali può derivare un controllo a distanza dell'attività dei lavoratori sono installati solo con accordo sindacale o con autorizzazione dell'Ispettorato, secondo l'art. 4 St. lav.
+
+6. Assegnazione dei progetti
+6.1 L'assegnazione dei progetti è proposta da un sistema che usa un algoritmo sulle competenze del personale. Il responsabile di area conferma o corregge la proposta.
+
+7. Recesso
+7.1 Ciascuna parte può recedere dall'accordo con trenta giorni di preavviso. Per i lavoratori disabili il termine non può essere inferiore a novanta giorni.
+
+8. Violazioni
+8.1 Le violazioni della policy possono dare luogo a sanzioni disciplinari secondo il CCNL.

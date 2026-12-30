@@ -1,6 +1,6 @@
 import { applyAnnex, isAnnexKey } from './annex.ts';
 import type { Edit, Op, Step } from './directives.ts';
-import { clone, node, type Article, type Kind, type Node } from './model.ts';
+import { clone, flat, node, type Article, type Kind, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT } from './novella.ts';
 import { closed } from './quotes.ts';
 import { buildTree, normNum } from './structure.ts';
@@ -268,6 +268,9 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       }
       const fresh = units(closed(op.text), 'comma');
       if (!fresh.length) return fail('testo da inserire vuoto');
+      // A text dated before the edit may already show it; adding it again would print it twice.
+      const added = squash(flat(fresh));
+      if (added.length > 40 && squash(flat(a.nodes)).includes(added)) doubts.push('il testo da aggiungere e\' gia\' presente: possibile doppia applicazione');
       let list: Node[], at: number;
       if (op.anchor) {
         const s = resolve(a, [...path, op.anchor]);
@@ -327,6 +330,8 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
       else r = fail('articolo da abrogare non trovato');
     } else if (!cur) r = fail('articolo da modificare non trovato');
     else r = applyOp(cur, e.path, op);
+    // Words changed throughout an act need not stand in this article.
+    if (e.everywhere && !r.ok) r = { ok: true, doubts: [] };
     log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts])] });
   }
   const clean = (n: Node) => { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; n.kids.forEach(clean); };

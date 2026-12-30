@@ -107,3 +107,17 @@ test('an act that drops its own annex later amends no other act', () => {
   const r = amend(A2, ["1. In sede di prima applicazione, l'allegato IV e' abrogato a decorrere dalla data di entrata in vigore di un regolamento adottato ai sensi della legge 1 marzo 2010, n. 99."]);
   assert.deepEqual(r.edits.filter(e => e.target), []);
 });
+test('the editors\' placeholder for a repealed annex or part is not law', () => {
+  const said = (...ls: string[]) => canon(annex('Tabella C', ls));
+  assert.equal(said('Tabella C', '[TABELLA ABROGATA DALLA L. 1 MARZO 2010, N. 99]'), said('Tabella C', '[TABELLA ABROGATA]'));
+  assert.equal(said('Tabella C', '1) VOCE SOPPRESSA DALLA L. 1 MARZO 2010, N. 99', '2) sale.'), said('Tabella C', '1) VOCE SOPPRESSA', '2) sale.'));
+  // Words of the law about something repealed stay.
+  assert.notEqual(said('Tabella C', 'la tabella abrogata dalla legge resta'), said('Tabella C', 'la tabella resta'));
+});
+test('an annex repealed with its act is flagged when its printed heading differs from its name', () => {
+  const order = ["1. La legge 1 marzo 2010, n. 99, e' abrogata."];
+  const gone = (first: string) => { const [e] = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [article('1', order)] });
+    return applyAll(annex('Allegato I', [first, '1) Dighe.']), [{ ...e!, article: 'allegato-i' }]).edits.flatMap(x => x.doubts).join(); };
+  assert.equal(gone('Allegato I'), '');
+  assert.match(gone('ALLEGATO I'), /intestazione/);
+});

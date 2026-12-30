@@ -3,14 +3,16 @@ import { flat, type Article } from './model.ts';
 /**
  * What "exactly" means: every word, figure and punctuation mark, in order.
  * Set aside only what is not law: spacing, and the wording of Normattiva's own
- * placeholder for a repealed unit ("COMMA ABROGATO DAL D.LGS. ...").
+ * placeholder for a repealed unit ("COMMA ABROGATO DAL D.LGS. ..."), be it part
+ * of an article or of an annex ("TABELLA ABROGATA DALLA L. ..."). A whole article,
+ * annex or act repealed is one thing, whichever of these words the editors print.
  */
-const PLACE = /\b(COMMA|LETTERA|NUMERO|PERIODO|ARTICOLO|RUBRICA|CAPOVERSO|PUNTO|PROVVEDIMENTO)\s*\(?(?:ABROGAT|SOPPRESS)[OA]\)?(?:\s+(?:DAL|DALLA|DALL'|DAI|DALLE)[^a-z]*?N\. ?\d+(?:\s*,? ?(?:COME MODIFICAT|CONVERTIT)[OA][^a-z]*?N\. ?\d+)*)?\s*\)?\.?;?/g;
+const PLACE = /\b(COMMA|LETTERA|NUMERO|PERIODO|ARTICOLO|RUBRICA|CAPOVERSO|PUNTO|VOCE|TABELLA|ALLEGATO|PARTE|SEZIONE|PROVVEDIMENTO)\s*\(?(?:ABROGAT|SOPPRESS)[OA]\)?(?:\s+(?:DAL|DALLA|DALL'|DAI|DALLE)[^a-z]*?N\. ?\d+(?:\s*,? ?(?:COME MODIFICAT|CONVERTIT)[OA][^a-z]*?N\. ?\d+)*)?\s*\)?\.?;?/g;
 export function canon(a: Article | undefined): string {
   if (!a) return '';
   return flat(a)
     .replace(PLACE, '[$1 ABROGATO]').replace(/\[+(\w+ ABROGATO)\]+/g, '[$1]')
-    .replace(/\[PROVVEDIMENTO/g, '[ARTICOLO').replace(/\](?: ?[.;])/g, ']')
+    .replace(/\[(?:PROVVEDIMENTO|TABELLA|ALLEGATO)(?= ABROGATO)/g, '[ARTICOLO').replace(/\](?: ?[.;])/g, ']')
     .replace(/\s*"\s*/g, '"')
     .replace(/\s+/g, ' ').replace(/ ([,;.:)])/g, '$1').replace(/([(«]) /g, '$1').replace(/ »/g, '»').trim();
 }

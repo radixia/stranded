@@ -39,3 +39,10 @@ test('the build fetcher refuses anything after the cutoff', () => {
   assert.equal(n.cutoff, BUILD_CUTOFF);
   assert.throws(() => n.akn({ urn: 'x', gu: '2020-01-01', code: 'x' }, '2024-01-01'), CutoffError);
 });
+test('adding a paragraph the text already has is flagged', () => {
+  const again = "Il registro resta aperto al pubblico nei giorni feriali.";
+  const r = amend([...LAW, `4. ${again}`], [`1. ${ON} dopo il comma 3 e' inserito il seguente: «3-bis. ${again}».`]);
+  assert.deepEqual(r.doubts, []);
+  const twice = amend([...LAW, `3-bis. ${again}`], [`1. ${ON} dopo il comma 3 e' inserito il seguente: «3-bis. ${again}».`]);
+  assert.match(twice.doubts.join(), /gia' presente/);
+});

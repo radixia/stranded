@@ -45,6 +45,9 @@ export const annexKey = (name: string): string => segments(name).join('/');
 /** An identity of a whole annex, as opposed to an article number. */
 export const isAnnexKey = (id: string) => new RegExp(`^(?:parte|titolo|sezione|${Object.values(SINGULAR).join('|')})(?:-|/|$)`).test(id);
 
+/** "art. 5", or "allegato II-bis" for a whole annex. */
+export const unitName = (id: string) => !isAnnexKey(id) ? `art. ${id}` : id.split('/').map(s => s.replace(/-(\S)/, ' $1').replace(/ ([ivxlc]+)(?=-|$)/, x => x.toUpperCase()).replace(/ [a-z]$/, x => x.toUpperCase())).join(', ');
+
 const ROMAN: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100 };
 /** "ii-bis" and "2-bis" name the same annex when only one of them exists. */
 const arabic = (seg: string) => seg.replace(/-([ivxlc]+)(?=-|$)/, (_, r: string) =>
@@ -108,7 +111,7 @@ export function findArticle(all: Article[], annex: string, id: string): { articl
     if (c.length > 1) return { doubt: `articolo ${id} non trovato in ${annex}` };
   }
   const hit = named ?? c.find(a => !a.annex);
-  if (hit) return { article: hit, ...(!annex && c.length > 1 ? { doubt: `l'articolo ${id} esiste sia nell'atto sia in un suo allegato` } : {}) };
+  if (hit) return { article: hit, ...(!named && c.length > 1 ? { doubt: `l'articolo ${id} esiste sia nell'atto sia in un suo allegato` } : {}) };
   if (c.length === 1) return { article: c[0]! };
   return c.length ? { doubt: `piu' allegati hanno un articolo ${id}` } : {};
 }
@@ -361,7 +364,10 @@ export function applyAnnex(a: Article, places: Slot[], op: Op, name = a.id, with
     }
     case 'repealAct': {
       // Repealed with its act, an annex keeps the title Normattiva files it under; repealed alone, its printed one.
-      t = `${(withAct ? undefined : HEADING.exec(t)?.[0]) ?? HEADING.exec(a.annex.split(/ - |-(?=[A-Z])/).pop()!)?.[0] ?? ''}\n${GONE('PROVVEDIMENTO')}`;
+      const printed = HEADING.exec(t)?.[0], filed = HEADING.exec(a.annex.split(/ - |-(?=[A-Z])/).pop()!)?.[0];
+      // Either form is found in the official text, and the instruction does not say which.
+      if (withAct && (filed !== a.annex && a.annex.endsWith(filed ?? '') || printed && printed !== filed)) doubts.push('allegato abrogato con il suo atto: forma dell\'intestazione da controllare');
+      t = `${(withAct ? undefined : printed) ?? filed ?? ''}\n${GONE('PROVVEDIMENTO')}`;
       return done();
     }
   }

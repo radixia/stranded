@@ -56,7 +56,8 @@ export function stripEditorial(ls: string[]): { lines: string[]; notes: string[]
 
 const ART = new RegExp(`^\\(*Art(?:icolo|t?)\\.?\\s*(${NUM}|unico)\\s*\\.?\\s*`, 'i');
 
-function article(annex: string, ls: string[], heading = ''): Article | undefined {
+/** One article from its lines, the first of which opens with "Art. N". */
+export function article(annex: string, ls: string[], heading = ''): Article | undefined {
   const { lines: clean, notes } = stripEditorial(ls);
   const m = ART.exec(clean[0] ?? '');
   if (!m) return undefined;
@@ -66,12 +67,17 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   const run = annex ? /^\((?:[^()]|\([^()]*\))*\)\.?(?= 1\. )/.exec(body[0] ?? '') : null;
   if (run) body.splice(0, 1, run[0], body[0]!.slice(run[0].length).trim());
   const h = stripEditorial([heading]).lines.join(' ');
-  const nodes = buildTree(body);
-  if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
-  // Codes print the heading as a first line without brackets.
-  else if (annex && nodes.length > 1 && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
-    && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
-  return { annex, id: normNum(m[1]!), label: m[0].trim(), nodes, raw: h ? [h, ...body] : body, notes };
+  let made: Article['nodes'] | undefined;
+  const tree = () => {
+    const nodes = buildTree(body);
+    if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
+    // Codes print the heading as a first line without brackets.
+    else if (annex && nodes.length > 1 && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
+      && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
+    return nodes;
+  };
+  // An act has hundreds of articles and an edit needs one: the tree is built when first read.
+  return { annex, id: normNum(m[1]!), label: m[0].trim(), get nodes() { return made ??= tree(); }, set nodes(v) { made = v; }, raw: h ? [h, ...body] : body, notes };
 }
 
 export function parseAkn(xml: string): Act {
@@ -118,7 +124,9 @@ export function parseAkn(xml: string): Act {
   const pm = /eli\/id\/(\d{4})\/(\d\d)\/(\d\d)/.exec(eli);
   return {
     urn, type: /urn:nir:[^:]*:([^:]*)/.exec(urn)?.[1] ?? '',
-    title: squash([...all(act, 'p')].slice(0, 2).map(text).join(' ')),
+    title: squash([...all(act, 'p')].slice(0, 2).map(text).join(' '))
+      // The front matter goes on to name later laws, even in a text dated before them.
+      .replace(/(Entrata in vigore[^:]*:\s*\d+\/\d+\/\d{4}).*$/, '$1').replace(/\s*Decreto-Legge (?:convertito|decaduto|non convertito)\b.*$/i, ''),
     published: pub?.attrs.date ?? (pm ? `${pm[1]}-${pm[2]}-${pm[3]}` : ''),
     articles, closing: concl ? squash(text(concl)) : '',
   };
