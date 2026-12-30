@@ -99,6 +99,7 @@ const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultim
 const AFTER_VERB = new RegExp(`^,? ?(?:altresi'|inoltre)?,? ?(?:(?:il|lo|la|i|gli|le) |l')`, 'i');
 /** A condition that narrows the instruction: nothing here can apply it. */
 const ONLY_IF = /(?<![\p{L}])(?:limitatamente|ad eccezione|fatt[oaie] salv[oaie]|salvo|tranne|eccetto|nella parte in cui|per la parte|nei limiti)(?![\p{L}])/iu;
+const SOME_USES = /^\W*(?:con (?:esclusivo )?(?:riguardo|riferimento)|relativamente|limitatamente|per quanto (?:riguarda|concerne)|in relazione) (?:a|al|alla|alle|agli|ai|il|la|le|gli|i)(?: sole)? ?(?:funzion|materi|competenz|attivit|compit)/i;
 const LOOKS_LIKE_EDIT = /(?<![\p{L}])(?:sostituit|sostitut|inserit|aggiunt|soppress|abrogat|premess|antepost|eliminat|modificat|rinumerat|ridenominat|rinominat)[aeio](?![\p{L}])/iu;
 const ORDERS_TEXT = new RegExp(`(?:seguent[ei]|parol[ae]|period[oi]|comm[ai]|letter[ae]|cifr[ae]|articol[oi]|rubrica|numer[oi]|titolo|sostituit[aeio]|inserit[aeio]|aggiunt[aeio])[^.;\u27e6]{0,40}${QRE}`, 'i');
 const RENUMBERS = /(?:e'|è|sono) (?:conseguentemente )?(?:rinumerat|ridenominat|rinominat)[aeio]/i;
@@ -282,7 +283,9 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     if (!article && op?.t !== 'repealAct') d.push('articolo da modificare non identificato');
     // "ovunque ricorrano" in a whole act.
     const everywhere = op?.t === 'replaceWords' && op.every && !article && !c.path.length && !!c.target && d.length === 1;
-    if (everywhere) d.length = 0;
+    // "Con riguardo alle funzioni in materia di energia, la denominazione A sostituisce, ovunque presente, B": where B is meant so, a person must tell.
+    if (op?.t === 'replaceWords' && op.every && SOME_USES.test(clause)) { op = undefined; d.push(PARTIAL); }
+    else if (everywhere) d.length = 0;
     // "alla parte IV, le parole ..., ovunque ricorrano": which articles, a person must tell.
     else if (op?.t === 'replaceWords' && op.every && !article && c.target) op = undefined;
     const e: Edit = { id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(printed ?? clause), target: c.target, article,

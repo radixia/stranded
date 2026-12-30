@@ -67,7 +67,8 @@ Each was checked against later versions of the same law, not assumed. The repair
 - **Unnumbered commas.** Older acts do not number them. The export opens each with a line break followed by a space; a break without the space is only a line.
 - **Points under a letter.** "i), ii)" after a letter that ends with a colon belong to that letter, and "aaa)" follows "zz)".
 - **Quoted units.** Commas quoted inside an amending law are its words, not its own commas. A quotation never closed ends where the law's own next comma begins.
-- **Marks printed twice** (",,", "..", "14.. Ferma restando") are left as they are, with a doubt on every edit to the article: the site mends them, or adds words lost between them, in the next version. In 2023, 22 wrong edits caught for 31 right ones flagged.
+- **Marks printed twice** (",,", "..", "14.. Ferma restando") are left as they are, with a doubt on every edit to the article: the site mends them, or adds words lost between them, in the next version. On ordinary edits of 2021 and 2023, 88 wrong edits caught for 55 right ones flagged.
+- **Lists of repeals in an annex** ("Le disposizioni di cui all'allegato 1 sono abrogate"): each row is an order; a row that is not plainly an article, a comma or an act is left with a doubt. **A name changed only for some functions** ("Con riguardo alle funzioni ...") is never applied: a person must say where it is meant.
 - **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.

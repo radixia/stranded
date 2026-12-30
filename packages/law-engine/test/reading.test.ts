@@ -175,3 +175,7 @@ test('a range takes what stands inside it, not what stands between it and the un
   assert.deepEqual(left('le lettere a) e d) sono soppresse'), ['b', 'c', 'd-bis', 'e', 'f']);
 });
 reads('"ovunque ricorrano" said once in front of two names', ["1. Alla legge 1 marzo 2010, n. 99, sono apportate le seguenti modificazioni:", "a) ovunque ricorrano, la denominazione «Ente A» e' sostituita dalla seguente: «Ente B» e l'acronimo «EA» e' sostituito dal seguente: «EB»."], ['99: Ente A > Ente B (sempre)', '99: EA > EB (sempre)']);
+test('a name changed only for some functions is left to a person', () => {
+  const [e] = edits(`1. Con riguardo alle funzioni di cui all'articolo 3 ${L}, la denominazione «Ente A» sostituisce, ovunque presente, la denominazione «Ente B».`);
+  assert.equal(e!.op, undefined); assert.ok(e!.doubts.includes('istruzione con eccezioni o condizioni'));
+});
