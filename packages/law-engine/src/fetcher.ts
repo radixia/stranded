@@ -24,9 +24,10 @@ export interface ActKey { urn: string; gu: string; code: string } // gu = ISO pu
 
 export const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** The longest acts (budget laws) take 15 seconds or more to begin answering: a short limit loses exactly the acts that matter most. */
 export function curl(args: string[]): Promise<{ ok: boolean; body: string; err: string }> {
   return new Promise(resolve =>
-    execFile('curl', ['-sS', '-L', '--connect-timeout', '8', '-m', '30', '--speed-time', '8', '--speed-limit', '100', '--compressed', '-A', UA, ...args], { maxBuffer: 1 << 29 }, (e, body, err) =>
+    execFile('curl', ['-sS', '-L', '--connect-timeout', '8', '-m', '120', '--speed-time', '45', '--speed-limit', '100', '--compressed', '-A', UA, ...args], { maxBuffer: 1 << 29 }, (e, body, err) =>
       resolve({ ok: !e, body, err: String(err || e || '') })));
 }
 
