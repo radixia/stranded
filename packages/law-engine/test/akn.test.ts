@@ -49,10 +49,18 @@ test('marks of quotation of other kinds', () => {
   assert.match(amend(law, [`1. ${ON} comma 1, le parole: ‹‹somma annua›› sono sostituite dalle seguenti: ‹‹quota mensile››.`]).text, /la quota mensile\.$/);
   assert.match(amend(law, [`1. ${ON} al comma 1, le parole: »somma annua» sono sostituite dalle seguenti: «quota mensile».`]).text, /la quota mensile\.$/);
 });
+test('a new unit whose opening mark is lost or stands after its label', () => {
+  const law = ['1. Il gestore versa la somma annua.', '2. Resta fermo.'];
+  for (const q of ['1-bis. Decide il socio.»', '1-bis. «Decide il socio.»']) assert.match(amend(law, [`1. ${ON} sono apportate le seguenti modificazioni:`, `a) dopo il comma 1 e' inserito il seguente: ${q};`, "b) al comma 2, la parola: «fermo» e' sostituita dalla seguente: «salvo»."]).text, /annua\. 1-bis\. Decide il socio\. 2\. Resta salvo\.$/);
+});
 test('instructions with small misprints', () => {
   const law = ['1. Il gestore versa la somma annua.', '2. Resta fermo.'];
   assert.match(amend(law, [`1. ${ON} comma 1, dopo la parola: «gestore» sono inseritele seguenti: «del registro».`]).text, /gestore del registro versa/);
   assert.match(amend(law, [`1. ${ON} il comma 2 e' sostituito dal seguente; «2. Tutto cambia.».`]).text, /2\. Tutto cambia\.$/);
+});
+test('one quotation across two sentences is changed once', () => {
+  const r = amend(['1. Il gestore tiene il registro. Il socio lo legge. Il comune decide.'], [`1. ${ON} al comma 1, al primo e al secondo periodo, le parole: «tiene il registro. Il socio lo legge» sono sostituite dalle seguenti: «decide».`]);
+  assert.match(r.text, /^1\. Il gestore decide\. Il comune decide\.$/); assert.ok(!r.doubts.join().includes('non trovate'));
 });
 test('a reference to be understood otherwise changes no text, and says so', () => {
   const edits = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [article('1', ["1. Ogni riferimento al Ministero dei ponti contenuto nella legge 1 marzo 2010, n. 99, deve intendersi riferito al Ministero delle strade."])] });

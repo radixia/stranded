@@ -575,6 +575,8 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     else r = applyOp(cur, e.path, op);
     // Words changed throughout an act need not stand in this article.
     if (e.everywhere && !r.ok) r = { ok: true, doubts: [] };
+    // "al primo e al secondo periodo, le parole: «... Fine. Inizio ...»": one quotation across both, changed already.
+    if (!r.ok && op?.t === 'replaceWords' && /[.;] \p{Lu}/u.test(op.old) && e.path[e.path.length - 1]?.kind === 'period' && log.some(l => l.ok && l.edit.clause === e.clause && l.edit.op?.t === 'replaceWords' && l.edit.op.old === op.old && l.edit.path.length === e.path.length)) r = { ok: true, doubts: [] };
     if (e.among && !r.ok && /^parole non trovate/.test(r.doubts[0] ?? '')) absent.push(log.length);
     log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts, ...lost])] });
   }

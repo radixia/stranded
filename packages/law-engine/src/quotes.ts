@@ -31,6 +31,8 @@ export function mask(src: string): Masked {
     .replace(/‹\u200b?‹|<<(?=\S)/g, '«').replace(/›\u200b?›|(?<=\S)>>/g, '»');
   // "e' inserito il seguente: 1-bis. «Testo»": the label printed before the mark.
   src = src.replace(new RegExp(`(?<=(?:inserit|aggiunt|sostituit)[oaie] (?:da(?:l|i|lle|lla) |i[l]? |l[ae] )?seguent[ei]:\\s*)(\\d+(?:-(?:${LATIN}))?\\.|[a-z]{1,2}(?:-(?:${LATIN}))?\\)) ?([«"])(?=\\p{Lu})`, 'gu'), '$2$1 ');
+  // "e' aggiunto il seguente: 2-bis. Testo»": closed, never opened.
+  src = src.replace(new RegExp(`(?<=(?:inserit|aggiunt|sostituit)[oaie] (?:da(?:l|i|lle|lla) |i[l]? |l[ae] )?seguent[ei]:\\s*)(?=(?:\\d+(?:-(?:${LATIN}))?\\.|[a-z]{1,2}(?:\\)|-(?:${LATIN})\\)?)) [^«»]*»)`, 'gu'), '«');
   const quotes: string[] = [], bad = new Set<number>();
   let text = '', i = 0, ended = -1, printed = 0;
   const take = (from: number, to: number, ok: boolean) => {
