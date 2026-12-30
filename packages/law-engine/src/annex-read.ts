@@ -285,6 +285,8 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
     for (const [re, kind] of [[QUOTED, 'set'], [DROP, 'drop']] as const) if ((x = exec(re))) {
       const c = at(/,? (?:e'|è|sono) /i);
       if (!c.spot.doc || c.spot.article || c.spot.inner.length) continue;
+      // "Le disposizioni elencate nell'allegato 1 sono abrogate": not the annex.
+      if (kind === 'drop' && /(?:disposizion|norm|provvediment|att)[ei] (?:\p{L}+ )?(?:di cui|elencat|indicat|riportat|contenut)[^.;:]*$/iu.test(t.slice(0, x.index + 1))) continue;
       if (self(c)) {
         // "l'allegato I.2 e' abrogato a decorrere da ...": the act's own annex; the acts cited after it are not repealed.
         if (kind === 'drop') out.claimed.push({ article: art.id, text: show(t.trim()) });

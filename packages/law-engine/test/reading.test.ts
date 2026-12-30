@@ -159,3 +159,11 @@ test('a quotation never closed ends where an item of the act goes on', () => {
   const m = mask("l'articolo 5 e' sostituito dal seguente: «Art. 5. 1. Dura dieci anni; aaa) gli articoli 13 e 14 sono abrogati;");
   assert.match(m.text, /aaa\) gli articoli 13 e 14 sono abrogati/); assert.deepEqual([...m.bad], [0]);
 });
+test('provisions repealed by a list in an annex are read row by row, and a row not understood is doubted', () => {
+  const part = (annex: string, id: string, raw: string[]) => ({ annex, id, label: '', nodes: buildTree(raw), raw, notes: [] });
+  const es = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [
+    part('', '1', ["1. Le disposizioni di cui all'allegato 1 al presente decreto sono abrogate."]),
+    part('Allegato 1', 'allegato-1', ['ALLEGATO 1', '1', 'Articolo 5, comma 2, della legge 1 marzo 2010, n. 99.', '2', 'Quanto resta della legge 2 marzo 2011, n. 98, in materia di cavalli.'])] });
+  assert.deepEqual(es.map(short), ['99 art. 5: via comma 2', '98: ?']);
+  assert.equal(es[0]!.doubts.length, 0); assert.match(es[1]!.doubts[0]!, /non letta/);
+});

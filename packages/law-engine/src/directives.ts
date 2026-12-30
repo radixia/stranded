@@ -144,8 +144,31 @@ export function readEdits(act: Act): Edit[] {
   const cites = new Citations(act.urn);
   const out: Edit[] = [];
   cites.learn(act.title);
-  for (const art of act.articles) if (!art.annex) readArticle(art, cites, out);
+  for (const art of act.articles) if (!art.annex) { readArticle(art, cites, out); listed(act, art, out); }
   return mergeAnnex(act, out);
+}
+/** "Le disposizioni di cui all'allegato 1 sono abrogate": each line of that annex is read as an order of its own. */
+export const LISTS = /(?:disposizioni|norme|provvedimenti|atti) (?:\p{L}+ )?(?:di cui|elencat[ei]|indicat[ei]|riportat[ei]|contenut[ei]) (?:al|all'|nell'|nella |alla )(allegato|tabella|elenco)(?: ([A-Z]|\d+|[IVX]+)(?![\p{L}\d]))?[^.;:]{0,80}? sono abrogat[ei]/iu;
+function listed(act: Act, art: Article, out: Edit[]) {
+  for (const l of art.raw) {
+    const m = LISTS.exec(l), label = /^\S+[.)]/.exec(l)?.[0] ?? ''; if (!m) continue;
+    const of = act.articles.filter(a => a.annex && a.annex.toLowerCase() === `${m[1]}${m[2] ? ` ${m[2]}` : ''}`.toLowerCase());
+    if (of.length !== 1) continue;
+    // A row names an act; its number and its closing stop are set aside.
+    const rows = of[0]!.raw.map(r => r.replace(/^(?:\d+|[a-z]{1,2})[.)] /, '').replace(/[.;]\s*$/, '')).filter(r => / n\. ?\d/.test(r));
+    rows.forEach((r, i) => {
+      const own: Edit[] = [], from = { article: art.id, path: label };
+      readArticle({ ...art, raw: ['1. Sono abrogati:', `a) ${r[0]!.toLowerCase()}${r.slice(1)};`] }, new Citations(act.urn), own);
+      // "Quanto resta della legge ...": less than the act it names.
+      const plain = /^(?:l'|gli |il |i |le |la )?(?:articol|comm|letter|legge|decret|regi)/i.test(r);
+      const good = plain ? own.filter(e => e.target?.urn && /^repeal/.test(e.op?.t ?? '')) : [];
+      for (const [k, e] of good.entries()) out.push({ ...e, id: `${art.id}:${m[1]!.toLowerCase()}-${i + 1}${k ? `.${k + 1}` : ''}`, from });
+      if (!good.length) {
+        const target = new Citations(act.urn).all(r).find(c => c.urn);
+        out.push({ id: `${art.id}:${m[1]!.toLowerCase()}-${i + 1}`, from, clause: r, ...(target ? { target: { urn: target.urn, annex: target.annex } } : {}), path: [], doubts: ["riga dell'elenco delle abrogazioni non letta"] });
+      }
+    });
+  }
 }
 
 const SPACED = new RegExp(`(\\d-(?:${LATIN}))\\. (?=\\d{1,2}, comm)`, 'gi');

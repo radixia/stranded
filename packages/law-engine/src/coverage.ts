@@ -259,7 +259,7 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
       const label = l.groups!.label?.toLowerCase(), of = act.articles.filter(a => a.annex && (!label || new RegExp(`(?<![\\p{L}\\d])${label}(?![\\p{L}\\d])`, 'iu').test(a.annex)));
       const names = new Citations();
       for (const x of of) for (const row of x.raw) {
-        for (const r of refs(row, names)) if (r.act.urn && r.article) out.push({ signal: 'list', from: { article: art.id, path }, text: `${line.trim()} | ${row}`, target: r.act, article: r.article, why: WHY.list });
+        for (const r of refs(row, names)) if (r.act.urn && r.article && !edits.some(e => e.op && e.target?.urn === r.act.urn && e.article === r.article)) out.push({ signal: 'list', from: { article: art.id, path }, text: `${line.trim()} | ${row}`, target: r.act, article: r.article, why: WHY.list });
         names.learn(row);
       }
     }
