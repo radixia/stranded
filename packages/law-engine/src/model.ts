@@ -25,6 +25,8 @@ export interface Article {
   raw: string[];
   /** Numbers of Normattiva's update notes, whose inline markers are not law. */
   notes: string[];
+  /** The export lacks a passage of this article that could not be put back. */
+  incomplete?: boolean;
 }
 export interface Act {
   urn: string;

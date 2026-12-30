@@ -125,8 +125,10 @@ function asUnit(op: Op): Op {
   const l = labelOf(op.text);
   return l && l.rest ? { t: 'insertUnit', kind: l.kind, where: 'end', text: op.text } : op;
 }
-const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: di interpunzione)?|period[oi]|numer[oi]|espression[ei]|importo|rubrica)`;
+const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: d(?:i |')interpunzione)?|period[oi]|numer[oi]|espression[ei]|importo|rubrica)`;
 
+/** Two pieces of text that follow one another: no space before punctuation. */
+const next = (a: string, b: string) => /^[,;.:)]/.test(b) ? a + b : `${a} ${b}`;
 type Rule = [RegExp, (m: RegExpExecArray, q: (i?: string) => string, h: H) => Op | undefined];
 interface H { units(t: string): Step[]; pre: string }
 const rx = (s: string) => new RegExp(s.replaceAll('%Q', QRE), 'i');
@@ -149,6 +151,13 @@ const RULES: Rule[] = [
     (m, q) => ({ t: 'replaceWords', old: q(m[1]), text: '', every: !!m[2] })],
   [rx(`(dopo|prima del(?:la|le)?|prima di) (?:l[ae] |il )?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque)[^,;:]*,?)?) ${INS},? (?:l[ae]|il|i) seguent[ei](?: ${PAR})?:? ?%Q`),
     (m, q) => ({ t: 'insertWords', where: /^dopo/i.test(m[1]!) ? 'after' : 'before', anchor: q(m[2]), text: q(m[4]), every: !!m[3] })],
+  // "dopo le parole A, la parola B e' soppressa": B is only the one that follows A.
+  [rx(`dopo (?:le parole|la parola|il numero|il segno[^:\u27e6]*):? ?%Q,? (?:l[ae]|il|i) ${PAR}:? ?%Q,? (?:sono|e'|è) (?:soppress|eliminat)[aeio]`),
+    (m, q) => ({ t: 'replaceWords', old: next(q(m[1]), q(m[2])), text: q(m[1]), every: false })],
+  [rx(`dopo (?:le parole|la parola|il numero|il segno[^:\u27e6]*):? ?%Q,? (?:l[ae]|il|i) ${PAR}:? ?%Q,? ${SOST}(?: ${PAR})?:? ?%Q`),
+    (m, q) => ({ t: 'replaceWords', old: next(q(m[1]), q(m[2])), text: next(q(m[1]), q(m[3])), every: false })],
+  [rx(`all[ae] (?:parole|parola):? ?%Q,? (?:sono|e'|è) premess[aeio],? (?:l[ae]|il|i) seguent[ei](?: ${PAR})?:? ?%Q`),
+    (m, q) => ({ t: 'insertWords', where: 'before', anchor: q(m[1]), text: q(m[2]), every: false })],
   // additions at the end or the start
   [rx(`(?:(?:e'|è|sono) )?(?:aggiunt|inserit)[aeio],? in fine,? (?:l[ae]|il|i) seguent[ei]:? ?(parol[ae]|period[oi])?:? ?%Q`),
     (m, q) => ({ t: 'append', what: /^period/i.test(m[1] ?? '') ? 'period' : 'words', text: q(m[2]) })],

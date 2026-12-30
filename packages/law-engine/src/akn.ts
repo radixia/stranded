@@ -1,3 +1,4 @@
+import { restoreLost } from './lost.ts';
 import { normNum, buildTree } from './structure.ts';
 import { NUM, node, type Act, type Article } from './model.ts';
 import { all, find, isEl, kid, kids, parseXml, text, type El } from './xml.ts';
@@ -71,6 +72,7 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
 
 export function parseAkn(xml: string): Act {
   const act = find(parseXml(xml), 'act') ?? (() => { throw new Error('no <act>'); })();
+  const incomplete = restoreLost(act);
   const urn = [...all(act, 'FRBRalias')].find(a => a.attrs.name === 'urn:nir')?.attrs.value ?? '';
   const pub = find(act, 'publication');
   const eli = [...all(act, 'FRBRalias')].find(a => a.attrs.name === 'eli')?.attrs.value ?? '';
@@ -81,7 +83,7 @@ export function parseAkn(xml: string): Act {
     const head = kid(a, 'heading');
     const rest: El = { ...a, kids: a.kids.filter(k => !isEl(k) || (k.name !== 'num' && k.name !== 'heading')) };
     const art = article('', [num, ...lines(rest)], head ? text(head) : '');
-    if (art) articles.push(art);
+    if (art) { if (incomplete.has(a)) art.incomplete = true; articles.push(art); }
   }
   const att = find(act, 'attachments');
   if (att) for (const d of all(att, 'doc')) {

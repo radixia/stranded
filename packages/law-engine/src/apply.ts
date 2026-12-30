@@ -1,7 +1,7 @@
 import type { Edit, Op, Step } from './directives.ts';
 import { clone, node, type Article, type Kind, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT } from './novella.ts';
-import { closed } from './quotes.ts';
+import { closed, JOIN } from './quotes.ts';
 import { buildTree, normNum } from './structure.ts';
 
 export interface Applied { ok: boolean; doubts: string[] }
@@ -11,7 +11,6 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
  * Instructions count sentences and paragraphs as they stood before the act.
  * JOIN hides the sentence breaks of new text, so "il sesto periodo" still means the old sixth.
  */
-const JOIN = '\u2060';
 const hideBreaks = (s: string) => s.replace(/([.]["»)]*) (?=["«(]*[A-ZÈÀ\[])/g, `$1${JOIN} `);
 const tidy = (s: string) => squash(s).replace(/ ([,;.:)»])/g, '$1').replace(/([(«]) /g, '$1');
 
@@ -49,7 +48,7 @@ function child(list: Node[], s: Step): Node | undefined {
 
 interface Spot { nodes: Node[]; list: Node[]; period?: string; alinea?: boolean }
 /** Walk a location down the tree. */
-function resolve(a: Article, path: Step[]): Spot | string {
+export function resolve(a: Article, path: Step[]): Spot | string {
   let list = a.nodes, at: Node | undefined;
   const spot: Spot = { nodes: a.nodes.filter(n => n.kind !== 'rubric'), list };
   for (const s of path) {
@@ -165,7 +164,11 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     case 'repealAct': return fail('riguarda l\'intero atto');
     case 'replaceWords': {
       const old = squash(op.old), text = squash(op.text);
-      if (op.to === undefined && !op.toEnd) return edit(old, (t, i) => t.slice(0, i) + text + t.slice(i + old.length), op.every);
+      if (op.to === undefined && !op.toEnd) return edit(old, (t, i) => {
+        // Quoted text is read without its outer spaces: words must not run together.
+        const a = t.slice(0, i), z = t.slice(i + old.length), gap = (x?: string, y?: string) => wordy(x) && wordy(y) ? ' ' : '';
+        return a + gap(a[a.length - 1], text[0]) + text + gap(text[text.length - 1], z[0]) + z;
+      }, op.every);
       let missing = false;
       const r = edit(old, (t, i) => {
         let end: number;
@@ -300,6 +303,11 @@ export function readArticles(text: string, annex: string): Article[] {
   });
 }
 
+/** Drop the working marks once all the edits of an act are made. */
+export function settle(ns: Node[]) {
+  for (const n of ns) { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; settle(n.kids); }
+}
+
 export interface ArticleResult { article?: Article; repealed?: boolean; edits: { edit: Edit; ok: boolean; doubts: string[] }[] }
 
 /** Apply, in order, every edit that one act makes to one article. */
@@ -324,7 +332,6 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     else r = applyOp(cur, e.path, op);
     log.push({ edit: e, ok: r.ok, doubts: [...new Set([...e.doubts, ...r.doubts])] });
   }
-  const clean = (n: Node) => { n.text = n.text.replaceAll(JOIN, ''); n.tail = n.tail.replaceAll(JOIN, ''); delete n.fresh; n.kids.forEach(clean); };
-  cur?.nodes.forEach(clean);
+  if (cur) settle(cur.nodes);
   return { article: cur, repealed, edits: log };
 }

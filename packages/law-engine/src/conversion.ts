@@ -1,0 +1,400 @@
+import { applyOp, readArticles, resolve, settle } from './apply.ts';
+import { Citations } from './cite.ts';
+import { readEdits, type Edit, type Step, type UnitKind } from './directives.ts';
+import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
+import { mask, OPEN_END, Q, QRE } from './quotes.ts';
+import { buildTree, normNum } from './structure.ts';
+
+/**
+ * Decree-laws converted into law.
+ *
+ * A decree-law amends other laws from its publication. The conversion law
+ * amends the decree-law itself, usually in an annex printed as one run of text:
+ * "All'articolo 1: al comma 2, le parole: ...; dopo il comma 3 e' inserito ...".
+ * From then on the edits that count are those ordered by the converted text.
+ */
+export interface Conversion {
+  /** The decree-law converted. */
+  urn: string;
+  amended: boolean;
+  /** Decree-laws, or some of their articles, that this law repeals before conversion, saving past effects. */
+  dropped: { urn: string; articles?: string[] }[];
+}
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** What a law converts, read from its own articles. */
+export function conversionOf(law: Act): Conversion | undefined {
+  if (law.type && law.type !== 'legge') return undefined;
+  const cites = new Citations();
+  let found: Conversion | undefined;
+  const dropped: Conversion['dropped'] = [];
+  for (const a of law.articles) if (!a.annex) for (const line of a.raw) {
+    const t = mask(line).text;
+    cites.learn(t);
+    const dl = cites.all(t).filter(c => /:decreto\.legge:/.test(c.urn));
+    if (!dl.length) continue;
+    // "Il decreto-legge X e' convertito in legge" or "E' convertito in legge ... il decreto-legge X".
+    const m = /\bconvertit[oi] in legge\b/i.exec(t);
+    if (m && !found) {
+      const own = dl[0]!.end <= m.index ? dl[0] : dl.find(c => c.at >= m.index);
+      if (own) { found = { urn: own.urn, amended: /con (?:le |la )?(?:seguent[ei] )?modificazion/i.test(t), dropped }; continue; }
+    }
+    const gone = /\b(?:e'|è|sono) abrogat[oi]\b/i.exec(t);
+    if (!gone || !/validi gli atti/i.test(t)) continue;
+    const subject = t.slice(0, gone.index), arts = new RegExp(`^\\s*(?:\\d+\\S*\\.\\s*)?(?:L'articolo|Gli articoli) (${NUM}(?:(?:, | e )${NUM})*) del decreto-legge`, 'i').exec(subject);
+    const acts = dl.filter(c => c.end <= gone.index);
+    if (arts && acts[0]) dropped.push({ urn: acts[0].urn, articles: arts[1]!.split(/, | e /).map(normNum) });
+    else if (/^\s*(?:\d+\S*\.\s*)?(?:Il|I) decret[oi]-legge\b/i.test(subject)) for (const c of acts) dropped.push({ urn: c.urn });
+  }
+  return found;
+}
+
+/** An edit to the decree-law. */
+export interface DecreeEdit {
+  edit: Edit;
+  /**
+   * Where to make it, most likely first. `inner` is set when the place is inside
+   * the text that the decree-law quotes ("al capoverso 2-bis").
+   */
+  at: { path: Step[]; inner?: Step[] }[];
+}
+
+const ORDINALS = ['primo', 'secondo', 'terzo', 'quarto', 'quinto', 'sesto', 'settimo', 'ottavo', 'nono', 'decimo', 'undicesimo', 'dodicesimo'];
+const O = `(?:${ORDINALS.join('|')}|ultimo|penultimo)`;
+const LET = `[a-z]{1,2}(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
+const N1 = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
+const PREP = `(?:al |alla |allo |all'|ai |agli |alle |nel |nella |nello |nell'|nei |nelle |negli )`;
+const OF = `(?:del |della |dello |dell')`;
+const ITEM = [
+  `(?<cap>capovers[oi])(?: (?<capn>(?:(?:comma|lettera|numero|articolo|art\\.) )?(?:${LET}\\)|${N1}\\)?)))?`,
+  `articolo (?<art>${NUM})`, `comma (?<com>${NUM})`, `(?<como>${O}) comma`, `lettera (?<let>${LET})\\)`,
+  `numero (?<num>${N1})\\)`, `(?<per>${O}) periodo`, `(?<ali>alinea|parte introduttiva)`, `(?<rub>rubrica)`,
+].join('|');
+const FIRST = new RegExp(`^\\s*(?:e,? )?${PREP}(?:medesim[oa] |stess[oa] )?(?:${ITEM})(?![\\w-])`, 'i');
+const NEXT = new RegExp(`^(?:\\s*[:,]\\s*|\\s+)(?:e,? )?(?:${PREP}|${OF})?(?:${ITEM})(?![\\w-])`, 'i');
+const RANK: Record<UnitKind, number> = { article: 0, rubric: 1, comma: 1, alinea: 1.5, letter: 2, number: 3, sub: 4, period: 5 };
+
+const ordinal = (w: string) => { const i = ORDINALS.indexOf(w.toLowerCase()); return i >= 0 ? `#${i + 1}` : /^pen/i.test(w) ? '#-2' : '#-1'; };
+function label(s: string): Step {
+  const m = /^(?:(comma|lettera|numero|articolo|art\.) )?(.+?)(\)?)$/i.exec(s.trim())!, num = normNum(m[2]!);
+  const kind: UnitKind = /^art/i.test(m[1] ?? '') ? 'article' : /^[a-z]/i.test(num) ? 'letter' : m[3] || /^num/i.test(m[1] ?? '') ? 'number' : 'comma';
+  return { kind, num };
+}
+const words = (path: Step[]) => path.map(s => {
+  const n = +s.num.slice(1), o = s.num[0] !== '#' ? '' : n === -1 ? 'ultimo' : n === -2 ? 'penultimo' : ORDINALS[n - 1]!;
+  switch (s.kind) {
+    case 'comma': return o ? `${o} comma` : `comma ${s.num}`;
+    case 'letter': return `lettera ${s.num})`;
+    case 'number': case 'sub': return `numero ${s.num})`;
+    case 'period': return `${o} periodo`;
+    case 'alinea': return 'alinea';
+    case 'rubric': return 'rubrica';
+    default: return '';
+  }
+}).filter(Boolean).join(', ');
+
+/** Places named at the head of an instruction: "al comma 1, lettera a), capoverso 2-bis, secondo periodo". */
+function head(t: string): { steps: Step[]; quoted?: Step[]; article?: string; rest: string } {
+  const steps: Step[] = []; let quoted: Step[] | undefined, article: string | undefined, rest = t;
+  for (let re = FIRST; ; re = NEXT) {
+    const m = re.exec(rest); if (!m) break;
+    const g = m.groups!;
+    if (g.cap) quoted = g.capn ? [label(g.capn)] : [];
+    else if (g.art && !quoted) article = normNum(g.art);
+    else {
+      const s: Step = g.art ? { kind: 'article', num: normNum(g.art) } : g.com ? { kind: 'comma', num: normNum(g.com) } : g.como ? { kind: 'comma', num: ordinal(g.como) }
+        : g.let ? { kind: 'letter', num: normNum(g.let) } : g.num ? { kind: 'number', num: normNum(g.num) }
+        : g.per ? { kind: 'period', num: ordinal(g.per) } : g.ali ? { kind: 'alinea', num: '' } : { kind: 'rubric', num: '' };
+      (quoted ?? steps).push(s);
+    }
+    rest = rest.slice(m[0].length);
+  }
+  const sort = (x: Step[]) => x.sort((a, b) => RANK[a.kind] - RANK[b.kind]);
+  sort(steps); if (quoted) sort(quoted);
+  return { steps, quoted, article, rest: rest.replace(/^\s*[:,]\s*/, '') };
+}
+/** Go from one place to the next: what ranks at or below the new place is left behind. */
+const move = (from: Step[], to: Step[]): Step[] => to.length
+  ? [...from.filter(s => s.kind !== 'rubric' && RANK[s.kind] < RANK[to[0]!.kind] && !(s.kind === 'alinea' && to[0]!.kind !== 'period')), ...to] : from;
+
+const SUBJECT = new RegExp(`^\\s*(?:dopo |prima del(?:la |l'| )?)?(?:l'|il |la |i |le |gli )?(?:${O} )?(comm[ai]|letter[ae]|numer[oi]|period[oi]|rubrica)(?= )(?!:)`, 'i');
+const VERB = /\b(?:sostituit|inserit|aggiunt|soppress|abrogat|premess|eliminat|precedut)[aeio]\b/i;
+const START = `(?:l[ae] parol[ae]\\b|il segno\\b|dopo\\b|prima del|${PREP}(?:parol[ae]\\b|${ITEM.replace(/\?<\w+>/g, '?:')})|(?:il|la|i|le|gli|l')\\s?(?:${O} (?:comma|periodo)|comm[ai]|letter[ae]|numer[oi]|capovers[oi]|articol[oi]|rubrica|period[oi]|alinea)\\b|(?:e'|sono) aggiunt)`;
+const CUT = new RegExp(`(?:,? e,? |, )(?=${START})`, 'gi');
+/** One instruction may hold several, joined by commas and "e". */
+function pieces(t: string): string[] {
+  const out: string[] = []; let from = 0;
+  for (const m of t.matchAll(CUT)) {
+    if (!VERB.test(t.slice(from, m.index)) || !VERB.test(t.slice(m.index))) continue;
+    out.push(t.slice(from, m.index)); from = m.index + m[0].length;
+  }
+  out.push(t.slice(from));
+  return out;
+}
+
+const ANNEX = /^(?:allegato.*|modificazioni apportate.*|\(?(?:di cui all')?art(?:icolo|\.).{0,40}\)?)$/i;
+/** Text that lists the changes: the annex, or what follows "con le seguenti modificazioni:". */
+function changes(law: Act): string {
+  const annex = law.articles.filter(a => a.annex || !a.id).flatMap(a => a.raw)
+    .flatMap(l => { const h = /^(?:allegato\s+)?modificazioni apportate[^«]*?decreto-legge [^«]*?\d{4}, n\. ?\d+\.?/i.exec(l); return h ? [h[0].replace(/^allegato\s+/i, ''), l.slice(h[0].length).trim()].filter(Boolean) : [l]; });
+  const title = annex.findIndex(l => /^modificazioni apportate/i.test(l.trim()));
+  const at = title >= 0 ? title + 1 : annex.findIndex(l => /^(?:all'|dopo |l'articolo|gli articoli|prima del|all[ae] |al |nel)/i.test(l.trim()) && !ANNEX.test(l.trim()));
+  if (at >= 0) return annex.slice(at).join('\n');
+  const body = law.articles.filter(a => !a.annex).map(a => a.raw.join('\n')).join('\n');
+  const m = /convertito in legge[^«]{0,400}?con le seguenti modificazioni\s*:/i.exec(body);
+  return m ? body.slice(m.index + m[0].length) : '';
+}
+
+/** Read the changes a conversion law makes to its decree-law. */
+export function readConversion(law: Act, urn: string): DecreeEdit[] {
+  const src = changes(law), out: DecreeEdit[] = [];
+  if (!src) return out;
+  // One unclosed quotation mark must not hide the rest: read article by article.
+  const all = mask(src).broken ? src.split(CHUNK) : [src];
+  for (const part of all) readPart(part, urn, out);
+  return out;
+}
+/** Where the changes to the next article start, when quotes cannot be trusted. */
+const CHUNK = new RegExp(`(?<=[»a-z]\\.)(?<!\\d-[a-z]+\\.)\\s+(?=(?:All'articolo ${NUM}(?::|(?<=».{0,40}),)|(?:Dopo|Prima del)\\s?l'articolo ${NUM}(?:,| e'| sono)|L'articolo ${NUM} e' (?:soppr|sost)|Gli articoli ))`);
+function readPart(src: string, urn: string, out: DecreeEdit[]) {
+  const m = mask(src), t = squash(m.text);
+  const show = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${m.quotes[+i]}»`);
+  const id = /decreto\.legge:(\d{4})-(\d\d)-(\d\d);(\w+)/.exec(urn);
+  const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+  const act = id ? `decreto-legge ${+id[3]!} ${MONTHS[+id[2]! - 1]} ${id[1]}, n. ${id[4]}` : 'decreto-legge 1 gennaio 1900, n. 1';
+  const target = { urn, annex: '' };
+  // A full stop outside the quotes closes the changes to one article.
+  for (const sentence of t.split(/(?<!\bn)\.\s+(?=[A-Z])/)) {
+    let article: string | undefined, path: Step[] = [], inner: Step[] | undefined, annexed = '';
+    for (const clause of sentence.split(/;\s*/)) for (let piece of pieces(clause)) {
+      if (!piece.trim()) continue;
+      const h = head(piece);
+      let at: DecreeEdit['at'];
+      if (h.article) { article = h.article; path = []; inner = undefined; }
+      const alt = /^\s*(?:all'|all[ae] |nell[ae]? ?|al )\s?(?:allegat|tabell|titol|cap[oi]\b|part[ei]\b|sezion)[^:,]*/i.exec(h.rest);
+      if (alt && !h.article) annexed = squash(alt[0]);
+      let rest = h.rest;
+      // "dopo il capoverso 2-bis e' inserito": the unit named is inside the quoted text.
+      const cap = /\bcapovers[oi]\b/i.test(rest.replace(new RegExp(QRE, 'g'), ''));
+      if (h.quoted) { path = move(path, h.steps); inner = h.quoted; at = [{ path, inner }]; }
+      else if (inner && h.steps.length) {
+        const deep = move(inner, h.steps), flatter = move(path, h.steps);
+        const within = RANK[h.steps[0]!.kind] > Math.max(0, ...inner.map(s => RANK[s.kind])), outside = path.some(s => RANK[s.kind] >= RANK[h.steps[0]!.kind]);
+        at = within && !outside ? [{ path, inner: deep }, { path: flatter }] : [{ path: flatter }, { path, inner: deep }];
+        if (within && !outside) inner = deep; else { path = flatter; inner = undefined; }
+      } else {
+        path = move(path, h.steps); at = [{ path }];
+        if (inner) at = [{ path, inner }, { path }];
+      }
+      if (cap) {
+        rest = rest.replace(new RegExp(`(?:l'|il |i )?capovers[oi] ((?:(?:comma|lettera|numero) )?(?:${LET}\\)|${N1}\\)?))(?: e (${LET}\\)|${N1}\\)?))?`, 'gi'), (_, a: string, b?: string) => {
+          const x = label(a), y = b ? label(b) : undefined, two = !!y;
+          const w = x.kind === 'letter' ? two ? 'le lettere' : 'la lettera' : x.kind === 'number' ? two ? 'i numeri' : 'il numero' : two ? 'i commi' : 'il comma';
+          const p = x.kind === 'comma' ? '' : ')';
+          return `${w} ${x.num}${p}${y ? ` e ${y.num}${p}` : ''}`;
+        });
+        at = [{ path, inner: inner ?? [] }];
+      }
+      // "la rubrica", "il comma 3", "dopo la lettera a)": the unit named replaces what stood at its level.
+      const unit = SUBJECT.exec(rest);
+      if (unit) {
+        const r = /^ru/i.test(unit[1]!) ? 0 : /^comm/i.test(unit[1]!) ? 1 : /^lett/i.test(unit[1]!) ? 2 : /^num/i.test(unit[1]!) ? 3 : 5;
+        const up = (p: Step[]) => p.filter(s => s.kind !== 'rubric' && RANK[s.kind] < r && !(r < 5 && s.kind === 'alinea'));
+        if (r === 0) { at = [{ path: [] }]; inner = undefined; path = []; }
+        else at = at.map(w => w.inner ? { path: w.path, inner: up(w.inner) } : { path: up(w.path) });
+        // After a quoted comma, "la lettera b)" may be the decree-law's own.
+        if (at.length === 1 && at[0]!.inner && !h.quoted && !cap) at.push({ path: up(path) });
+      }
+      const from = { article: 'Allegato', path: article ? `art. ${article}` : '' };
+      const bad = (why: string) => out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article, path: at[0]!.path, doubts: [why] } });
+      if (annexed) { article = undefined; bad(`modifica fuori dagli articoli (${annexed.slice(0, 60)})`); continue; }
+      if (!VERB.test(rest)) { if (rest.trim()) bad('istruzione non compresa'); continue; }
+      let got = false;
+      const lead = (p: Step[]) => `${article ? `All'articolo ${article} del ${act}` : `Al ${act}`}${p.length ? `, ${words(p)}` : ''}, `;
+      const read = (p: Step[]) => readEdits({ urn: '', type: '', title: '', published: '', closing: '',
+        articles: [{ annex: '', id: 'x', label: '', nodes: [], raw: [`1. ${lead(p)}${show(rest)}.`], notes: [] }] });
+      const main = read(at[0]!.inner ?? at[0]!.path), other = at[1] && read(at[1].inner ?? at[1].path);
+      main.forEach((e, i) => {
+        got = true;
+        const ways = [main, ...(other && other.length === main.length ? [other] : [])].map((es, k) =>
+          at[k]!.inner ? { path: at[k]!.path, inner: es[i]!.path } : { path: es[i]!.path });
+        const same = ways.length === 2 && !ways[0]!.inner && !ways[1]!.inner;
+        if (e.op && (e.op.t === 'insertUnit' && e.op.kind !== 'period' || e.op.t === 'replaceUnit' && e.op.units[0]!.kind !== 'period')) e.op.text = OPEN_END(e.op.text);
+        out.push({ at: same ? [ways[0]!] : ways, edit: { ...e, id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article: e.article ?? article, path: ways[0]!.path,
+          doubts: [...e.doubts, ...(m.broken ? ['virgolette non bilanciate'] : [])] } });
+      });
+      if (!got) bad('istruzione non compresa');
+    }
+  }
+}
+
+const SPLIT = /(?<=[;:.»"])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/;
+const linesOf = (ns: Node[]): string[] => ns.flatMap(n => [squash(`${n.label} ${n.text}`), ...linesOf(n.kids), ...(n.tail ? [n.tail] : [])]);
+
+/**
+ * The article with quoted law kept inside the unit that quotes it. In the
+ * official layout a quoted "b-bis)" stands on its own line and looks like a
+ * letter of the decree-law.
+ */
+export function nested(a: Article): Article {
+  const top = a.nodes[0]; let rub = top?.kind === 'rubric' ? clone(top) : undefined;
+  let body = rub && a.raw[0] === rub.text ? a.raw.slice(1) : a.raw;
+  // Heading and text printed on one line.
+  const cut = rub && !body.length ? /^(.*?[^\s:]) (?=1\. ["«A-ZÈ])/.exec(rub.text) : undefined;
+  if (rub && cut) { rub.text = cut[1]!; body = a.raw[0]!.slice(cut[0].length).split(/(?<=[.;:»])\s+(?=(?:\d+(?:-\w+)?\.|[a-z](?:-\w+)?\)) )/); }
+  const plain = !rub && !a.nodes.some(n => n.num) ? /^([A-ZÈ][^.;:«»]{4,300}) (?=1\. ["«A-ZÈ])/.exec(body[0] ?? '') : null;
+  if (plain) { rub = node('rubric', '', '', plain[1]!); body = [...body[0]!.slice(plain[0].length).split(/(?<=[.;:»])\s+(?=(?:\d+(?:-\w+)?\.|[a-z](?:-\w+)?\)) )/), ...body.slice(1)]; }
+  const src = body.join('\n'), m = mask(src);
+  if (m.broken) return clone(a);
+  const [o, c] = src.includes('«') ? ['«', '»'] : src.includes('“') ? ['“', '”'] : ['"', '"'];
+  const back = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `${o}${m.quotes[+i]}${c}`);
+  const walk = (n: Node) => { n.text = back(n.text); n.tail = back(n.tail); n.kids.forEach(walk); };
+  const nodes = buildTree(m.text.split('\n'));
+  nodes.forEach(walk);
+  return { ...a, nodes: rub ? [rub, ...nodes.filter(n => n.kind !== 'rubric')] : nodes, raw: a.raw };
+}
+
+interface Tried { ok: boolean; doubts: string[] }
+/** Edit the law quoted at a place of the decree-law. */
+function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Edit['op']>): Tried {
+  const spot = resolve(a, path.filter(s => s.kind !== 'period' && s.kind !== 'alinea'));
+  if (typeof spot === 'string') return { ok: false, doubts: [spot] };
+  const want = inner[0]?.kind === 'article' ? inner[0] : undefined, steps = want ? inner.slice(1) : inner;
+  const named = steps[0] && steps[0].num[0] !== '#' && RANK[steps[0].kind] <= 3 ? steps[0] : op.t === 'insertUnit' ? op.anchor : op.t === 'replaceUnit' || op.t === 'repealUnit' ? op.units[0] : undefined;
+  interface Hit { n: Node; field: 'text' | 'tail'; open: string; close: string; m: ReturnType<typeof mask>; i: number; lead: string; nodes: Node[] }
+  const hits: Hit[] = [];
+  const look = (n: Node) => {
+    for (const field of ['text', 'tail'] as const) {
+      const src = n[field]; if (!/[«“"]/.test(src)) continue;
+      const m = mask(src); if (m.broken) continue;
+      const [open, close] = src.includes('«') ? ['«', '»'] : src.includes('“') ? ['“', '”'] : ['"', '"'];
+      m.quotes.forEach((q, i) => {
+        if (!/seguent[ei][^\u27e6]{0,40}$/i.test(m.text.slice(0, m.text.indexOf(Q(i))))) return;
+        let body = q, lead = '';
+        const h = new RegExp(`^\\s*Art(?:icolo|\\.) ?(${NUM})\\s*\\.?\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\)\\.?)?\\s*[-–.]*\\s*`, 'i').exec(q);
+        if (want) { if (!h || normNum(h[1]!) !== want.num) return; }
+        if (h) { lead = q.slice(0, h[0].length); body = q.slice(h[0].length); }
+        const nodes = buildTree(body.split('\n').flatMap(l => l.split(SPLIT)));
+        const has = (ns: Node[]): boolean => ns.some(x => x.num === named!.num && (x.kind === named!.kind || x.kind === 'sub') || has(x.kids));
+        if (named && named.num[0] !== '#' && !has(nodes)) return;
+        if (!named && !steps.length && 'old' in op && !squash(q).includes(squash(op.old))) return;
+        hits.push({ n, field, open: open!, close: close!, m, i, lead, nodes });
+      });
+    }
+    n.kids.forEach(look);
+  };
+  spot.nodes.forEach(look);
+  if (!hits.length) return { ok: false, doubts: ['capoverso non trovato'] };
+  if (hits.length > 1) return { ok: false, doubts: ['capoverso presente piu\' volte'] };
+  const h = hits[0]!, sub: Article = { annex: '', id: '', label: '', nodes: h.nodes, raw: [], notes: [] };
+  const r = applyOp(sub, steps, op);
+  if (!r.ok) return r;
+  h.m.quotes[h.i] = `${h.lead}${linesOf(sub.nodes).join('\n')}`;
+  h.n[h.field] = h.m.text.replace(new RegExp(QRE, 'g'), (_, i: string) => `${h.open}${h.m.quotes[+i]}${h.close}`);
+  return r;
+}
+
+export interface Converted {
+  act: Act;
+  /** Changes by article of the decree-law, with what is not certain. */
+  log: { edit: Edit; ok: boolean; doubts: string[] }[];
+  before: Map<string, Article>;
+}
+/** Apply a conversion to the decree-law as first published. */
+export function convert(decree: Act, edits: DecreeEdit[]): Converted {
+  const act = clone(decree), log: Converted['log'] = [], before = new Map<string, Article>(), touched = new Set<string>();
+  for (const a of decree.articles) if (!a.annex) before.set(a.id, a);
+  const get = (id: string | undefined) => act.articles.find(a => !a.annex && a.id === id);
+  let last: string | undefined;
+  for (const { edit, at } of edits) {
+    const op = edit.op, id = edit.article;
+    const put = (r: Tried) => { log.push({ edit, ok: r.ok, doubts: [...new Set([...edit.doubts, ...r.doubts])] }); };
+    if (!op || !id) { put({ ok: false, doubts: edit.doubts.length ? [] : ['istruzione non compresa'] }); continue; }
+    const cur = get(id);
+    if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
+      const fresh = readArticles(op.text, '').find(a => a.id === id);
+      if (!fresh) { put({ ok: false, doubts: ['articolo non leggibile nel testo nuovo'] }); continue; }
+      // The heading is copied with the full stop that the annex prints.
+      const r = fresh.nodes[0];
+      if (r?.kind === 'rubric' && op.text.replace(/\s+/g, ' ').includes(`${r.text}.`)) r.text += '.';
+      if (op.t === 'insertUnit' && cur) { put({ ok: false, doubts: ['articolo gia\' presente'] }); continue; }
+      const m = /(dopo|prima del)\s?l'articolo (\S+)/i.exec(edit.clause.split('«')[0]!);
+      const anchor = m && normNum(m[2]!), i = act.articles.findIndex(a => !a.annex && a.id === (get(last)?.id && log[log.length - 1]?.edit.clause === edit.clause ? last : anchor));
+      if (cur) act.articles[act.articles.indexOf(cur)] = fresh;
+      else if (i < 0) act.articles.push(fresh);
+      else act.articles.splice(/^dopo/i.test(m?.[1] ?? 'dopo') ? i + 1 : i, 0, fresh);
+      touched.add(id); last = id;
+      put({ ok: true, doubts: !cur && i < 0 ? ['posizione del nuovo articolo non trovata'] : [] });
+      continue;
+    }
+    if (!cur) { put({ ok: false, doubts: ['articolo da modificare non trovato'] }); continue; }
+    if (op.t === 'repealUnit' && op.units[0]!.kind === 'article') {
+      cur.nodes = [{ kind: 'comma', num: '', label: '', text: '[ARTICOLO ABROGATO]', kids: [], tail: '' }];
+      touched.add(id); put({ ok: true, doubts: [] }); continue;
+    }
+    if (!touched.has(id)) { const n = nested(cur); act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
+    const a = get(id)!;
+    // Try each reading of the place on a copy. Two that both work are a doubt.
+    const tries = at.map(w => { const c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, op) : applyOp(c, w.path, op) }; });
+    const good = tries.filter(x => x.r.ok);
+    // Words that occur once in the whole unit need no finer place.
+    if (!good.length && at[0]!.inner && (op.t === 'replaceWords' || op.t === 'insertWords')) {
+      const c = clone(a), r = applyOp(c, at[0]!.path.filter(s => s.kind !== 'alinea' && s.kind !== 'period'), op);
+      if (r.ok) good.push({ c, r });
+    }
+    const best = good.find(x => !x.r.doubts.length) ?? good[0];
+    if (best) act.articles[act.articles.indexOf(a)] = best.c;
+    const texts = new Set(good.filter(x => !x.r.doubts.length).map(x => linesOf(x.c.nodes).join(' ')));
+    put(best ? { ok: true, doubts: [...best.r.doubts, ...(texts.size > 1 ? ['posizione letta in due modi'] : [])] } : tries[0]!.r);
+  }
+  for (const id of touched) { const a = get(id); if (a) { settle(a.nodes); a.raw = linesOf(a.nodes).filter(l => !/^(?:\S+ )?\[\w+ ABROGATO\]$/.test(l)); } }
+  return { act, log, before };
+}
+
+/** What changes for one article of a third law when the decree-law is converted. */
+export interface Turn { urn: string; annex: string; id: string; was: Edit[]; now: Edit[]; doubts: string[] }
+const sig = (e: Edit) => JSON.stringify([e.path, e.op, e.effective ?? '']);
+/** Articles of other laws whose edits the conversion added, changed or removed. */
+export function turns(decree: Act, c: Converted): Turn[] {
+  const map = new Map<string, Turn>();
+  const put = (es: Edit[], k: 'was' | 'now') => {
+    for (const e of es) if (e.target && (e.article || e.op?.t === 'repealAct')) {
+      const id = e.article ?? '*', key = `${e.target.urn}|${id}`;
+      let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id, was: [], now: [], doubts: [] });
+      t[k].push(e);
+    }
+  };
+  put(readEdits(decree), 'was'); put(readEdits(c.act), 'now');
+  const unsure = new Map<string, string[]>();
+  for (const l of c.log) if (l.doubts.length && l.edit.article) unsure.set(l.edit.article, [...(unsure.get(l.edit.article) ?? []), ...l.doubts]);
+  const out: Turn[] = [];
+  for (const t of map.values()) {
+    if (t.was.map(sig).join() === t.now.map(sig).join()) continue;
+    for (const a of new Set([...t.was, ...t.now].map(e => e.from.article))) for (const d of unsure.get(a) ?? []) t.doubts.push(`testo convertito dell'art. ${a}: ${d}`);
+    t.doubts = [...new Set(t.doubts)];
+    out.push(t);
+  }
+  return out;
+}
+
+const parts = (a: Article) => {
+  const seen = new Map<string, number>();
+  return a.nodes.map(n => { const k = n.kind === 'rubric' ? 'rubric' : n.num || 'plain', i = seen.get(k) ?? 0; seen.set(k, i + 1); return { key: `${k}#${i}`, n, text: linesOf([n]).join(' ') }; });
+};
+/**
+ * Replay another act's changes. `own` is the article as this decree-law left it,
+ * `now` the same article later, `mine` the article with the converted edits.
+ * Works comma by comma; two changes to one comma cannot be replayed.
+ */
+export function replay(own: Article, now: Article, mine: Article): Article | undefined {
+  const o = parts(own), n = parts(now), m = parts(mine), t = (x: typeof o, k: string) => x.find(p => p.key === k)?.text;
+  const out: Node[] = [];
+  const order = [...n.map(p => p.key)];
+  for (const [i, p] of m.entries()) if (!order.includes(p.key)) { const prev = i ? order.indexOf(m[i - 1]!.key) : -1; order.splice(prev + 1, 0, p.key); }
+  for (const k of order) {
+    const a = t(o, k), b = t(n, k), c = t(m, k), src = a === b ? m : a === c || b === c ? n : undefined;
+    if (!src) return undefined;
+    const x = src.find(p => p.key === k); if (x) out.push(clone(x.n));
+  }
+  return { ...clone(mine), nodes: out };
+}
