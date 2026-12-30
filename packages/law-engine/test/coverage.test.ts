@@ -68,3 +68,7 @@ test('a new chapter heading alone concerns the articles after it, not the text o
   const all = readAll(act("1. Alla legge 5 marzo 1999, n. 901, sono apportate le seguenti modificazioni:\na) all'articolo 3 e' premessa la seguente partizione: «Capo II. Disposizioni finali».\nb) all'articolo 5, comma 1, le parole «dieci» sono sostituite dalle seguenti: «venti»."));
   assert.deepEqual(all.map(e => [e.article, e.op?.t, e.doubts[0]]), [[undefined, undefined, 'nuova partizione: gli articoli che seguono vi rientrano'], ['5', 'replaceWords', undefined]]);
 });
+test('words changed throughout a part of an act concern articles nobody named', () => {
+  const [e] = readAll(act("1. Alla legge 5 marzo 1999, n. 901, alla parte II, titolo I, le parole «e simili», ovunque ricorrano, sono soppresse."));
+  assert.deepEqual([e!.article, e!.op, e!.doubts.includes('articolo da modificare non identificato')], [undefined, undefined, true]);
+});

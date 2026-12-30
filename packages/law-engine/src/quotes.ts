@@ -33,6 +33,8 @@ export function mask(src: string): Masked {
   src = src.replace(new RegExp(`(?<=(?:inserit|aggiunt|sostituit)[oaie] (?:da(?:l|i|lle|lla) |i[l]? |l[ae] )?seguent[ei]:\\s*)(\\d+(?:-(?:${LATIN}))?\\.|[a-z]{1,2}(?:-(?:${LATIN}))?\\)) ?([«"])(?=\\p{Lu})`, 'gu'), '$2$1 ');
   // "e' aggiunto il seguente: 2-bis. Testo»": closed, never opened.
   src = src.replace(new RegExp(`(?<=(?:inserit|aggiunt|sostituit)[oaie] (?:da(?:l|i|lle|lla) |i[l]? |l[ae] )?seguent[ei]:\\s*)(?=(?:\\d+(?:-(?:${LATIN}))?\\.|[a-z]{1,2}(?:\\)|-(?:${LATIN})\\)?)) [^«»]*»)`, 'gu'), '«');
+  // «"4-bis. "Testo".»: the mark printed on both sides of the label, closed once.
+  src = src.replace(new RegExp(`(?<=seguent[ei]:\\s*)(["«]\\d+(?:-(?:${LATIN}))?\\. )["«](?=\\p{Lu}[^"«»]*["»][;.,]?\\s*(?:\\n|$))`, 'gu'), '$1');
   const quotes: string[] = [], bad = new Set<number>();
   let text = '', i = 0, ended = -1, printed = 0;
   const take = (from: number, to: number, ok: boolean) => {

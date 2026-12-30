@@ -75,3 +75,7 @@ test('"ovunque ricorrano" after the verb', () => {
   const r = amend(['1. Il canone vale dieci. Il canone resta.'], [`1. ${ON} al comma 1 le parole «Il canone» sono sostituite, ovunque ricorrano, dalle seguenti: «La tassa».`]);
   assert.equal(r.text, '1. La tassa vale dieci. La tassa resta.'); assert.deepEqual(r.doubts, []);
 });
+test('a mark printed on both sides of the new label', () => {
+  const r = amend(['1. Il socio paga.', '2. Resta fermo il canone.'], [`1. ${ON} sono apportate le seguenti modificazioni:`, `a) il comma 1 e' sostituito dal seguente: "1. "Il gestore paga.".`, `b) al comma 2, la parola "canone" e' sostituita dalla seguente: "prezzo".`]);
+  assert.equal(r.text, '1. Il gestore paga. 2. Resta fermo il prezzo.');
+});

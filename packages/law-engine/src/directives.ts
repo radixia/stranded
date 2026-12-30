@@ -260,6 +260,8 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     // "ovunque ricorrano" in a whole act.
     const everywhere = op?.t === 'replaceWords' && op.every && !article && !c.path.length && !!c.target && d.length === 1;
     if (everywhere) d.length = 0;
+    // "alla parte IV, le parole ..., ovunque ricorrano": which articles, a person must tell.
+    else if (op?.t === 'replaceWords' && op.every && !article && c.target) op = undefined;
     const e: Edit = { id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(printed ?? clause), target: c.target, article,
       path: c.path, op, effective: c.effective, ...(everywhere ? { everywhere } : {}), ...(op?.t === 'replaceWords' && op.every && (many || c.every) && !everywhere ? { among: true } : {}), doubts: [...new Set(d)] };
     const key = JSON.stringify([e.clause, e.target, e.article, e.path, e.op]);
