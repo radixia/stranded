@@ -108,6 +108,14 @@ test('an annex that quotes an article keeps what comes before it', () => {
   assert.match(flat(r.article!), /^Allegato All'articolo 1, .*Art\. 7 \(Pozzi\)\. - 1\. Testo\.$/);
   assert.equal(readPart('Allegato 1-art. 2', [centre('Articolo 2'), '1. Testo.'].join('\n')).article!.id, '2');
 });
+test('words on the line of the article number keep their place', () => {
+  const art = (l: string, ...more: string[]) => readPart('Allegato', [centre(l), ...more].join('\n')).article!.raw;
+  assert.deepEqual(art('Art. 7-bis (Norme sui', 'pozzi grandi). - 1. Il pozzo e\' chiuso. '), ["(Norme sui pozzi grandi). - 1. Il pozzo e' chiuso."]);
+  assert.deepEqual(art('Articolo 3 - Pozzi', '  1. Il pozzo e\' chiuso. '), ['- Pozzi', "1. Il pozzo e' chiuso."]);
+});
+test('a part published only as an image is flagged', () => {
+  assert.match(buildAct(ENTRY, [{ annex: 'Allegato 2', text: ' Parte di provvedimento in formato grafico ' }]).doubts.join(), /solo come immagine: Allegato 2/);
+});
 test('an empty page is a doubt, not a silent gap', () => {
   assert.match(buildAct(ENTRY, [{ annex: '', text: ' ' }]).doubts.join(), /testo vuoto.*nessun articolo/);
 });

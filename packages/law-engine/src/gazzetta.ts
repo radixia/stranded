@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { article, stripEditorial } from './akn.ts';
 import { readDate } from './dates.ts';
 import { BUILD_CUTOFF, curl, CutoffError, MissingError, NotCachedError, sleep } from './fetcher.ts';
-import type { Act, Article } from './model.ts';
+import { NUM, type Act, type Article } from './model.ts';
 import { buildTree, labelOf } from './structure.ts';
 
 /**
@@ -132,7 +132,7 @@ export function parseIndex(html: string): Part[] {
 }
 /** What a page of text holds: which annex, and the printed lines. Later notices around it are left out. */
 export function parsePart(html: string): { annex: string; text: string } {
-  const annex = squash(plain(/<span class="aggiornamenti"[^>]*>([\s\S]*?)<\/span>/.exec(html)?.[1] ?? '')).replace(/^\(|\)$/g, '');
+  const annex = squash(plain(/<span class="aggiornamenti"[^>]*>([\s\S]*?)<\/span>/.exec(html)?.[1] ?? '')).replace(/^\(|\)$/g, '').replace(/\) \(/g, ' ');
   return { annex, text: plain(/<span class="dettaglio_atto_testo"[^>]*>\s*<pre[^>]*>([\s\S]*?)<\/pre>/i.exec(html)?.[1] ?? '') };
 }
 
@@ -140,6 +140,7 @@ const WIDTH = 69;
 const indent = (l: string) => /^ */.exec(l)![0].length;
 const centred = (l: string) => { const left = indent(l), right = WIDTH - l.trimEnd().length; return left > 2 && Math.abs(left - right) <= 2; };
 const ART_LINE = /^\s*(?:Art\.|Articolo)\s+(?:\d+|unico)/i;
+const HEAD = new RegExp(`^((?:Art\\.|Articolo)\\s+(?:${NUM}|unico)\\s*\\.?)\\s*(.*)$`, 'i');
 const CLOSING = /^(?:(?:Il|La) presente (?:decreto|legge|regolamento|provvedimento)[^.]{0,60}?,? munit[oa] del sigillo|Dat[oa] (?:a|ad|in) |Roma, (?:addi' |li' )?\d)/;
 
 /**
@@ -192,8 +193,9 @@ export function readPart(annex: string, text: string): { article?: Article; clos
     const c = stripEditorial(paragraphs(ls));
     return { closing: '', tables, article: { annex: annex || 'testo', id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: [] } };
   }
-  const label = ls[at]!.trim();
-  ls = ls.slice(at + 1);
+  // Words after the number are the start of the heading, or of the text itself.
+  const [, label = '', rest = ''] = HEAD.exec(ls[at]!.trim()) ?? [];
+  ls = [...(rest ? [`  ${rest}`] : []), ...ls.slice(at + 1)];
   while (ls.length && !ls[0]!.trim()) ls.shift();
   // The heading runs to the first numbered paragraph, or while lines are centred.
   let h = 0;
@@ -203,7 +205,7 @@ export function readPart(annex: string, text: string): { article?: Article; clos
   else if (gap > 0) h = gap;
   const heading = squash(ls.slice(0, h).join(' '));
   let body = paragraphs(ls.slice(h)), closing = '';
-  const end = body.findIndex(p => CLOSING.test(p));
+  const end = annex ? -1 : body.findIndex(p => CLOSING.test(p));
   if (end >= 0) { closing = body.slice(end).join(' '); body = body.slice(0, end); }
   // As in Normattiva's text, a paragraph without a label belongs to the one before it.
   if (body.some(p => labelOf(p)?.kind === 'comma')) body = body.reduce<string[]>((o, p) => {
@@ -222,6 +224,7 @@ export function buildAct(e: Entry, parts: { annex: string; text: string }[]): { 
     const r = readPart(p.annex, p.text);
     if (r.article) articles.push(r.article);
     if (!p.annex && !r.article?.id) doubts.push(`testo senza numero di articolo: ${p.text.trim().slice(0, 60)}`);
+    if (/provvedimento in formato grafico/i.test(p.text)) doubts.push(`parte pubblicata solo come immagine: ${p.annex || `articolo ${r.article?.id}`}`);
     if (r.tables) doubts.push(`tabella da controllare: ${p.annex || `articolo ${r.article?.id}`}`);
     closing ||= r.closing;
   }
