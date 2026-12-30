@@ -15,7 +15,7 @@ for (const f of readdirSync(out)) if (/^part-\d+\.json$/.test(f)) {
 mkdirSync(`${out}/packs`, { recursive: true });
 type Shown = { before: string; mine: string; official?: string; edits: { clause: string }[] };
 /** The page is for reading: clauses are cut where it cuts them, very long texts are shortened, and unread edits have no text to compare. */
-const LONG = 9000;
+const LONG = 5000;
 const slim = (u: Shown): Shown => {
   const first = (a: string, b: string) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
   // Start a little before the first change, so that shortening never hides it.
