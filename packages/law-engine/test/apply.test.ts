@@ -6,7 +6,7 @@ import { unitLines } from '../src/structure.ts';
 import { canon } from '../src/compare.ts';
 import { flat } from '../src/model.ts';
 import { mask } from '../src/quotes.ts';
-import { amend } from './amend.ts';
+import { amend, article } from './amend.ts';
 
 const LAW = ['1. Il gestore tiene il registro.', '2. Il registro contiene:', 'a) il nome;', 'b) la data;', 'c) il luogo.', '3. Restano ferme le altre norme.'];
 const ON = "All'articolo 5 della legge 1 marzo 2010, n. 99,";
@@ -73,15 +73,16 @@ test('labels glued to the line before them become units of their own', () => {
   assert.deepEqual(splitLabels(['3. Contiene: a) uno;', 'b) due.']), ['3. Contiene:', 'a) uno;', 'b) due.']);
   assert.deepEqual(splitLabels(['3. Vedi il punto: a) e basta.']), ['3. Vedi il punto: a) e basta.']);
 });
-test('words missing where the act puts them, written once elsewhere: changed there, never without a doubt', () => {
-  const r = amend(LAW, [`1. ${ON} al comma 1, le parole: «ferme le altre» sono sostituite dalle seguenti: «salve le altre».`]);
-  assert.match(r.text, /Restano salve le altre norme/);
-  assert.match(r.doubts.join(), /un altro punto dell'articolo/);
-});
 test('units quoted by an amending law are its words, not its commas', () => {
   const law = ['1. Alla legge 3 marzo 2001, n. 7, sono apportate le seguenti modificazioni:', "a) l'articolo 2 e' sostituito dal seguente: «Art. 2. - 1. Uno.", '2. Due.»;', "b) l'articolo 3 e' abrogato.", '2. Nulla cambia.'];
   assert.deepEqual(joinQuoted(law).length, 4);
   const r = amend(law, [`1. ${ON} il comma 2 e' sostituito dal seguente: «2. Tutto cambia.».`]);
   assert.match(r.text, /2\. Due\.»; b\) .* 2\. Tutto cambia\.$/);
   assert.deepEqual(r.doubts, []);
+});
+test('comparing sets aside the wording of a repeal placeholder, never the words after it', () => {
+  const c = (t: string) => canon(article('1', [t]));
+  assert.equal(c('1. COMMA ABROGATO DAL D.L. 13 giugno 2011, N. 69.'), '1. [COMMA ABROGATO]');
+  assert.equal(c('1. [COMMA ABROGATO]'), '1. [COMMA ABROGATO]');
+  assert.notEqual(c("1. PERIODO ABROGATO DAL D.L. Il gestore applica la legge n. 5."), c('1. PERIODO ABROGATO DAL D.L. Il socio applica la legge n. 5.'));
 });

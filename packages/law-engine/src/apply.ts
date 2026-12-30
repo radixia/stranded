@@ -201,18 +201,7 @@ function closeUnits(text: string, old: Node | undefined, follows: boolean): Node
   return ns;
 }
 
-/** Apply one order. Words missing where the act puts them, but written once elsewhere in the article, are changed there with a doubt. */
 export function applyOp(a: Article, path: Step[], op: Op): Applied {
-  const r = applyAt(a, path, op);
-  if (r.ok || !path.length || (op.t !== 'replaceWords' && op.t !== 'insertWords')) return r;
-  const want = squash(op.t === 'replaceWords' ? op.old : op.anchor), all = resolve(a, []);
-  if (typeof all === 'string' || !/\S\s+\S/.test(want)) return r;
-  if (pieces(all.nodes, false).reduce((n, p) => n + hits(p.get(), want).length, 0) !== 1) return r;
-  const r2 = applyAt(a, [], op);
-  return r2.ok ? { ok: true, doubts: [...r2.doubts, `parole trovate in un altro punto dell'articolo (${r.doubts.join(', ')})`] } : r;
-}
-
-function applyAt(a: Article, path: Step[], op: Op): Applied {
   const spot = resolve(a, path);
   if (typeof spot === 'string') return fail(spot);
   const doubts: string[] = [];

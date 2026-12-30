@@ -5,12 +5,12 @@ import { elide, flat, type Article } from './model.ts';
  * Set aside only what is not law: spacing, and the wording of Normattiva's own
  * placeholder for a repealed unit ("COMMA ABROGATO DAL D.LGS. ...").
  */
-const PLACE = /\b(COMMA|LETTERA|NUMERO|PERIODO|ARTICOLO|RUBRICA|CAPOVERSO|PUNTO|PROVVEDIMENTO)\s*\(?(?:ABROGAT|SOPPRESS)[OA]\)?(?:\s+(?:DAL|DALLA|DALL'|DAI|DALLE)[^;:]{0,90}?\b[Nn]\. ?\d+(?:\s*,? ?(?:COME MODIFICAT|CONVERTIT)[OA][^a-z]*?N\. ?\d+)*)?\s*\)?\.?;?/g;
+const PLACE = /\b(COMMA|LETTERA|NUMERO|PERIODO|ARTICOLO|RUBRICA|CAPOVERSO|PUNTO|PROVVEDIMENTO)\s*\(?(?:ABROGAT|SOPPRESS)[OA]\)?(?:\s+(?:DAL|DALLA|DALL'|DAI|DALLE)(?:[^a-z;:]|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre){0,90}?\b[Nn]\. ?\d+(?:\s*,? ?(?:COME MODIFICAT|CONVERTIT)[OA][^a-z]*?N\. ?\d+)*)?\s*\)?\.?;?/g;
 export function canon(a: Article | undefined): string {
   if (!a) return '';
   return elide(flat(a))
-    .replace(PLACE, '[$1 ABROGATO] ').replace(/\[+(\w+ ABROGATO)\]+/g, '[$1]')
-    .replace(/\[PROVVEDIMENTO/g, '[ARTICOLO').replace(/\](?: ?[.;])/g, ']')
+    .replace(PLACE, '[$1 ABROGATO]').replace(/\[+(\w+ ABROGATO)\]+/g, '[$1]')
+    .replace(/\[PROVVEDIMENTO/g, '[ARTICOLO').replace(/\](?: ?[.;])/g, ']').replace(/ ABROGATO\](?=[\w[])/g, '$& ')
     .replace(/\s*"\s*/g, '"')
     // Spacing: "artistico,i cui" and "dell' Unita'" are how a line was typed, not what the law says.
     .replace(/([,;:])(?=\p{L})/gu, '$1 ')
