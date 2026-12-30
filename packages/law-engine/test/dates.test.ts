@@ -81,3 +81,11 @@ test('a later act moves the date, only from the day it is published', () => {
   const late = { ...b, published: '2021-07-20' };
   assert.equal(datesOf(a, readEdits(a), [late]).dates[0]!.date, '2021-06-30');
 });
+test('a reference broken over two lines is read whole', () => {
+  const [b] = when(act('2021-03-10', [art('1', SWAP(5)), art('2', '1. Le disposizioni di cui agli articoli 1 e 3, comma 1, lettere da', "a) a d), si applicano a decorrere dal 1° luglio 2021.")]));
+  assert.equal(b!.applies, '2021-07-01');
+});
+test('a rule about another matter that only cites a comma does not date the act', () => {
+  const [a] = when(act('2021-03-10', [art('1', SWAP(5)), art('2', "1. Per i gruppi che superano la soglia, il periodo di cinque anni di cui all'articolo 1, comma 1, decorre dal 31 dicembre 2021.")]));
+  assert.equal(a!.applies, undefined);
+});

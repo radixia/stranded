@@ -133,7 +133,8 @@ const TIME = "(?:a decorrere|a partire|con decorrenza|con effetto|a far data|dal
 const VERB = new RegExp("\\b(?:(entra(?:no)?|entrera(?:nno|')) in vigore|((?:ha|hanno|avra'|avranno|prend[eo](?:no)?|produc[eo](?:no)?|acquista(?:no)?|acquisisc[eo](?:no)?|esplica(?:no)?) (?:effett[oi]|efficacia)|(?:e'|sono|divent[ai](?:no)?|diveng[ao](?:no)?|diviene) efficac[ei]|decorr[eo](?:no)?)|(si applica(?:no)?|trova(?:no)? applicazione))"
   + `((?:, [^,;.]{0,90},|,? (?:solo|soltanto|esclusivamente|comunque|altresi'|anche))*),? (?=${TIME})`, 'gi');
 const EXCEPT = /\b(?:ad eccezione|con eccezione|con l'eccezione|fatt[aeio] (?:salv|eccezion)|salv[oaie]\b|eccetto|tranne|ad esclusione|con esclusione|escluse?)/i;
-const HEAD = /(?:^|[,;:.)] |^\d[\w-]*\. )(?:(?:l[ae]|il|gli|i|l'|tal[ei]|quest[ae]|quell[ae]|tutte le) ?)?(?:(?:altre|present[ei]|medesim[aei]|predett[aei]|suddett[aei]|stess[aei]|citat[aei]) )?(?:(?:disposizion[ei]|norm[ae]|modific[a-z]*|abrogazion[ei]|previsioni|sostituzion[ei]|soppression[ei]|introduzione|disciplina)\b|(?:articol[oi]|comm[ai]|letter[ae]|numer[oi]) )/gi;
+/** Grammatical subject of a sentence about the act. A bare ", comma 5" only continues a reference. */
+const HEAD = /(?:^|[,;:.)] |^\d[\w-]*\. )(?:(?:(?:l[ae]|il|gli|i|l'|tal[ei]|quest[ae]|quell[ae]|tutte le) ?)?(?:(?:altre|present[ei]|medesim[aei]|predett[aei]|suddett[aei]|stess[aei]|citat[aei]) )?(?:disposizion[ei]|norm[ae]|modific[a-z]*|abrogazion[ei]|previsioni|sostituzion[ei]|soppression[ei]|introduzione|disciplina)\b|(?:l[ae] |il |gli |i |l')(?:(?:altre|present[ei]|medesim[aei]|predett[aei]|suddett[aei]|stess[aei]|citat[aei]) )?(?:articol[oi]|comm[ai]|letter[ae]|numer[oi]) )/gi;
 const WHOLE = /(?:^|[,;:.)] |^\d[\w-]*\. )(?:(?:tutte )?le (?:altre )?(?:disposizioni|norme|modifiche|modificazioni|previsioni) (?:(?:contenute |recate |previste |introdotte |dettate )?(?:del|della|di cui al|di cui alla|dal|dalla|nel|nella) ?)|il |la )(?:(?:presente|medesim[oa]) (?:decreto|legge|codice|testo unico|regolamento|provvedimento)|(?:nuovo )?(?:codice|testo unico)(?=,|\s*$| e | di procedura))/i;
 const SELF_ARTICLE = /\bpresente articolo\b/i;
 const SELF_COMMA = /\b(?:present[ei] (?:comma|disposizion[ei]|periodo|lettera)|period[oi] precedent[ei]|precedent[ei] period[oi]|tal[ei] (?:modific[a-z]*|disposizion[ei])|(?:prim|second|terz|quart|quint|sest)o periodo)\b/i;
@@ -157,7 +158,9 @@ function placesOf(a: Article): Place[] {
   };
   // An article may quote with two kinds of marks: hide the second kind too.
   const raw = a.raw.join('\n'), m = mask(raw), text = (m.broken ? raw : m.text).replace(/“[^“”]*”/g, '«»').replace(/(?<=^|[\s(:'])"(?=[^\s;.,:)])[^"]*"(?=[\s;.,:)]|$)/gm, '«»');
-  for (const n of buildTree(text.split('\n'))) walk(n, '', []);
+  // A page may break a line inside a reference: "lettere da" / "a) a l) e ...".
+  const lines = text.replace(/\b(letter[ae](?: da)?|lettere [^\n]{0,60}(?: e| da| a|,))\n(?=[a-z]{1,3}\))/g, '$1 ');
+  for (const n of buildTree(lines.split('\n'))) walk(n, '', []);
   seen.set(a, out);
   return out;
 }
