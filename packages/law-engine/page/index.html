@@ -68,12 +68,12 @@ function diff(a,b){const w=t=>t.match(/\[\w+ ABROGATO\]\s*|\S+\s*/g)??[],x=w(a),
  let i=0,j=0;while(i<n||j<m){if(i<n&&j<m&&p[i]===q[j]){push('',p[i]);i++;j++}else if(i<n&&(j>=m||L[i+1][j]>=L[i][j+1]))push('del',p[i++]);else push('ins',q[j++])}}
  push('',x.slice(x.length-e).join(''));
  return out.map(([t,w],k)=>{if(!t&&w.length>420){const h=k?200:0,f=k<out.length-1?200:0;w=(h?w.slice(0,h):'')+' […] '+(f?w.slice(-f):'')}return t?`<${t}>${esc(w)}</${t}>`:esc(w)}).join('')}
-const LAB={exact:['Matches the official text exactly',0],'wrong-flagged':['Does not match; flagged for a person',1],missed:['Not read by the engine; flagged for a person',1],'wrong-silent':['Does not match, and the engine did not notice',1]};
+const LAB={unproven:['Matches, but the official text was already the same the day before',0],exact:['Matches the official text exactly',0],'wrong-flagged':['Does not match; flagged for a person',1],missed:['Not read by the engine; flagged for a person',1],'wrong-silent':['Does not match, and the engine did not notice',1]};
 const src=(e)=>`<p class="src"><b>art. ${esc(e.from.article)} ${esc(e.from.path)}</b> ${esc(e.clause.slice(0,700))}${e.clause.length>700?' […]':''}${e.doubts.length?`<br><span class="tag bad">${esc(e.doubts.join('; '))}</span>`:''}</p>`;
 const card=u=>`<article><h3>${esc(u.target)}${u.annex?', '+esc(u.annex.toLowerCase()):''}, art. ${esc(u.article)}</h3><p class="mute">${esc(u.title)} In force from ${day(u.date)}.</p>
 <p class="tag ${LAB[u.status][1]?'bad':''}">${LAB[u.status][0]}</p>
 ${u.edits.length?`<p class="law">${diff(u.before,u.mine)||'(no text)'}</p>`:''}
-${u.official!==undefined?`<details${u.status==='exact'?'':' open'}><summary>Engine text compared with the official text</summary><p class="law">${diff(u.mine,u.official)}</p></details>`:''}
+${u.official!==undefined?`<details${u.status==='exact'||u.status==='unproven'?'':' open'}><summary>Engine text compared with the official text</summary><p class="law">${diff(u.mine,u.official)}</p></details>`:''}
 <details><summary>The instruction${u.edits.length===1?'':'s'} behind it (${u.edits.length})</summary>${u.edits.map(src).join('')||'<p>The editors list a change here that the engine did not find in the act.</p>'}</details></article>`;
 let index={acts:[]},cur;const packs={};
 async function open(id){cur=id;list();const a=index.acts.find(x=>x.id===id);$('view').innerHTML='<p>Loading the act…</p>';

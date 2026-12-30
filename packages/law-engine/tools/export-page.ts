@@ -1,13 +1,8 @@
 // Write the page's data, one shard at a time: node tools/export-page.ts <out dir> <shard>/<shards> <year>...
 // tools/build-page.ts joins the shards.
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { parseAkn } from '../src/akn.ts';
-import { applyAll } from '../src/apply.ts';
-import { canon } from '../src/compare.ts';
-import { addDays } from '../src/dates.ts';
 import { Normattiva } from '../src/fetcher.ts';
-import type { Act } from '../src/model.ts';
-import { plan, scoreAct, totals, pickArt, type ActScore } from '../src/score.ts';
+import { plan, scoreAct, totals, type ActScore } from '../src/score.ts';
 const [out, shard = '0/1', ...years] = process.argv.slice(2) as [string, string, ...string[]];
 const [me, of] = shard.split('/').map(Number) as [number, number]; let row = 0;
 const n = new Normattiva({ dir: '.data/build', offline: true });
@@ -17,10 +12,6 @@ const T: Record<string, string> = { legge: 'Legge', 'decreto.legge': 'Decreto-le
 const name = (urn: string) => {
   const m = /stato:([^:]+):(\d{4})-(\d\d)-(\d\d);(\w+)/.exec(urn);
   return m ? `${T[m[1]!] ?? m[1]!.replaceAll('.', ' ')} ${+m[4]!} ${M[+m[3]!]} ${m[2]}, n. ${m[5]}` : urn;
-};
-const cache = new Map<string, Act>();
-const text = async (urn: string, d: string) => {
-  const k = `${urn}@${d}`; if (!cache.has(k)) cache.set(k, parseAkn(await n.akn(await n.resolve(urn), d))); return cache.get(k)!;
 };
 /** Drop the long stretches all the texts share at the start and at the end; the page shows only what is near a change. */
 const clip = (ts: string[]): string[] => {
@@ -36,27 +27,22 @@ const index = []; const scores: ActScore[] = [];
 for (const y of years) if (existsSync(`.data/build/acts-${y}.tsv`)) for (const l of readFileSync(`.data/build/acts-${y}.tsv`, 'utf8').split('\n')) {
   const [, urn, gu, code] = l.split('\t'); if (!code || row++ % of !== me) continue;
   let s: ActScore, p: ReturnType<typeof plan>;
-  try { const k = { urn: urn!, gu: gu!, code }; s = await scoreAct(n, k); p = plan(await n.original(k), k.gu); } catch { continue; }
+  try { const k = { urn: urn!, gu: gu!, code }; s = await scoreAct(n, k, true); p = plan(await n.original(k), k.gu); } catch { continue; }
   scores.push(s);
-  const ready = s.units.filter(u => u.status !== 'unscorable');
+  const ready = s.units.filter(u => u.status !== 'unscorable' && u.kind !== 'lapse');
   if (!ready.length) continue;
   const units = [];
   for (const u of ready) {
-    const g = p.groups.find(g => g.urn === u.target && g.id === u.article)!;
-    let before = '', mine = '', official = '', title = '';
-    let edits = g.edits.map(e => ({ from: e.from, clause: e.clause, ok: false, doubts: e.doubts }));
-    try { const a = await text(g.urn, g.last); title = a.title; official = canon(pickArt(a, g.annex, g.id)); } catch { /* act not in force */ }
-    let b; try { b = pickArt(await text(g.urn, addDays(g.first, -1)), g.annex, g.id); } catch { /* new act */ }
-    before = canon(b);
-    if (g.edits.length) { const r = applyAll(b, g.edits); mine = canon(r.article); edits = r.edits.map(x => ({ from: x.edit.from, clause: x.edit.clause, ok: x.ok, doubts: x.doubts })); }
-    const same = official === mine; [before, mine, official] = clip([before, mine, official]) as [string, string, string];
-    units.push({ target: name(g.urn), urn: g.urn, annex: g.annex, title: title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 200), article: g.id, date: g.last, status: u.status,
-      before, mine, ...(same ? {} : { official }), edits });
+    if (!u.trace) continue;
+    const { title, edits } = u.trace, same = u.trace.official === u.trace.mine, [before, mine, official] = clip([u.trace.before, u.trace.mine, u.trace.official]) as [string, string, string];
+    units.push({ target: name(u.target), urn: u.target, annex: u.annex, title: title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 200), article: u.article, date: u.date, status: u.status, kind: u.kind,
+      before, mine, ...(same ? {} : { official }), edits: edits.map(x => ({ from: x.edit.from, clause: x.edit.clause, ok: x.ok, doubts: x.doubts })) });
+    delete u.trace;
   }
   const id = `${code}`;
   writeFileSync(`${out}/acts/${id}.json`, JSON.stringify(units));
   const t = totals([s]);
-  index.push({ id, name: name(p.act.urn), urn: p.act.urn, title: p.act.title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 260), published: gu, start: s.start.effect ?? s.start.date, articles: t.articles, exact: t.articlesExact, flagged: units.filter(u => u.status !== 'exact' && u.status !== 'wrong-silent').length, silent: units.filter(u => u.status === 'wrong-silent').length });
+  index.push({ id, name: name(p.act.urn), urn: p.act.urn, title: p.act.title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 260), published: gu, start: s.start.effect ?? s.start.date, articles: t.articles, exact: t.articlesExact, flagged: units.filter(u => u.status === 'wrong-flagged' || u.status === 'missed').length, silent: units.filter(u => u.status === 'wrong-silent').length });
 }
 const why: Record<string, number> = {};
 for (const u of scores.flatMap(s => s.units)) if (u.status === 'wrong-flagged' || u.status === 'missed')

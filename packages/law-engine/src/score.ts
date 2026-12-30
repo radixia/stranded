@@ -25,7 +25,10 @@ export interface Unit {
   moved?: boolean;
   /** Wrong only in punctuation or spacing that no edit of the act touches. */
   editorOnly?: boolean;
+  /** The texts compared, only when asked for: they are long. */
+  trace?: Trace;
 }
+export interface Trace { title: string; before: string; mine: string; official: string; edits: { edit: Edit; ok: boolean; doubts: string[] }[] }
 export interface ActScore {
   act: string; start: Start; units: Unit[];
   /** Entries of the editors' lists for this act that are not counted here, by reason. */
@@ -156,7 +159,12 @@ function judge(u: Unit, before: Article | undefined, mine: Article | undefined, 
   return u;
 }
 
-export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
+/** Keep the texts behind a unit, in place of a second reading elsewhere. */
+type Keep = (u: Unit, after: Text, before: Article | undefined, mine: Article | undefined, edits: Trace['edits']) => void;
+export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promise<ActScore> {
+  const keep: Keep = (u, after, before, mine, edits) => {
+    if (texts && typeof after !== 'string') u.trace = { title: after.title, before: canon(before), mine: canon(mine), official: canon(pickArt(after, u.annex, u.article)), edits };
+  };
   const { act, start, groups, left } = plan(await n.original(key), key.gu);
   const units: Unit[] = [], load = loader(n);
   const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act) : undefined;
@@ -172,12 +180,13 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
     if (before === 'later' || after === 'later') { off(u, LATER); continue; }
     if (after === 'missing') { off(u, NONE); continue; }
-    if (!g.edits.length) { u.reasons = ['modifica non letta']; u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
-    const b = before === 'missing' ? undefined : pickArt(before, g.annex, g.id), r = applyAll(b, g.edits);
+    const b = before === 'missing' ? undefined : pickArt(before, g.annex, g.id);
+    if (!g.edits.length) { keep(u, after, b, b, []); u.reasons = ['modifica non letta']; u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
+    const r = applyAll(b, g.edits); keep(u, after, b, r.article, r.edits);
     judge(u, b, r.article, pickArt(after, g.annex, g.id), r.edits.flatMap(x => x.doubts));
   }
   const law = conversionOf(act);
-  if (law) await scoreConversion(n, act, law, start, await n.original(key), load, units, left);
+  if (law) await scoreConversion(n, act, law, start, await n.original(key), load, units, left, keep);
   else if (decree && !turned) await scoreLapse(n, act, load, units);
   return { act: act.urn, start, units, left };
 }
@@ -206,7 +215,7 @@ async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: S
   return { day, dl, dlXml, base, prev, next, done, map };
 }
 
-async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: Start, xml: string, load: Load, units: Unit[], left: Left) {
+async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: Start, xml: string, load: Load, units: Unit[], left: Left, trace: Keep) {
   let p: Awaited<ReturnType<typeof conversionPlan>>;
   const own = listOf(xml).filter(o => o.toUrn === law.urn && o.n.edits);
   const unit = (kind: Unit['kind'], target: string, annex: string, article: string, date: string, listed: number): Unit => {
@@ -232,6 +241,8 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     if (!done || prev === 'later' || next === 'later') { off(u, LATER); continue; }
     if (next === 'missing') { off(u, NONE); continue; }
     if (!id) { u.reasons = ['modifica al titolo o alle partizioni dell\'atto']; continue; }
+    const was = pickArt(prev as Act, '', id);
+    trace(u, next, was, mine.length ? pickArt(done.act, '', id) : was, mine);
     if (!mine.length) { u.reasons = ['modifica non letta']; u.moved = canon(pickArt(prev as Act, '', id)) !== canon(pickArt(next, '', id)); continue; }
     judge(u, pickArt(prev as Act, '', id), pickArt(done.act, '', id), pickArt(next, '', id), mine.flatMap(l => l.doubts));
   }
@@ -262,9 +273,9 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     const yesterday = await load(g.urn, addDays(day, -1)), after = await load(g.urn, last);
     if (yesterday === 'later' || after === 'later') { off(u, LATER); keep(); continue; }
     if (after === 'missing') { off(u, NONE); keep(); continue; }
-    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; u.reasons = ['modifica non letta']; u.moved = yesterday === 'missing' || canon(pickArt(yesterday, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); keep(); continue; }
+    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; const w = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id); trace(u, after, w, w, []); u.reasons = ['modifica non letta']; u.moved = yesterday === 'missing' || canon(pickArt(yesterday, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); keep(); continue; }
     const now = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id), doubts = [...t.doubts];
-    let mine = now;
+    let mine = now, log: Trace['edits'] = [];
     if (t.altered) {
       let from = now;
       const days = t.undo.map(x => x.day).sort();
@@ -272,7 +283,7 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
         const b = await load(g.urn, addDays(days[0]!, -1)), o = await load(g.urn, days[days.length - 1]!);
         if (b === 'later' || o === 'later') { off(u, LATER); keep(); continue; }
         from = b === 'missing' ? undefined : pickArt(b, g.annex, g.id);
-        const r = applyAll(from, t.now); doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article;
+        const r = applyAll(from, t.now); log = r.edits; doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article;
         // Did another act change the article in between?
         // Compare with what the undone edits alone would have left, then with the official text of their day.
         const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id), alone = applyAll(from, t.undo.map(x => x.e)).article;
@@ -280,11 +291,12 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
           const again = now && mine && (alone && replay(alone, now, mine) || as && replay(as, now, mine));
           if (again) mine = again; else doubts.push('articolo modificato da un altro atto prima della conversione');
         }
-      } else { const r = applyAll(from, t.now); doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article; }
+      } else { const r = applyAll(from, t.now); log = r.edits; doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article; }
     }
     const o = pickArt(after, g.annex, g.id);
     // Nothing listed, nothing changed, nothing expected: not an edit.
     if (!g.count && canon(mine) === canon(o) && canon(o) === canon(now)) continue;
+    trace(u, after, now, mine, log);
     judge(u, now, mine, o, doubts); keep();
   }
 }
@@ -295,10 +307,17 @@ async function scoreLapse(n: Normattiva, act: Act, load: Load, units: Unit[]) {
   if (day > n.cutoff) return;
   const by = new Map<string, Edit[]>();
   for (const e of readEdits(act)) if (e.target && e.article && effect(e, base) < day) { const k = `${e.target.urn}|${e.article}`; by.set(k, [...(by.get(k) ?? []), e]); }
+  if (!by.size) return;
+  // Repealed before lapsing: a conversion law took over its content, and the scoring of that law checks it.
+  const own = await load(act.urn, addDays(day, -1));
+  if (own === 'missing') return;
+  const gone = (id: string) => own !== 'later' && /\[(?:ARTICOLO|PROVVEDIMENTO)[^\]]*ABROGATO/i.test(canon(pickArt(own, '', id)));
   for (const es of by.values()) {
+    if (es.every(e => gone(e.from.article))) continue;
     const { target, article } = es[0]!, days = es.map(e => effect(e, base)).sort();
     const u: Unit = { act: act.urn, kind: 'lapse', target: target!.urn, annex: target!.annex, article: article!, date: day, ordered: 0, listed: 0, status: 'missed', flagged: true, reasons: [] };
     units.push(u);
+    if (own === 'later') { off(u, LATER); continue; }
     const b = await load(u.target, addDays(days[0]!, -1)), o = await load(u.target, days[days.length - 1]!), y = await load(u.target, addDays(day, -1)), a = await load(u.target, day);
     if (b === 'later' || o === 'later' || y === 'later' || a === 'later') { off(u, LATER); continue; }
     if (a === 'missing') { off(u, NONE); continue; }
@@ -326,6 +345,7 @@ export async function needs(n: Normattiva, key: ActKey): Promise<{ urn: string; 
     for (const o of listOf(p.dlXml)) if (o.n.converted) { want(o.toUrn, addDays(day, -1)); want(o.toUrn, day); }
   } else if (/decreto\.legge/.test(act.type || act.urn) && !convertedOn(act)) {
     const lapse = lapseDay(act.published);
+    want(act.urn, addDays(lapse, -1));
     for (const e of readEdits(act)) if (e.target && e.article) { want(e.target.urn, addDays(lapse, -1)); want(e.target.urn, lapse); }
   }
   return [...out.values()];

@@ -8,7 +8,7 @@ copyFileSync('page/index.html', `${out}/index.html`);
 const t: Record<string, number> = {}, why: Record<string, number> = {}, acts: { id: string; pack?: number }[] = [];
 for (const f of readdirSync(out)) if (/^part-\d+\.json$/.test(f)) {
   const p = JSON.parse(readFileSync(`${out}/${f}`, 'utf8'));
-  for (const [from, to] of [[p.totals, t], [p.why, why]]) for (const [k, v] of Object.entries(from as Record<string, number>)) to[k] = (to[k] ?? 0) + v;
+  for (const [from, to] of [[p.totals, t], [p.why, why]]) for (const [k, v] of Object.entries(from as Record<string, number>)) if (typeof v === 'number') to[k] = (to[k] ?? 0) + v;
   acts.push(...p.acts);
 }
 // Acts travel in sixteen packs, so a page update is always the same short list of files.
