@@ -134,6 +134,15 @@ export async function record(cwd: string, message: string) {
   if (staged.length || merging) await g(cwd, 'commit', '--no-verify', '-m', message)
   return g(cwd, 'rev-parse', '--verify', 'HEAD')
 }
+// What an attempt left that ended early. A worker elsewhere gets only what Git knows, and refuses the rest.
+export async function keepPartial(cwd: string, message: string) {
+  const merging = await g(cwd, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD').then(() => true, () => false)
+  if (!merging) return void (await record(cwd, message))
+  // The merge has to stay open until its conflicts are resolved, so only new files are added.
+  await flat(cwd)
+  for (let rest = lines(await g(cwd, 'ls-files', '--others', '--exclude-standard', '-z')); rest.length; rest = rest.slice(500))
+    await g(cwd, 'add', '--', ...rest.slice(0, 500).map((file) => ':(top,literal)' + file))
+}
 // Binary files, and files that one side deleted, conflict without any marks inside. Start those from
 // what already landed, so that a developer who overlooks one loses their own change and not another's.
 export async function keepLanded(cwd: string, landed: string, files: string[]) {

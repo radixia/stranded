@@ -8,7 +8,7 @@ import { baseline, clean, head, locked, promote } from '../git.js'
 import { StepError, clip, isolated, redact } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
-import { Checkouts, Conflict, Limit, conflicts, forbidden, g, isAncestor, keepLanded, merge, record, some, unresolved } from './checkout.js'
+import { Checkouts, Conflict, Limit, conflicts, forbidden, g, isAncestor, keepLanded, keepPartial, merge, record, some, unresolved } from './checkout.js'
 import { Journal } from './journal.js'
 import { hidden, plain, sha256, specFile, type Feature } from './model.js'
 import {
@@ -489,6 +489,11 @@ export class Engine {
         try {
           // After a crash, the recorded commit may only need its checks.
           if (!f.unchecked) {
+            // If this is refused too, for example for an environment file, the developer has been told why.
+            if (open)
+              await keepPartial(cwd, 'wip(' + f.id + '): unfinished attempt').catch((error) => {
+                if (full(error)) throw error
+              })
             const before = await head(cwd)
             open = again = true
             await this.step('developer', route, cwd, this.brief(f, spec, marked, silent), [f.id])
