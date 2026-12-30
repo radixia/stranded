@@ -1,6 +1,6 @@
 ---
 id: "PRD-0005"
-status: draft
+status: approved
 created: "2026-12-30"
 owner: aletheia
 reviewers: []
@@ -9,7 +9,7 @@ related: [PRD-0003, PRD-0004, ADR-0001, ADR-0009]
 
 # PRD-0005 — Plan with guardrails and test with separate agents, up to products made of agents
 
-This draft records the owner's comments of 2026-12-30. It changes [PRD-0003](PRD-0003-shape-ideas-into-approved-features-and-milestones.md), which is approved, so nothing below is built until the owner approves it. One part is approved: on 2026-12-30 the owner accepted the proposal for role definition files, R22 to R26.
+The project owner approved this PRD on 2026-12-30, after commenting on its first draft the same day. It changes [PRD-0003](PRD-0003-shape-ideas-into-approved-features-and-milestones.md) as stated under R4. The approval did not answer the open questions, so the proposals in the text apply until the owner decides otherwise.
 
 ## Problem and users
 
@@ -66,7 +66,7 @@ R4 replaces, for these ADRs only, the rule in PRD-0003 that a person approves ea
 
 ### Roles
 
-Approved on 2026-12-30. A first version works in roadmaps: instructions, steps, routes, number of agents, the developer's writable paths and the recorded version. Roles do not yet limit what an agent can see or which tools it has. Optional roles can advise the architect and review changes, but planning and the test roles do not exist yet.
+A first version works in roadmaps: instructions, steps, routes, number of agents, the developer's writable paths and the recorded version. Roles do not yet limit what an agent can see or which tools it has. Optional roles can advise the architect and review changes, but planning and the test roles do not exist yet.
 
 - R22 — A role is a definition file, not a name built into the engine. This carries out PRD-0003 R17. It holds:
   - its purpose and instructions, given to the model as its system prompt where the runner supports one, and before the task otherwise;
@@ -151,5 +151,5 @@ Deliver planning first, then test agents, then the frontend, then evaluations. T
 ## Open questions
 
 - **1** — Is the "ask me" list in R4 right?
-- **2** — Should the developer write any tests at all? This draft says no.
+- **2** — Should the developer write any tests at all? The text says no.
 - **3** — Should critical event flows also be checked with a formal model, such as TLA+, when their ADR is written?
