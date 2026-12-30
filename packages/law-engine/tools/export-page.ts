@@ -56,7 +56,7 @@ for (const y of years) if (existsSync(`.data/build/acts-${y}.tsv`)) for (const l
   const id = `${code}`;
   writeFileSync(`${out}/acts/${id}.json`, JSON.stringify(units));
   const t = totals([s]);
-  index.push({ id, name: name(p.act.urn), urn: p.act.urn, title: p.act.title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 260), published: gu, start: s.start.effect ?? s.start.date, articles: t.articles, exact: t.articlesExact, flagged: units.filter(u => u.status !== 'exact' && u.status !== 'wrong-silent').length, silent: units.filter(u => u.status === 'wrong-silent').length });
+  index.push({ id, name: name(p.act.urn), urn: p.act.urn, title: p.act.title.replace(/^.*?\d{4}\s+\d+\s*/, '').replace(/\s*(?:\(\w+\)\s*)?Entrata in vigore.*$/, '').slice(0, 260), published: gu, start: s.start.effect ?? s.start.date, articles: t.articles, exact: t.articlesExact, flagged: units.filter(u => u.status === 'wrong-flagged' || u.status === 'missed').length, silent: units.filter(u => u.status === 'wrong-silent').length });
 }
 const why: Record<string, number> = {};
 for (const u of scores.flatMap(s => s.units)) if (u.status === 'wrong-flagged' || u.status === 'missed')
