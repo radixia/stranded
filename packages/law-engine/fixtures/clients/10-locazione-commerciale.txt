@@ -1,0 +1,41 @@
+---
+id: locazione-uffici
+client: Studio Associato Belvedere (soggetto inventato)
+kind: contratto
+title: Contratto di locazione di immobile a uso uffici
+date: 2018-04-01
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Oggetto e uso
+1.1 Il Locatore concede in locazione allo Studio Associato Belvedere (il "Conduttore") l'immobile di otto vani descritto nell'allegato, per uso uffici.
+1.2 È vietato il mutamento di destinazione senza consenso scritto.
+
+2. Durata
+2.1 La locazione dura sei anni e si rinnova di sei anni in sei anni, salvo disdetta comunicata almeno dodici mesi prima della scadenza, ai sensi degli artt. 27 e 28 della legge 27 luglio 1978, n. 392.
+2.2 Il Conduttore può recedere in ogni momento per gravi motivi con preavviso di sei mesi.
+
+3. Canone
+3.1 Il canone annuo è di 36.000 euro, da pagare in rate trimestrali anticipate entro il giorno 5 del primo mese.
+3.2 Il canone è aggiornato ogni anno nella misura del 75% della variazione dell'indice dei prezzi al consumo (art. 32 L. 392/78).
+3.3 Il mancato pagamento di due rate comporta la risoluzione di diritto del contratto.
+
+4. Deposito cauzionale
+4.1 Il deposito è pari a tre mensilità ed è produttivo di interessi legali.
+
+5. Manutenzione
+5.1 Sono a carico del Conduttore le riparazioni di piccola manutenzione indicate dagli artt. 1576 e 1609 del codice civile.
+5.2 Il Conduttore consente l'accesso al Locatore con preavviso di tre giorni.
+
+6. Oneri accessori
+6.1 Le spese di pulizia, acqua, energia e riscaldamento sono a carico del Conduttore.
+
+7. Prelazione
+7.1 Le parti si danno atto che, trattandosi di attività professionale, non si applicano le norme sulla prelazione e sull'indennità per la perdita dell'avviamento.
+
+8. Attestato energetico
+8.1 Il Conduttore dichiara di avere ricevuto l'attestato di prestazione energetica.
+
+9. Registrazione
+9.1 Le spese di registrazione sono divise a metà.

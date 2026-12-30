@@ -1,0 +1,47 @@
+---
+id: modello-231-laminati
+client: Laminati Meridiana S.p.A. (società inventata)
+kind: modello-231
+title: Modello di organizzazione, gestione e controllo - Parte generale
+date: 2021-03-15
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+PREMESSA
+Laminati Meridiana S.p.A. (di seguito, la "Società") produce laminati in acciaio in due stabilimenti. Il presente documento descrive il modello di organizzazione, gestione e controllo adottato dal Consiglio di Amministrazione ai sensi del decreto legislativo 8 giugno 2001, n. 231 (di seguito, il "Decreto").
+
+1. Il regime di responsabilità dell'ente
+1.1 Il Decreto ha introdotto la responsabilità degli enti per i reati commessi nel loro interesse o a loro vantaggio da soggetti in posizione apicale o da persone sottoposte alla loro direzione. La responsabilità dell'ente si aggiunge a quella della persona fisica che ha commesso il fatto.
+1.2 L'ente non risponde se le persone indicate dall'art. 5, comma 1, del Decreto hanno agito nell'interesse esclusivo proprio o di terzi.
+1.3 I reati rilevanti sono descritti nella Parte speciale. Tra questi, la Società ritiene prioritari quelli di cui agli artt. 24, 25, 25-ter, 25-septies, 25-octies e 25-undecies del Decreto.
+
+2. Le sanzioni
+2.1 Le sanzioni previste sono la sanzione pecuniaria, le sanzioni interdittive, la confisca e la pubblicazione della sentenza, secondo l'art. 9 del Decreto.
+2.2 Le sanzioni interdittive possono comportare la sospensione delle autorizzazioni o il divieto di contrattare con la pubblica amministrazione. In luogo della sanzione che interrompe l'attività, il giudice può disporre la prosecuzione dell'attività da parte di un commissario, alle condizioni stabilite dall'art. 15 del Decreto.
+2.3 La Società può evitare le sanzioni interdittive se, prima dell'apertura del dibattimento, realizza le condotte riparatorie di cui all'art. 17, comma 1, lettere a), b) e c), del Decreto. L'ufficio legale conserva un piano di intervento per ciascuna di tali condotte.
+2.4 Le misure cautelari possono essere richieste dal pubblico ministero secondo gli artt. 45 e seguenti del Decreto.
+
+3. Requisiti del modello
+3.1 Ai sensi dell'art. 6, comma 2, del Decreto il modello individua le attività a rischio, prevede protocolli per la formazione e l'attuazione delle decisioni, regola la gestione delle risorse finanziarie, prevede obblighi di informazione verso l'organismo di vigilanza e introduce un sistema disciplinare.
+3.2 Il modello è riesaminato almeno ogni due anni e comunque quando emergono violazioni significative o cambia l'organizzazione, in coerenza con l'art. 7, co. 4, del Decreto.
+
+4. Organismo di vigilanza
+4.1 L'Organismo di Vigilanza è composto da tre membri, di cui due esterni. È dotato di autonomi poteri di iniziativa e controllo e dispone di un budget annuale.
+4.2 L'Organismo di Vigilanza riceve flussi informativi trimestrali dalle direzioni acquisti, finanza, personale e ambiente. Verifica l'efficacia dei protocolli e propone al Consiglio gli aggiornamenti necessari.
+4.3 I membri restano in carica tre anni e possono essere revocati solo per giusta causa, con delibera motivata.
+
+5. Segnalazioni
+5.1 In attuazione dell'art. 6, comma 2-bis, del Decreto la Società ha istituito due canali per le segnalazioni: una casella di posta dedicata, letta solo dall'Organismo di Vigilanza, e una piattaforma informatica che tutela la riservatezza dell'identità del segnalante.
+5.2 Sono vietati atti di ritorsione o discriminatori nei confronti del segnalante per motivi collegati alla segnalazione. L'adozione di misure discriminatorie può essere denunciata all'Ispettorato nazionale del lavoro, anche dall'organizzazione sindacale indicata dal segnalante, come previsto dal comma 2-ter dell'art. 6 del Decreto.
+5.3 Il licenziamento ritorsivo del segnalante è nullo. Spetta al datore di lavoro dimostrare che le misure adottate dopo la segnalazione sono estranee alla segnalazione stessa (art. 6, co. 2-quater, D.Lgs. n. 231/2001).
+5.4 Le segnalazioni anonime sono esaminate quando contengono elementi precisi e concordanti.
+
+6. Sistema disciplinare
+6.1 La violazione del modello da parte dei dipendenti costituisce illecito disciplinare ed è sanzionata nel rispetto dell'art. 7 dello Statuto dei lavoratori e del CCNL applicato.
+6.2 Le sanzioni sono graduate secondo la gravità del fatto, l'intenzionalità, la recidiva e la posizione ricoperta.
+6.3 Per amministratori e sindaci provvede il Consiglio di Amministrazione, sentito il Collegio sindacale.
+
+7. Formazione e diffusione
+7.1 Il modello è pubblicato sulla rete interna. Ogni nuovo assunto ne riceve copia insieme al Codice Etico e firma una dichiarazione di presa visione.
+7.2 La formazione è obbligatoria, differenziata per ruolo, e si conclude con una verifica dell'apprendimento.

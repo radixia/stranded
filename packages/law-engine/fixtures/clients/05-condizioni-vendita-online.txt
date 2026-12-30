@@ -1,0 +1,48 @@
+---
+id: condizioni-vendita-ecommerce
+client: Bottega Lumina S.r.l. (società inventata)
+kind: contratto
+title: Condizioni generali di vendita del negozio online
+date: 2021-05-10
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Ambito
+1.1 Le presenti condizioni regolano la vendita di lampade e complementi di arredo sul sito di Bottega Lumina S.r.l. a clienti consumatori residenti in Italia.
+1.2 È consumatore la persona fisica che agisce per scopi estranei all'attività professionale svolta, secondo l'art. 3, comma 1, lett. a), del Codice del consumo.
+
+2. Informazioni prima dell'acquisto
+2.1 Prima dell'invio dell'ordine il consumatore riceve le informazioni su caratteristiche dei beni, prezzo totale, spese di consegna, modalità di pagamento e diritto di recesso previste dall'art. 49 del D.Lgs. 206/2005.
+2.2 Il pulsante di invio reca la dicitura "ordine con obbligo di pagare".
+
+3. Prezzi e promozioni
+3.1 I prezzi comprendono l'IVA.
+3.2 Quando il sito annuncia uno sconto, accanto al prezzo ridotto è indicata la percentuale di riduzione rispetto al prezzo di listino.
+3.3 Le offerte valgono fino alla data indicata o fino a esaurimento delle scorte.
+
+4. Recensioni
+4.1 Il sito pubblica le recensioni inviate dagli utenti registrati. Bottega Lumina può rimuovere i testi offensivi.
+
+5. Consegna
+5.1 La consegna avviene entro trenta giorni dalla conclusione del contratto.
+
+6. Diritto di recesso
+6.1 Il consumatore può recedere senza indicarne le ragioni entro quattordici giorni dal giorno in cui riceve i beni, ai sensi degli artt. 52 e ss. del Codice del consumo.
+6.2 I beni sono restituiti entro quattordici giorni dalla comunicazione. Le spese di restituzione sono a carico del consumatore.
+6.3 Il recesso è escluso per i beni confezionati su misura, come prevede l'articolo 59, comma 1, lettera c), del Codice del consumo.
+
+7. Garanzia legale
+7.1 I beni sono coperti dalla garanzia legale di conformità per due anni dalla consegna. Il consumatore denuncia il difetto entro due mesi dalla scoperta.
+7.2 Il consumatore ha diritto alla riparazione o sostituzione senza spese oppure, nei casi di legge, alla riduzione del prezzo o alla risoluzione del contratto.
+
+8. Contenuti pubblicitari
+8.1 Bottega Lumina non adotta pratiche commerciali ingannevoli o aggressive ai sensi degli articoli da 20 a 26 del Codice del consumo.
+
+9. Reclami e controversie
+9.1 I reclami sono inviati al servizio clienti, che risponde entro quindici giorni.
+9.2 Per le controversie è competente il giudice del luogo di residenza o domicilio del consumatore.
+9.3 Il consumatore può usare la piattaforma europea di risoluzione delle controversie online.
+
+10. Dati personali
+10.1 I dati sono trattati secondo l'informativa resa ai sensi dell'art. 13 GDPR.

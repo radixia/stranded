@@ -1,0 +1,52 @@
+---
+id: matrice-controlli-compliance
+client: Finanziaria Quercianera S.p.A. (società inventata)
+kind: controllo
+title: Matrice dei controlli di compliance
+date: 2021-12-20
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+INTRODUZIONE
+La matrice elenca i controlli di secondo livello svolti dalla funzione compliance. Per ogni controllo sono indicati obbligo, attività, frequenza, evidenza e responsabile.
+
+CONTROLLO C-01 Canale di segnalazione
+Obbligo: art. 6, comma 2-bis, lettere a) e b), del D.Lgs. 231/2001.
+Attività: verificare che i canali di segnalazione siano attivi e che almeno uno garantisca con modalità informatiche la riservatezza dell'identità di chi segnala.
+Frequenza: semestrale. Evidenza: verbale di prova della piattaforma.
+
+CONTROLLO C-02 Divieto di ritorsioni
+Obbligo: art. 6 co. 2-ter e 2-quater D.Lgs. 231/01.
+Attività: confrontare i provvedimenti disciplinari e i trasferimenti dell'anno con l'elenco delle segnalazioni ricevute.
+Frequenza: annuale. Evidenza: relazione all'Organismo di Vigilanza.
+
+CONTROLLO C-03 Adeguata verifica
+Obbligo: artt. 17, 18 e 19 del D.Lgs. 21 novembre 2007, n. 231.
+Attività: controllare a campione cinquanta fascicoli e verificare l'identificazione del titolare effettivo.
+Frequenza: trimestrale. Evidenza: scheda di campionamento.
+
+CONTROLLO C-04 Operazioni sospette
+Obbligo: art. 35 del decreto antiriciclaggio.
+Attività: verificare che le segnalazioni di operazioni sospette siano inviate senza ritardo.
+Frequenza: mensile. Evidenza: registro delle segnalazioni.
+
+CONTROLLO C-05 Reati presupposto
+Obbligo: Decreto Legislativo 231/2001, art. 25-octies (ricettazione, riciclaggio e impiego di denaro di provenienza illecita).
+Attività: riesaminare la mappa dei rischi quando cambia l'elenco dei reati.
+Frequenza: annuale. Evidenza: mappa aggiornata e approvata.
+
+CONTROLLO C-06 Contratti a termine
+Obbligo: limiti di durata e causali dei contratti di lavoro a tempo determinato.
+Attività: estrarre dal gestionale i contratti a termine con durata superiore a dodici mesi e verificare la presenza della causale.
+Frequenza: trimestrale. Evidenza: estrazione firmata dalla direzione del personale.
+
+CONTROLLO C-07 Diritti degli interessati
+Obbligo: artt. 15-22 del Regolamento (UE) 2016/679 e art. 2-undecies D.Lgs. 196/2003.
+Attività: verificare che le risposte siano inviate entro un mese e che i rifiuti siano motivati.
+Frequenza: trimestrale. Evidenza: registro delle richieste.
+
+CONTROLLO C-08 Pagamenti ai fornitori
+Obbligo: termini di pagamento nelle transazioni commerciali.
+Attività: misurare i giorni medi di pagamento delle fatture e segnalare i ritardi oltre 60 giorni.
+Frequenza: mensile. Evidenza: cruscotto della tesoreria.
