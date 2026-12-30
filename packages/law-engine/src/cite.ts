@@ -45,7 +45,7 @@ const FOREIGN = [
   `Costituzione`, `Trattato [^,;.]{3,60}`, `present[ei] (?:decreto-legge|decreto legislativo|decreto|legge|regolamento)`,
 ].map(x => new RegExp(x, 'gi'));
 const BARE = new RegExp(`(?<![\\p{L}])decreto (?:del )?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\. ?(\\d+)`, 'giu');
-const MINISTRY = new RegExp(`^decreto del(?:la|lo|l')? ?Minist(?:r[oa]|ero) (.+?)(?:, di concerto.*?)?,? (?:in data |del )?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\. ?(\\d+)$`, 'i');
+const MINISTRY = new RegExp(`^decreto del(?:la|lo|l')? ?Minist(?:r[oa]|ero) (.+?)(?:,? (?:di concerto|d'intesa) .*?)?,? (?:in data |del )?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\. ?(\\d+)$`, 'i');
 /** Normattiva names a minister's decree after the ministry, without articles and prepositions. */
 function ministry(s: string): string {
   const m = MINISTRY.exec(s.replace(/,? n\. ?(\d+),? del(?:l')? ?(\d{1,2}[°º]? \w+ \d{4})$/, ' $2, n. $1'));
@@ -57,6 +57,9 @@ function ministry(s: string): string {
 const NAMED = `(?:codice|testo unico|statuto|ordinamento|regolamento)`;
 /** "codice del consumo, di cui al decreto legislativo ..." */
 const ALIAS = new RegExp(`(${NAMED}(?: (?!${NAMED})[^\\s,;:.()\\d]+){1,25}),? (?:di cui al(?:la|l')?|approvato con(?: il)?|emanato con(?: il)?|adottato con(?: il)?|allegato al(?:la)?)(?: citat[oa]| medesim[oa])? $`, 'i');
+/** "decreto-legge perimetro, il decreto-legge 21 ...": a definition gives the act a name of its own. */
+const NICKNAME = /^((?:decreto[- ]legge|decreto legislativo|decreto|legge|testo unico|codice)(?: (?!n\.|del|di|e |in )[\p{L}-]{2,20}){1,3})(?:,|:| si intende) (?:il|la|l') ?$/iu;
+const CARRIES_OUT = /(?<![\p{L}])regolamento (?:recante \p{L}+ )?(?:di|per l') ?(?:attuazione|esecuzione|applicazione) (?:del|dello|della|dell') ?(?:codice|testo unico|decreto|legge)(?: (?!di cui|approvat|emanat|adottat)[^\s,;:.()\d]+){0,8}/giu;
 /** "il medesimo decreto": the act named last, of that type. */
 const BACK = new RegExp(`(?:medesim|stess|predett|suddett|citat|richiamat)[oa] (decreto legislativo|decreto-legge|decreto del Presidente della Repubblica|regio decreto|decreto|legge|codice|testo unico)(?! (?:\\d|n\\.|(?:del|di|della) ))`, 'gi');
 
@@ -75,6 +78,7 @@ export class Citations {
     for (const a of this.all(t)) if (a.urn && !a.back) {
       const x = ALIAS.exec(t.slice(0, a.at)), ref = { urn: a.urn, annex: a.annex };
       if (x) this.alias.set(x[1]!.toLowerCase(), ref);
+      const nick = NICKNAME.exec(t.slice(0, a.at)); if (nick) this.alias.set(nick[1]!.toLowerCase(), ref);
       this.seen.push({ name: `${t.slice(a.at, a.end)} ${x?.[1] ?? ''}`.toLowerCase(), ref });
     }
   }
@@ -111,6 +115,8 @@ export class Citations {
       const k = `${type(m[1]!)}:${m[3]};${m[2]}`;
       add({ urn: this.short.get(k) ?? `urn:nir:stato:${k}`, annex: '' }, m.index, m[0].length);
     }
+    // "regolamento di attuazione del codice ...": another act, not the code it carries out.
+    for (const m of t.matchAll(CARRIES_OUT)) if (!/^[^;.:]{0,80}?,? (?:di cui a|approvat|emanat|adottat)/i.test(t.slice(m.index + m[0].length))) add({ urn: '', annex: '' }, m.index, m[0].length);
     for (const [re, r] of CODES) for (const m of t.matchAll(new RegExp(re.source, 'gi'))) add(r, m.index, m[0].length);
     for (const re of FOREIGN) for (const m of t.matchAll(re)) {
       const urn = ministry(m[0]), k = / (\d{1,2})[°º]? (\w+) (\d{4}),? n\. ?(\d+)$/.exec(m[0]);

@@ -1,7 +1,7 @@
 import { Citations, type ActRef } from './cite.ts';
 import { readEdits, type Edit } from './directives.ts';
-import { NUM, type Act, type Article } from './model.ts';
-import { normNum } from './structure.ts';
+import { NUM, type Act, type Article, type Node } from './model.ts';
+import { buildTree, normNum } from './structure.ts';
 
 /**
  * A second look at an act, after the reader. On publication day nobody lists what an act
@@ -31,7 +31,8 @@ export type Signal =
   | 'list'
   /** The act amended is itself an amending act. */
   | 'carried';
-export interface Finding { signal: Signal; from: { article: string; path: string }; text: string; target?: ActRef; article?: string; why: string }
+export interface Finding { signal: Signal; from: { article: string; path: string }; text: string; target?: ActRef; article?: string; why: string;
+  /** For 'carried': how the older provision touches the third act. */ inner?: Signal | 'edit' }
 /** An article of an act, as named in a text. */
 export interface Ref {
   act: ActRef; article?: string; at: number; end: number;
@@ -60,20 +61,22 @@ const DESCRIBES = W(`(?:come|gia'|da ultimo|cosi' come) (?:\\p{L}+ )?(?:sostitui
 /** Words up to the next finite verb: what stands on the two sides of it belongs together. */
 const SPAN = (n: number) => `(?:(?!(?<![\\p{L}'])(?:e'|è|sono|ha|hanno|si|puo'|possono|deve|devono|viene|vengono)(?![\\p{L}]))[^;]){0,${n}}?`;
 const IS = `(?:e'|è|sono|viene|vengono|resta|restano) (?:\\p{L}+(?:mente)? |altresi',? |cosi' ){0,3}`;
-const after = (verb: string, n = 400) => new RegExp(`^${SPAN(n)}(?<![\\p{L}'])(?:${verb})(?![\\p{L}])`, 'iu');
+/** A new subject, such as "le disposizioni del presente decreto", takes the verb away from the reference. */
+const OWN = `(?![^;]{0,400}?(?<![\\p{L}])(?:present[ei] (?:decreto|legge|articolo|comma)|(?:disposizion|norm|misur)\\p{L}+ di cui (?:al|ai) comm)[^;]{0,200}?(?:VERB))`;
+const after = (verb: string, n = 400) => new RegExp(`^${OWN.replace('VERB', verb)}${SPAN(n)}(?<![\\p{L}'])(?:${verb})(?![\\p{L}])`, 'iu');
 const before = (verb: string, n = 160) => new RegExp(`(?<![\\p{L}'])(?:${verb})(?![\\p{L}])${SPAN(n)}$`, 'iu');
 const MOVED = `(?:prorogat|differit|rinviat|sospes|posticipat|anticipat|spostat|riapert|prolungat|rifissat|rimess)[aeio]`;
-const SET = `(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|innalzat|abbassat|raddoppiat|dimezzat|stabilit|fissat|integrat|definanziat|ampliat|estes|autorizzat|abbattut|ridefinit)[aeio]`;
+const SET = `(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|innalzat|abbassat|raddoppiat|dimezzat|stabilit|fissat|integrat|definanziat|ampliat|abbattut|ridefinit)[aeio]`;
 const GONE = `(?:abrogat|soppress|revocat|annullat|disapplicat)[aeio]`;
 const LATER = `(?:[^;.]{0,120}(?<![\\p{L}])(?:anche|fino|sino|a decorrere|a partire|dal|dall'|per l'anno|per gli anni|limitatamente|esclusivamente|con le seguenti|nei confronti|ai|agli|alle|alla|al|all'))`;
 /** A sign is looked for right after the reference ("l'articolo 5 ... e' prorogato") or right before it ("in deroga all'articolo 5"). */
 const SIGNS: { signal: Signal; after?: RegExp; before?: RegExp }[] = [
   { signal: 'meaning', after: new RegExp(`^[^;]*?(?<![\\p{L}'])(?:si interpreta(?:no)?|(?:va|vanno|deve|devono) (?:essere )?interpretat[aeio]|(?:si|deve|devono) (?:\\p{L}+ )?intend(?:e|ono|ersi) (?:\\p{L}+ )?(?:riferit|sostituit|prorogat|modificat|estes|nel senso|applicabil)\\p{L}*)`, 'iu'), before: before('interpretazione autentica') },
   { signal: 'ends', after: after(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre|applicarsi)|l'efficacia|gli effetti)|perd(?:e|ono) (?:di )?efficacia|${IS}priv[aeio] di effett[oi]`), before: before(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre) \\p{L}+|di applicarsi)`) },
-  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:e'|sono) in vigore|rest(?:a|ano) in vigore|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) in vigore`) },
-  { signal: 'amount', after: after(`${IS}${SET}`), before: before(`${IS}${SET}`, 120) },
+  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`) },
+  { signal: 'amount', after: after(`${IS}${SET}`), before: before(`${IS}(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|definanziat|ampliat)[aeio]`, 120) },
   { signal: 'derogation', before: before(`in deroga|derogando|non opera(?:no)?|oltre (?:i|il|al|ai) limit[ei]|in luogo d\\p{L}+'?|(?:superament|esclusion)[aeio]`) },
-  { signal: 'scope', after: after(`(?:si applica(?:no)?|trova(?:no)? applicazione|ha(?:nno)? effetto|ha(?:nno)? efficacia)${LATER}|non (?:si applica(?:no)?|trova(?:no)? applicazione)|${IS}(?:estes|esclus|esonerat|esentat)[aeio]|(?:puo'|possono) essere applicat[aeio]`), before: before(`(?:non (?:si applica(?:no)?|trova(?:no)? applicazione))|si applica(?:no)? (?:fino|sino|a decorrere)`) },
+  { signal: 'scope', after: after(`(?:si applica(?:no)?|trova(?:no)? applicazione|ha(?:nno)? effetto|ha(?:nno)? efficacia)${LATER}|non (?:si applica(?:no)?|trova(?:no)? applicazione)|${IS}(?:estes|esclus|esonerat|esentat)[aeio]|(?:puo'|possono) essere applicat[aeio]`), before: new RegExp(`(?<![\\p{L}'])(?:non (?:si applica(?:no)?|trova(?:no)? applicazione)|si applica(?:no)? (?:fino|sino|a decorrere))(?![\\p{L}])(?:(?!(?<!di cui )(?<![\\p{L}])(?:ai|agli|alle|alla) )[^;]){0,200}?$`, 'iu') },
 ];
 
 const MARKS: Record<string, string> = { '«': '»', '“': '”', '"': '"', '‹': '›' };
@@ -174,9 +177,9 @@ export function refs(t: string, cites: Citations): Ref[] {
 }
 
 /** The act is only the authority for something else. */
-const AUTHORITY = /(?:ai sensi|a norma|in attuazione|in applicazione|in base|secondo|nel rispetto|in conformita'|per le finalita'|di concerto|sentita|(?:con|secondo) le (?:modalita'|procedure))[^,;:.]{0,40}$/i;
+const AUTHORITY = /(?:ai sensi|a norma|in attuazione|in applicazione|in base|secondo|nel rispetto|in conformita'|per le finalita'|di concerto|sentita|fatt[oaie] salv[oaie]|salvo|ferm[oaie] restand[oaie]|(?:con|secondo) le (?:modalita'|procedure))[^,;:.]{0,40}$/i;
 
-const BARE = /(?:(?:termin[ei]|import[oi]|limit[ei]|disposizion[ei]|norm[ae]|disciplin[ae]|efficacia|effetti|vigenza|tabell[ae]|allegat[oi]|dotazion[ei]|fond[oi])[^;,]{0,80}|(?:(?:e'|è|sono|resta|restano) (?:\p{L}+ ){1,4}|continua(?:no)? ad \p{L}+(?:, in quanto compatibil[ei],)? )(?:il|la|i|le|l'|gli) ?|^\s*(?:\S+[.)] )?(?:il|la|i|le|l'|gli) ?)$/iu;
+const BARE = /(?:(?:termin[ei]|import[oi]|limit[ei]|disposizion[ei]|norm[ae]|disciplin[ae]|efficacia|effetti|vigenza|tabell[ae]|allegat[oi]|dotazion[ei]|fond[oi])[^;,]{0,80}|(?:di cui|previst[aeio]|stabilit[aeio]) (?:al|alla|dal|dalla|all'|dall') ?|(?:(?:e'|è|sono|resta|restano) (?:\p{L}+ ){1,4}|continua(?:no)? ad \p{L}+(?:, in quanto compatibil[ei],)? )(?:il|la|i|le|l'|gli) ?|^\s*(?:\S+[.)] )?(?:il|la|i|le|l'|gli) ?)$/iu;
 /** The reference stands in a frame of the sentence ("per i soggetti di cui all'articolo 5, ..."), not in what the sentence is about. */
 function aside(left: string): boolean {
   for (const part of left.split(/[,:] /).reverse()) {
@@ -195,11 +198,12 @@ export function secondLook(act: Act, edits: Edit[]): Finding[] {
   const cites = new Citations(), out: Finding[] = [];
   cites.learn(act.title);
   for (const a of act.articles) if (!a.annex) look(act, a, edits.filter(e => e.from.article === a.id), cites, out);
-  return out;
+  // What the reader itself already doubts needs no second doubt.
+  return out.filter(f => !edits.some(e => e.doubts.length && e.from.article === f.from.article && e.target?.urn === f.target?.urn && e.article === f.article));
 }
 
 function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Finding[]) {
-  const t = art.raw.join('\n'), seen = covered(t, edits.map(e => e.clause));
+  const t = art.raw.join('\n'), seen = covered(t, edits.filter(e => e.op).map(e => e.clause));
   const quotes = quotations(t), inQuote = new Uint8Array(t.length);
   for (const [a, b] of quotes) inQuote.fill(1, a, b + 1);
   /** The text without what is quoted, at the same positions. */
@@ -265,6 +269,20 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
   }
 }
 
+const doubt = (f: Finding, i: number): Edit => ({ id: `${f.from.article}:s${i + 1}`, from: f.from, clause: f.text, target: f.target, article: f.article, path: [], doubts: [f.why] });
+/**
+ * What an act orders and what it may order besides: the edits, then one doubt for each finding, as an edit without an operation.
+ * `text`, if at hand, gives an act as in force the day before, to see where an edit has to be carried on.
+ */
+export function readAll(act: Act, text?: (urn: string) => Act | undefined): Edit[] {
+  const edits = readEdits(act), found = new Map<string, Finding>();
+  for (const f of [...secondLook(act, edits), ...(text ? carried(edits, text) : [])]) {
+    const k = JSON.stringify([f.from, f.target?.urn, f.article, f.why]);
+    if (!found.has(k)) found.set(k, f);
+  }
+  return [...edits, ...[...found.values()].map(doubt)];
+}
+
 /** The labels of a place in an act, from its commas down. */
 const steps = (path: string) => path.toLowerCase().split(' ').map(x => x.replace(/^[(]|[.)]+$/g, '')).filter(Boolean);
 /**
@@ -272,28 +290,45 @@ const steps = (path: string) => path.toLowerCase().split(' ').map(x => x.replace
  * `text` gives an act as in force the day before; when it has none, nothing can be told.
  */
 export function carried(edits: Edit[], text: (urn: string) => Act | undefined): Finding[] {
-  const out: Finding[] = [], seen = new Map<string, { path: string[]; target: ActRef; article?: string }[]>();
+  type Inner = { by: Signal | 'edit'; path: string[]; text: string; target: ActRef; article?: string };
+  const out: Finding[] = [], arts = new Map<string, { act: Act; commas: Node[] } | undefined>(), done = new Map<string, Inner[]>();
   for (const e of edits) {
     if (!e.target?.urn || !e.article || !e.op) continue;
-    const k = `${e.target.urn}|${e.article}`;
-    let inner = seen.get(k);
-    if (!inner) {
-      const act = text(e.target.urn), art = act?.articles.find(a => a.id === e.article && (!e.target!.annex || a.annex.toUpperCase().startsWith(e.target!.annex)));
-      inner = [];
-      if (act && art) {
-        const one: Act = { ...act, articles: [art] }, its = readEdits(one);
-        for (const x of its) if (x.target?.urn && x.target.urn !== e.target.urn) inner.push({ path: steps(x.from.path), target: x.target, article: x.article });
-        for (const x of secondLook(one, its)) if (x.target?.urn && x.target.urn !== e.target.urn) inner.push({ path: steps(x.from.path), target: x.target, article: x.article });
-      }
-      seen.set(k, inner);
-    }
-    const units = e.op.t === 'repealUnit' || e.op.t === 'replaceUnit' ? e.op.units.filter(u => u.kind !== 'article') : [];
-    const places = (units.length ? units.map(u => [...e.path, u]) : [e.path]).map(p => p.filter(s => /^(?:comma|letter|number|sub)$/.test(s.kind)).map(s => s.num));
     // An article, comma or letter added whole says new things of its own, and touches no older instruction.
     if (e.op.t === 'insertUnit' && e.op.kind !== 'period') continue;
-    for (const x of inner) if (places.some(p => p.every((n, i) => n.startsWith('#') || x.path[i] === undefined || x.path[i] === n))
-      && !out.some(f => f.from.article === e.from.article && f.from.path === e.from.path && f.target?.urn === x.target.urn && f.article === x.article))
-      out.push({ signal: 'carried', from: e.from, text: e.clause, target: x.target, article: x.article, why: WHY.carried });
+    const target = e.target, k = `${target.urn}|${target.annex}|${e.article}`;
+    if (!arts.has(k)) {
+      const act = text(target.urn), art = act?.articles.find(a => a.id === e.article && (!target.annex || a.annex.toUpperCase().startsWith(target.annex)));
+      arts.set(k, act && art ? { act: { ...act, articles: [] }, commas: buildTree(art.raw).filter(n => n.kind === 'comma') } : undefined);
+    }
+    const held = arts.get(k); if (!held) continue;
+    const units = e.op.t === 'repealUnit' || e.op.t === 'replaceUnit' ? e.op.units.filter(u => u.kind !== 'article') : [];
+    const words = e.op.t === 'replaceWords' ? e.op.old : e.op.t === 'insertWords' ? e.op.anchor : '';
+    for (const place of units.length ? units.map(u => [...e.path, u]) : [e.path]) {
+      const labels = place.filter(s => /^(?:comma|letter|number|sub)$/.test(s.kind)), first = labels[0]?.kind === 'comma' ? labels[0].num : undefined;
+      for (const c of held.commas) {
+        if (first !== undefined && !(first.startsWith('#') ? held.commas.at(+first.slice(1) - (+first.slice(1) > 0 ? 1 : 0)) === c : c.num === first || !c.num)) continue;
+        const id = `${k}|${held.commas.indexOf(c)}`;
+        let inner = done.get(id);
+        if (!inner) {
+          const raw = lines(c), one: Act = { ...held.act, articles: [{ annex: '', id: e.article, label: '', nodes: [], raw, notes: [] }] };
+          const its = readEdits({ ...one, articles: one.articles.map(a => ({ ...a, nodes: buildTree(raw) })) });
+          inner = [...its.map(x => ({ by: 'edit' as const, path: x.from.path, text: x.clause, target: x.target, article: x.article })), ...secondLook(one, its).map(x => ({ by: x.signal, path: x.from.path, text: x.text, target: x.target, article: x.article }))]
+            // Amounts and quotas move all the time without touching the act they come from.
+            .filter(x => /^(?:edit|term|scope|derogation)$/.test(x.by) && x.article && x.target?.urn && x.target.urn !== target.urn).map(x => ({ ...x, path: steps(x.path), target: x.target! }));
+          done.set(id, inner);
+        }
+        const below = labels.slice(first === undefined ? 0 : 1).map(s => s.num);
+        for (const x of inner) {
+          if (!below.every((n, i) => n.startsWith('#') || x.path[i + 1] === undefined || x.path[i + 1] === n)) continue;
+          if (words && !bare(x.text).includes(bare(words))) continue;
+          if (!out.some(f => f.from.article === e.from.article && f.from.path === e.from.path && f.target?.urn === x.target.urn && f.article === x.article))
+            out.push({ signal: 'carried', from: e.from, text: e.clause, target: x.target, article: x.article, why: WHY.carried, inner: x.by });
+        }
+      }
+    }
   }
   return out;
 }
+const bare = (s: string) => s.replace(/[\s«»“”"‹›]/g, '');
+const lines = (n: Node): string[] => [`${n.label} ${n.text}`.trim(), ...n.kids.flatMap(lines), ...(n.tail ? [n.tail] : [])];
