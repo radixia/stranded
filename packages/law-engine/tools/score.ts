@@ -4,10 +4,10 @@ import { MissingError, Normattiva, NotCachedError, type ActKey } from '../src/fe
 import { scoreAct, totals } from '../src/score.ts';
 const args = process.argv.slice(2); let out = '';
 if (args[0] === '--out') { args.shift(); out = args.shift()!; }
-const n = new Normattiva({ dir: '.data/build', offline: true });
+const n = new Normattiva({ dir: process.env.DATA ?? '.data/build', offline: true });
 const keys: ActKey[] = [];
 for (const a of args) if (/^\d{4}$/.test(a)) {
-  for (const l of readFileSync(`.data/build/acts-${a}.tsv`, 'utf8').split('\n')) { const [, urn, gu, code] = l.split('\t'); if (code) keys.push({ urn: urn!, gu: gu!, code }); }
+  for (const l of readFileSync(`${process.env.DATA ?? '.data/build'}/acts-${a}.tsv`, 'utf8').split('\n')) { const [, urn, gu, code] = l.split('\t'); if (code) keys.push({ urn: urn!, gu: gu!, code }); }
 } else keys.push(await n.resolve(a));
 const all = [];
 for (const k of keys) {

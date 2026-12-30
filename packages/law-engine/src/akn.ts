@@ -8,7 +8,7 @@ const NOTE_START = /^\s*-{5,}\s*$|^\s*AGGIORNAMENTO\s*\(/;
 const GU_NOTE = /^\s*(?:N\s?O\s?T\s?E\b|Avvertenza:|Not[ae] (?:all'|agli |al |alle |alla |ai )(?:art|premess|titol|comm|punt|letter|tabell))/;
 
 /** Lines of an element. Labels held in <num> are put back in front of their text. */
-function lines(e: El): string[] {
+export function lines(e: El): string[] {
   const out: string[] = [];
   const walk = (x: El, label: string) => {
     let pending = label;
@@ -31,8 +31,27 @@ function lines(e: El): string[] {
   return out;
 }
 
+const LABEL = /^[(\s]*(\d+(?:[ -]?\w+)?(?:\.\d+)*\.|(?:[a-z]{1,2}|\d+)(?:-\w+)?(?:\.\d+)*\))/;
+const isComma = (l: string) => LABEL.exec(l)?.[1]!.endsWith('.') ?? false;
+/**
+ * Normattiva prints a unit inserted whole as "((2-bis. Testo)).", and the export
+ * loses whatever follows the closing mark. The next version, without marks, has
+ * the full stop again. The same holds for the ";" between items of a list.
+ */
+function lostStops(ls: string[]): string[] {
+  return ls.map((l, i) => {
+    if (!/[^\s.;:,]\s*\)\)$/.test(l) || /\(\(\s*\d+[a-z]*\s*\)\)$/.test(l)) return l;
+    const label = LABEL.exec(l)?.[1], next = ls[i + 1];
+    // A heading printed as a line of its own has no full stop.
+    if (!label && next !== undefined && i < 2 && l.length < 200) return l;
+    if (/^\(\(\s*\(.*\)\s*\)\)$/.test(l)) return l;
+    const item = label && !isComma(l) && next !== undefined && LABEL.test(next) && !isComma(next);
+    return `${l}${item ? ';' : '.'}`;
+  });
+}
+
 /** Remove Normattiva's editorial layer: (( )) marks, update notes and their markers. */
-export function stripEditorial(ls: string[]): { lines: string[]; notes: string[] } {
+export function stripEditorial(ls: string[], heading = false): { lines: string[]; notes: string[] } {
   const notes: string[] = [];
   let cut = ls.length;
   ls.forEach((l, i) => {
@@ -44,8 +63,8 @@ export function stripEditorial(ls: string[]): { lines: string[]; notes: string[]
   const marker = notes.length ? new RegExp(`\\s*(?:\\(\\(\\s*(?:${any})\\s*\\)\\)|\\((?:${any})\\))`, 'g') : undefined;
   return {
     notes,
-    lines: ls.slice(0, cut).map(l => {
-      let s = marker ? l.replace(marker, ' ') : l;
+    lines: (heading ? (x: string[]) => x : lostStops)(ls.slice(0, cut).map(l => squash(marker ? l.replace(marker, ' ') : l))).map(l => {
+      let s = l;
       s = s.replace(/\(\(\s*\.\.\.\s*\)\)/g, ' ').replace(/\(\(|\)\)/g, ' ');
       return squash(s).replace(/ ([,;.:)])/g, '$1').replace(/\( /g, '(');
     }).filter(Boolean),
@@ -60,12 +79,14 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   if (!m) return undefined;
   const first = clean[0]!.slice(m[0].length);
   const body = [first, ...clean.slice(1)].filter(l => squash(l));
-  const h = stripEditorial([heading]).lines.join(' ');
+  const h = stripEditorial([heading], true).lines.join(' ');
   const nodes = buildTree(body);
   if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
   // Codes print the heading as a first line without brackets.
   else if (annex && nodes.length > 1 && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
     && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
+  // "(Titolo)." while the article is marked as new, "(Titolo)" once it is not: the full stop is layout.
+  for (const n of nodes) if (n.kind === 'rubric') n.text = n.text.replace(/^(\(.*\))\.$/, '$1');
   return { annex, id: normNum(m[1]!), label: m[0].trim(), nodes, raw: h ? [h, ...body] : body, notes };
 }
 
