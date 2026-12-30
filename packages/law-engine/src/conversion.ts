@@ -601,7 +601,7 @@ export function replay(own: Article, now: Article, mine: Article): Article | und
 
 /** A new unit right after a closing mark: the quotation was closed too soon. */
 const GOES_ON = new RegExp(`^\\s*[.;]?\\s*(?:\\d+(?:-(?:${LATIN}))?(?:\\.\\d+)*[.)]|[a-z]{1,2}(?:-(?:${LATIN}))?\\))\\s`);
-const NEXT_PAR = new RegExp(`^\\s*(?:\\.?\\s*\\d+(?:-(?:${LATIN}))?\\. [A-ZÈ]|[;.]?\\n[a-z]{1,2}(?:-(?:${LATIN}))?\\) )`);
+const NEXT_PAR = new RegExp(`^\\s*(?:\\.?\\s*Art\\. ?\\d+-(?:${LATIN}) ?\\(|\\.?\\s*\\d+(?:-(?:${LATIN}))?\\. [A-ZÈ]|[;.]?\\n[a-z]{1,2}(?:-(?:${LATIN}))?\\) )`);
 /** `marks` holds the pair of quotation marks around each quote. */
 interface Masked { text: string; quotes: string[]; broken: boolean; marks: [string, string][]; /** Quotes whose end was moved. */ fixed: Set<number> }
 /**
@@ -640,7 +640,7 @@ function scan(src: string, patient: boolean): Masked {
       if (depth) { depth = 0; quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; } else depth = 1;
     } else if (c === open) { if (depth++) buf += c; }
     else if (c === close && depth) {
-      if (patient && guill && depth === 1 && /^\s*(?:Art\. ?\d|\d+(?:-\w+)?\. )/.test(buf) && NEXT_PAR.test(src.slice(i + 1, i + 40))) { fixed.add(quotes.length); buf += c; }
+      if (patient && guill && depth === 1 && /^\s*(?:Art\. ?\d|\d+(?:-\w+)?\. )/.test(buf) && NEXT_PAR.test(src.slice(i + 1, i + 40))) { fixed.add(quotes.length); if (!/^\s*\.?\s*Art/.test(src.slice(i + 1, i + 9))) buf += c; }
       else if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; after = out.length; }
     } else if (guill && c === close && quotes.length) {
       // A closing mark with no opening one.
