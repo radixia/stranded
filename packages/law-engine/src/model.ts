@@ -38,7 +38,9 @@ export interface Act {
 export const node = (kind: Kind, num: string, label: string, text = '', kids: Node[] = [], tail = ''): Node =>
   ({ kind, num, label, text, kids, tail });
 
-export const LATIN = 'bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|duodecies|terdecies|quaterdecies|quinquiesdecies|quindecies|sexiesdecies|sexdecies|septiesdecies|septdecies|octiesdecies|octodecies|noviesdecies|novodecies|vicies|semel|unvicies|duovicies|tervicies|quatervicies|quinquiesvicies|sexiesvicies|septiesvicies|octiesvicies|noviesvicies|tricies|\\w+(?:decies|vicies|tricies)';
+export const LATIN = '(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|duodecies|terdecies|quaterdecies|quinquiesdecies|quindecies|sexiesdecies|sexdecies|septiesdecies|septdecies|octiesdecies|octodecies|noviesdecies|novodecies|vicies|semel|unvicies|duovicies|tervicies|quatervicies|quinquiesvicies|sexiesvicies|septiesvicies|octiesvicies|noviesvicies|tricies|\\w+(?:decies|vicies|tricies))(?![a-z])';
+/** Letters after "zz": "aaa", "rrr". */
+export const TRIPLE = [...'abcdefghijklmnopqrstuvwxyz'].map(c => c.repeat(3)).join('|');
 /** "5", "25-octies.1", "1-bis" */
 export const NUM = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*(?:-(?:${LATIN}))?`;
 

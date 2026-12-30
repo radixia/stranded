@@ -22,9 +22,9 @@ export class NotCachedError extends Error {}
 
 export interface ActKey { urn: string; gu: string; code: string } // gu = ISO publication date
 
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+export const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-function curl(args: string[]): Promise<{ ok: boolean; body: string; err: string }> {
+export function curl(args: string[]): Promise<{ ok: boolean; body: string; err: string }> {
   return new Promise(resolve =>
     execFile('curl', ['-sS', '-L', '--connect-timeout', '8', '-m', '30', '--speed-time', '8', '--speed-limit', '100', '--compressed', '-A', UA, ...args], { maxBuffer: 1 << 29 }, (e, body, err) =>
       resolve({ ok: !e, body, err: String(err || e || '') })));

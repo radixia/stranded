@@ -20,12 +20,14 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | --- | --- |
 | `src/fetcher.ts` | Normattiva access: cutoff, cache, log |
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
-| `src/cite.ts`, `quotes.ts`, `directives.ts` | Amending text to a list of edits |
+| `src/cite.ts`, `quotes.ts`, `places.ts`, `directives.ts` | Amending text to a list of edits: acts named, quotations, where each instruction acts, what it orders. `node tools/reading.ts --show miss 2023` lists what is not read |
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/dates.ts`, `refs.ts` | When an act, or one edit, takes effect, and the words it rests on |
 | `src/later.ts` | Dates moved by acts published later |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
+| `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
+| `src/intake.ts` | A day's issue to a summary of edits, targets, start dates and doubts |
 
 ## Working on it
 
@@ -67,6 +69,25 @@ TEXT=1 node tools/impact.ts --out .data/impact.json 'urn:nir:stato:decreto.legis
 - The documents in `fixtures/clients/` are invented by the author of the rules. Results on them are a demonstration, never a score. The goals (95% of touched clauses found, 80% of alerts useful) can only be measured by lawyers on real documents.
 - An alert is only as good as the edits the engine reads: an instruction it misses raises nothing. Instructions it cannot tie to an article are listed in `acts[].unplaced`.
 - Rules that a new act lays down on its own, without amending another act, are counted in the alert but not compared with the documents.
+
+```bash
+node tools/daily.ts 2023-02-24
+```
+
+```bash
+SHOW=10 TEXT=1 node tools/compare-gazzetta.ts --offline --every 21 2021 2022 2023
+```
+
+`daily.ts` refuses dates after the cutoff; `--live` lifts that and is not for builders. Two Gazzetta pages must never be used, because the site updates them after publication: "Atto completo" (`/atto/stampa`, `/atto/vediMenuHTML`) prints articles added by a later conversion law, and the act's cover page (`caricaDettaglioAtto`) names later laws.
+
+## Hold-out log
+
+What builders saw from after 31 December 2023, recorded so that the final check can set it aside.
+
+| When | What | Consequence |
+| --- | --- | --- |
+| 30 December 2026 | While exploring the Gazzetta site, a builder opened two pages for D.L. 215/2023 that are updated after publication. They showed the number of its 2024 conversion law and the numbers of the articles that law added, not read further. The files were deleted. | Report D.L. 215/2023 and its conversion law separately in the final check. |
+| 30 December 2026 | Normattiva's front matter for a decree-law names its conversion law even in texts dated earlier, so cached files for late 2023 may name 2024 laws. | `parseAkn` drops the note. |
 
 ## Dates
 

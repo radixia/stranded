@@ -13,6 +13,8 @@ export interface Unit {
   ordered: number;
   status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unproven' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
+  /** The engine changed nothing and only asks a person to look. Such a unit is "exact" when the official text did not change either. */
+  onlyDoubt?: boolean;
 }
 export interface ActScore { act: string; start: Start; units: Unit[] }
 
@@ -24,6 +26,7 @@ export const pickArt = (a: Act | undefined, annex: string, id: string): Article 
 /** Edits named in one of the editors' notes: one for each "(con l'art. ...)". */
 const count = (note: string) => Math.max(1, note.match(/\(con (?:l'|gli |il )/g)?.length ?? 1);
 
+export interface Plan { act: Act; start: Start; groups: Group[]; /** First doubt the engine raised about each act it could name. */ doubted: Map<string, string> }
 export interface Group {
   urn: string; annex: string; id: string; ordered: number; edits: Edit[];
   /** First day any of these edits applies, and the first day all do. */
@@ -40,7 +43,7 @@ function dated(e: Edit, d: EditDate): Edit {
   return { ...e, op: hold ? undefined : e.op, effective: d.date, doubts: [...wait, ...e.doubts, ...d.doubts] };
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string, later: Act[] = [], given?: Start): { act: Act; start: Start; groups: Group[] } {
+export function plan(xml: string, published: string, later: Act[] = [], given?: Start): Plan {
   const act = parseAkn(xml);
   act.published ||= published;
   const edits = readEdits(act), { table, dates } = datesOf(act, edits, later, given), start = table.start, base = start.date;
@@ -58,9 +61,13 @@ export function plan(xml: string, published: string, later: Act[] = [], given?: 
     if (seen.has(k)) continue; seen.add(k);
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
-  for (const e of edits) if (e.op?.t === 'repealAct')
+  for (const e of edits) if (e.op?.t === 'repealAct' || e.everywhere)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
-  for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  for (const e of edits) if (e.target && e.article) {
+    // A mere doubt on an article nobody lists is no edit: counting it would add easy "exact" units.
+    if (!e.op && !groups.has(`${e.target.urn}|${e.article}`)) continue;
+    at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  }
   for (const g of groups.values()) if (g.edits.length) {
     g.dates = g.edits.map(e => when.get(e.id)!);
     g.edits = g.edits.map((e, i) => dated(e, g.dates[i]!));
@@ -69,11 +76,13 @@ export function plan(xml: string, published: string, later: Act[] = [], given?: 
     const days = g.dates.map(d => d.date);
     g.first = days[0]!; g.last = days[days.length - 1]!;
   }
-  return { act, start, groups: [...groups.values()] };
+  const doubted = new Map<string, string>();
+  for (const e of edits) if (e.target && !e.op && e.doubts.length && !doubted.has(e.target.urn)) doubted.set(e.target.urn, e.doubts[0]!);
+  return { act, start, groups: [...groups.values()], doubted };
 }
 
 /** `plan`, with what other acts say about the dates of this one. */
-export async function planned(n: Normattiva, key: ActKey): Promise<ReturnType<typeof plan>> {
+export async function planned(n: Normattiva, key: ActKey): Promise<Plan> {
   const xml = await n.original(key);
   let p = plan(xml, key.gu), given: Start | undefined;
   const r = p.start.refers;
@@ -87,7 +96,7 @@ export async function planned(n: Normattiva, key: ActKey): Promise<ReturnType<ty
   return p;
 }
 export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
-  const { act, start, groups } = await planned(n, key);
+  const { act, start, groups, doubted } = await planned(n, key);
   const units: Unit[] = [];
   const cache = new Map<string, Act | 'missing' | 'later'>();
   const load = async (urn: string, date: string) => {
@@ -112,10 +121,15 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
     if (before === 'later' || after === 'later') { u.status = 'unscorable'; u.reasons = ['non ancora scaricato']; continue; }
     if (after === 'missing') { u.status = 'unscorable'; u.reasons = ['testo ufficiale non disponibile']; continue; }
-    if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
+    if (!g.edits.length) {
+      // On publication day there is no editors' list, so a miss is flagged only if the engine itself doubted something about that act.
+      const own = doubted.get(g.urn);
+      u.flagged = !!own; u.reasons = [own ?? 'modifica non letta']; continue;
+    }
     const old = before === 'missing' ? undefined : pickArt(before, g.annex, g.id), r = applyAll(old, g.edits);
     u.reasons = [...new Set(r.edits.flatMap(x => x.doubts))];
     u.flagged = u.reasons.length > 0;
+    if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
     const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
     // The official text of the day before already had the edit: matching it proves nothing, and our date is in doubt.
     if (mine && mine === off && canon(old) === off) u.status = 'unproven';
@@ -131,7 +145,9 @@ export function totals(scores: ActScore[]) {
   const all = sum(() => true);
   return {
     acts: scores.length, articles: us.length, articlesExact: us.filter(u => u.status === 'exact').length,
-    edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.status === 'wrong-flagged' || u.status === 'missed'),
+    edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
+    /** Never read, and nothing told a person to look: only the editors' list reveals them. */
+    unseen: sum(u => u.status === 'missed' && !u.flagged),
     silent: sum(u => u.status === 'wrong-silent'), unproven: sum(u => u.status === 'unproven'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
   };
 }

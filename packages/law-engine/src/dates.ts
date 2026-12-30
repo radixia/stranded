@@ -159,7 +159,7 @@ function placesOf(a: Article): Place[] {
     if (n.tail) out.push({ node: { ...n, text: n.tail, kids: [] }, path: here, up: [] });
   };
   // An article may quote with two kinds of marks: hide the second kind too.
-  const raw = a.raw.join('\n'), m = mask(raw), text = (m.broken ? raw : m.text).replace(/“[^“”]*”/g, '«»').replace(/(?<=^|[\s(:'])"(?=[^\s;.,:)])[^"]*"(?=[\s;.,:)]|$)/gm, '«»');
+  const raw = a.raw.join('\n'), m = mask(raw), text = (m.bad.size ? raw : m.text).replace(/“[^“”]*”/g, '«»').replace(/(?<=^|[\s(:'])"(?=[^\s;.,:)])[^"]*"(?=[\s;.,:)]|$)/gm, '«»');
   // A page may break a line inside a reference: "lettere da" / "a) a l) e ...".
   const lines = text.replace(/\b(letter[ae](?: da)?|lettere [^\n]{0,60}(?: e| da| a|,))\n(?=[a-z]{1,3}\))/g, '$1 ');
   for (const n of buildTree(lines.split('\n'))) walk(n, '', []);
