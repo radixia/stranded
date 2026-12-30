@@ -35,7 +35,7 @@ writeFileSync(`${out}/index.json`, JSON.stringify({ totals: t, acts }));
 const page = JSON.parse(readFileSync('page/page.json', 'utf8'));
 const pct = (a = 0, b = 1) => `${(Math.floor(1000 * a / b) / 10).toFixed(1)}%`;
 page.nums = [
-  [pct(t.exactAsPrinted, t.edits), `of ${t.edits} ordered edits give exactly the official text as Normattiva exports it (goal 95%)`, 1],
+  [pct(t.exactAsPrinted, t.edits), `of ${t.edits!.toLocaleString("en")} ordered edits give exactly the official text as Normattiva exports it (goal 95%)`, 1],
   [pct(t.exact, t.edits), 'are exact once known faults of that export are repaired on both sides'],
   [pct(t.silent! + t.unseen!, t.edits), 'are wrong or missed without a flag (goal under 0.5%)'],
   [pct(t.flagged, t.edits), 'are wrong or missed, and flagged for a person'],
