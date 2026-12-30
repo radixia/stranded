@@ -2,7 +2,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 const out = '.data/page'; mkdirSync(`${out}/engine`, { recursive: true });
-for (const f of ['directives', 'apply', 'structure', 'compare', 'cite', 'quotes', 'model', 'dates', 'novella', 'places', 'impact/approval'])
+for (const f of ['directives', 'apply', 'structure', 'compare', 'cite', 'quotes', 'model', 'dates', 'novella', 'places', 'checks', 'impact/approval'])
   writeFileSync(`${out}/engine/${f.replace('impact/', '')}.js`, stripTypeScriptTypes(readFileSync(`src/${f}.ts`, 'utf8')).replace(/from '\.\/(\w+)\.ts'/g, "from './$1.js'"));
 copyFileSync('page/index.html', `${out}/index.html`);
 const t: Record<string, number> = {}, why: Record<string, number> = {}, acts: { id: string; pack?: number }[] = [];
@@ -23,7 +23,8 @@ writeFileSync(`${out}/index.json`, JSON.stringify({ totals: t, acts }));
 const page = JSON.parse(readFileSync('page/page.json', 'utf8'));
 const pct = (a = 0, b = 1) => `${(Math.floor(1000 * a / b) / 10).toFixed(1)}%`;
 page.nums = [
-  [pct(t.exact, t.edits), `of ${t.edits} ordered edits give exactly the official text (goal 95%)`, 1],
+  [pct(t.exactAsPrinted, t.edits), `of ${t.edits} ordered edits give exactly the official text as Normattiva exports it (goal 95%)`, 1],
+  [pct(t.exact, t.edits), 'are exact once known faults of that export are repaired on both sides'],
   [pct(t.silent! + t.unseen!, t.edits), 'are wrong or missed without a flag (goal under 0.5%)'],
   [pct(t.flagged, t.edits), 'are wrong or missed, and flagged for a person'],
   [pct(t.unproven, t.edits), 'are unproven: the official text already had the change, so our date is in doubt'],

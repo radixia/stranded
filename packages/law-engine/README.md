@@ -22,12 +22,15 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `places.ts`, `directives.ts` | Amending text to a list of edits: acts named, quotations, where each instruction acts, what it orders. `node tools/reading.ts --show miss 2023` lists what is not read |
 | `src/conversion.ts` | Laws converting a decree-law: annex to edits on the decree, converted text, which edits to other laws changed |
-| `src/lost.ts` | Puts back passages that Normattiva's XML export leaves out; marks articles still incomplete |
 | `src/editor.ts` | Tells an editor's comma or space from a wrong edit (counted apart, still wrong) |
+| `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
 | `src/apply.ts` | Edits to a new article, with doubts |
+| `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
+| `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
+| `src/intake.ts` | A day's issue to a summary of edits, targets, start dates and doubts |
 
 ## Working on it
 
@@ -42,6 +45,20 @@ SHOW=20 node tools/score.ts 2023 2022 2021
 ```bash
 TEXT=1 node tools/explain.ts 'urn:nir:stato:decreto.legge:2023-01-05;2' 231 15
 ```
+
+`DATA=<folder>` points both tools at another cache, for example a frozen copy to compare two versions of the code.
+
+## Defects of Normattiva's export that the reader repairs
+
+Each was checked against later versions of the same law, not assumed. The repairs apply equally to the text before an edit and to the official text it is scored against.
+
+- **Lost full stop.** After text marked as new, `((...))`, the export drops the closing stop. In the next version it was there in 87 of 87 commas.
+- **Headings.** "(Titolo)." of an article marked as new is printed "(Titolo)" once the mark goes: 122 of 135 times, in 57 laws; 6 times the stop stayed. In 5 the opening bracket went with the mark, and it is put back. A heading that lost both brackets is left as a difference.
+- **`&` escaped over and over.** In 7 laws `&` is printed as `&amp;amp;...`, with a count that rises and falls (2 to 7) while nothing amends the text. It is read as `&`.
+- **Forgotten units.** A new letter or comma may stand only in the file's list of insertions. It is put back when its label fits one place only (about 40 confirmed by a later version, none refuted). When several places fit, every edit to that article carries a doubt.
+- **Glued labels.** "10.1.", "a-ter)" or a whole run of commas may sit inside the line of the unit before. They become units of their own; the words do not change.
+- **Quoted units.** Commas quoted inside an amending law are its words, not its own commas.
+- **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
 
@@ -70,6 +87,16 @@ TEXT=1 node tools/impact.ts --out .data/impact.json 'urn:nir:stato:decreto.legis
 - An alert is only as good as the edits the engine reads: an instruction it misses raises nothing. Instructions it cannot tie to an article are listed in `acts[].unplaced`.
 - Rules that a new act lays down on its own, without amending another act, are counted in the alert but not compared with the documents.
 
+```bash
+node tools/daily.ts 2023-02-24
+```
+
+```bash
+SHOW=10 TEXT=1 node tools/compare-gazzetta.ts --offline --every 21 2021 2022 2023
+```
+
+`daily.ts` refuses dates after the cutoff; `--live` lifts that and is not for builders. Two Gazzetta pages must never be used, because the site updates them after publication: "Atto completo" (`/atto/stampa`, `/atto/vediMenuHTML`) prints articles added by a later conversion law, and the act's cover page (`caricaDettaglioAtto`) names later laws.
+
 ## How edits are counted
 
 Each "(con l'art. ...)" of an editors' note is one edit, counted once:
@@ -85,3 +112,13 @@ Each "(con l'art. ...)" of an editors' note is one edit, counted once:
 
 `left` gives the number of notes not counted, by reason. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. `unseen` are edits not read about which the engine raised no doubt. Edits that only the engine reads are counted once (`unlisted`).
 Decree-laws never converted are checked on the day they lapse (`lapse`), without weight, since no list orders that change.
+
+## Hold-out log
+
+What builders saw from after 31 December 2023, recorded so that the final check can set it aside.
+
+| When | What | Consequence |
+| --- | --- | --- |
+| 30 December 2026 | While exploring the Gazzetta site, a builder opened two pages for D.L. 215/2023 that are updated after publication. They showed the number of its 2024 conversion law and the numbers of the articles that law added, not read further. The files were deleted. | Report D.L. 215/2023 and its conversion law separately in the final check. |
+| 30 December 2026 | Normattiva's front matter for a decree-law names its conversion law even in texts dated earlier, so cached files for late 2023 may name 2024 laws. | `parseAkn` drops the note. |
+| 30 December 2026 | The editors' lists in cached files of late-2023 decree-laws say that an early-2024 law converted them. The builder of the counting saw that these notes exist and read no text from 2024. | Those notes are not scored (`left`, "convertito dopo la data limite"). |

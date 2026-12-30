@@ -17,6 +17,23 @@ export function labelOf(line: string): { kind: 'comma' | 'letter' | 'number' | '
   return undefined;
 }
 
+/** The full stop of an abbreviation, which ends nothing. */
+export const ABBR = /(?:\b(?:n|nn|art|artt|lett|co|c|p|pag|cfr|ss|s|d|l|lgs|r|cod|proc|civ|pen|num|cpv|S\.p|a|Sig|dott|prof|ecc|es|all|cit|sez|reg|G|U)|\b[A-Z])\.$/;
+/** Break quoted text into units: at line ends, and where a label follows a stop on the same line. */
+export function unitLines(text: string): string[] {
+  return text.split('\n').flatMap(l => {
+    const out: string[] = [];
+    let from = 0;
+    for (const m of l.matchAll(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/g)) {
+      // "della legge n. 104. La stessa": a number after an abbreviation is not a label.
+      if (ABBR.test(l.slice(from, m.index)) && !/\)\.$/.test(l.slice(from, m.index))) continue;
+      out.push(l.slice(from, m.index)); from = m.index + m[0].length;
+    }
+    out.push(l.slice(from));
+    return out;
+  });
+}
+
 /**
  * Build the article tree from its lines. A line that opens with a label starts
  * a node; a line without one is an unnumbered comma, or closing text when it
@@ -47,6 +64,8 @@ export function buildTree(lines: string[], nested?: Set<number>): Node[] {
       deep.text = squash(`${deep.text} ${line}`); continue;
     }
     if (!top.length && /^\(.*\)\.?$/.test(line)) { top.push(node('rubric', '', '', line)); continue; }
+    // A repealed comma without its number is still a comma, not the end of the list above it.
+    if (last && /^[(\s[]*COMMA (?:ABROGAT|SOPPRESS)O/.test(line)) { const n = node('comma', '', '', line); top.push(n); stack = [n]; continue; }
     if (last && last.kids.length && (sawNumbered || /^[a-z]/.test(line))) {
       last.tail = squash(`${last.tail} ${line}`);
     } else if (last && sawNumbered) {

@@ -180,6 +180,8 @@ const HOLDS = /(?:codice|tariffa|testo unico|statuto|ordinamento|regolamento|dis
 /** "l'articolo 5 e il comma 3 dell'articolo 6" are two places; "l'articolo 5, il comma 3" is one. */
 const apart = (a: Atom, last: Atom, next: Atom | undefined) =>
   /\b(?:e|ed|nonche')\b/.test(a.gap) || /,/.test(a.gap) && (next?.tie === 'of' || RANK[a.kind as UnitKind] <= RANK[last.kind as UnitKind]);
+/** "alla lettera b), all'alinea": the opening words of that letter. */
+const within = (a: Atom, last: Atom) => a.kind === 'alinea' && !/\b(?:e|ed|nonche')\b/.test(a.gap) && RANK[last.kind as UnitKind] >= 2 && RANK[last.kind as UnitKind] < 5;
 /** Join the atoms of a text into places. */
 export function places(t: string, cites: Citations): Place[] {
   interface Chain { units: Atom[]; act?: Atom; own: boolean; stays?: boolean; held?: boolean; other?: string; annex?: string; vague?: boolean }
@@ -231,7 +233,7 @@ export function places(t: string, cites: Citations): Place[] {
       if (i >= 0 && !dirty) us.splice(i, 1);
       open.units = us.filter(u => u.kind !== kind);
       if (kind === 'article') for (const c of done) if (!c.units.some(u => u.kind === 'article')) c.units.unshift({ ...a, tie: 'of' });
-    } else if (last && (RANK[kind] <= RANK[last.kind as UnitKind] || same || a.tie === 'the' && last.tie === 'the' && apart(a, last, as[n + 1]))) {
+    } else if (last && !within(a, last) && (RANK[kind] <= RANK[last.kind as UnitKind] || same || a.tie === 'the' && last.tie === 'the' && apart(a, last, as[n + 1]))) {
       flush();
       open = { units: us.filter(u => RANK[u.kind as UnitKind] < RANK[kind] && !(a.tie === 'the' && last.tie === 'the' && u.tie === 'the' && apart(a, last, as[n + 1]))), act: open.act, own: false, other: undefined };
     }

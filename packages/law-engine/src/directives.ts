@@ -422,7 +422,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     if (said === 'article' || said === 'block' || (!said || said === 'comma' && !ng.kw) && where.some(x => x.p.anchor?.step.kind === 'article'))
       return units(where, 'insert', text, doubts, full, path, n[0].length, loc);
     const res: Ctx[] = [];
-    for (const { c, p } of where) {
+    for (let { c, p } of where) {
       const d = [...doubts, ...outside(p)], a = p.anchor;
       res.push(c);
       if (a) {
@@ -440,7 +440,9 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       }
       if (said === 'words' || said === 'period' || said === 'alinea' || said === 'rubric') {
         if (!end && !start && !stem.startsWith('agg')) d.push('punto di inserimento non indicato');
-        const inP = said === 'period' && deep?.kind === 'period';
+        let inP = said === 'period' && deep?.kind === 'period';
+        // "al terzo periodo, ... ed e' aggiunto, in fine, il seguente periodo": at the end of the comma, not after the third.
+        if (inP && end && !start) { c = { ...c, path: c.path.slice(0, -1) }; inP = false; }
         put(path, full, inP ? { ...c, path: c.path.slice(0, -1) } : c, inP ? { t: 'insertUnit', kind: 'period', anchor: deep, where: start ? 'before' : 'after', text }
           : { t: start ? 'prepend' : 'append', what: said === 'period' ? 'period' : 'words', text }, d);
         continue;

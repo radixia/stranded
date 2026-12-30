@@ -1,4 +1,4 @@
-import { officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
+import { asPrinted, officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
 import { conversionOf, convert, readConversion, replay, sameAct, turns, type Conversion, type Turn } from './conversion.ts';
@@ -27,6 +27,8 @@ export interface Unit {
   editorOnly?: boolean;
   /** The engine changed nothing and only asks a person to look. */
   onlyDoubt?: boolean;
+  /** Exact also against the official text as the export prints it, before the repairs in the README. */
+  printed?: boolean;
   /** The texts compared, only when asked for: they are long. */
   trace?: Trace;
 }
@@ -75,9 +77,9 @@ export const LEFT = {
 type Left = Record<string, number>;
 const leave = (l: Left, why: string, n: number) => { if (n) l[why] = (l[why] ?? 0) + n; };
 
-/** Day from which a decree-law's conversion applies, from Normattiva's title or the editors' notes. Used only to score. */
+/** Day from which a decree-law's conversion applies, from Normattiva's front matter or the editors' notes. Used only to score. */
 export function convertedOn(act: Act, notes: { note: string }[] = []): string | undefined {
-  const said = [act.title, ...notes.filter(o => readNote(o.note).converted).map(o => o.note)];
+  const said = [act.fate ?? '', ...notes.filter(o => readNote(o.note).converted).map(o => o.note)];
   for (const t of said) { const d = conversionDay(t); if (d) return d; }
   return undefined;
 }
@@ -172,7 +174,11 @@ function judge(u: Unit, before: Article | undefined, mine: Article | undefined, 
   if (official?.incomplete) return off(u, HOLE);
   u.reasons = [...new Set(doubts)]; u.flagged = u.reasons.length > 0;
   const m = canon(mine), o = canon(official);
-  if (m && m === o) u.status = canon(before) === o ? 'unproven' : 'exact';
+  if (m && m === o) {
+    u.status = canon(before) === o ? 'unproven' : 'exact';
+    const bare = official && asPrinted.get(official)?.();
+    u.printed = !bare || canon(bare) === m;
+  }
   else {
     u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(m, o);
     if (editorOnly(canon(before), m, o)) u.editorOnly = true;
@@ -382,18 +388,18 @@ export async function needs(n: Normattiva, key: ActKey): Promise<{ urn: string; 
 }
 
 /** One line for each thing that counts: an article's edits, or the repeal of a whole act. */
-function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['status']; flagged: boolean; editorOnly: boolean; kind: Unit['kind'] }[] {
+function weigh(scores: ActScore[]): { w: number; listed: number; status: Unit['status']; flagged: boolean; editorOnly: boolean; printed: boolean; kind: Unit['kind'] }[] {
   const out: ReturnType<typeof weigh> = [], acts = new Map<string, Unit[]>();
   for (const s of scores) for (const u of s.units) {
     if (u.kind === 'lapse') continue;
     if (u.whole) { const k = `${u.act}|${u.target}`; acts.set(k, [...(acts.get(k) ?? []), u]); if (!u.ordered) continue; }
-    out.push({ w: u.ordered, listed: u.listed, status: u.status, flagged: u.flagged, editorOnly: !!u.editorOnly, kind: u.kind });
+    out.push({ w: u.ordered, listed: u.listed, status: u.status, flagged: u.flagged, editorOnly: !!u.editorOnly, printed: !!u.printed, kind: u.kind });
   }
   for (const us of acts.values()) {
     const seen = us.filter(u => u.status !== 'unscorable'), has = (s: Unit['status']) => seen.some(u => u.status === s);
     // Exact only if every article is; one silent error makes the whole repeal a silent error.
     const status = !seen.length ? 'unscorable' : has('wrong-silent') ? 'wrong-silent' : has('missed') ? 'missed' : has('wrong-flagged') ? 'wrong-flagged' : has('unproven') ? 'unproven' : 'exact';
-    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.length > 0 && !seen.some(u => (u.status === 'missed' || u.status === 'wrong-silent') && !u.flagged) && seen.some(u => u.flagged), editorOnly: false, kind: 'edit' });
+    out.push({ w: 1, listed: us.some(u => u.listed || u.whole) ? 1 : 0, status, flagged: seen.length > 0 && !seen.some(u => (u.status === 'missed' || u.status === 'wrong-silent') && !u.flagged) && seen.some(u => u.flagged), editorOnly: false, printed: seen.every(u => !!u.printed), kind: 'edit' });
   }
   return out;
 }
@@ -410,7 +416,7 @@ export function totals(scores: ActScore[]) {
   const part = (k: Unit['kind']) => ({ edits: sum(in_, u => u.kind === k), exact: sum(in_, u => u.kind === k && u.status === 'exact'), silent: sum(in_, u => u.kind === k && u.status === 'wrong-silent') });
   return {
     acts: scores.length, articles: arts.length, articlesExact: arts.filter(u => u.status === 'exact').length,
-    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
+    edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), exactAsPrinted: sum(in_, u => u.status === 'exact' && u.printed), flagged: sum(in_, u => u.flagged && (u.status === 'wrong-flagged' || u.status === 'missed')),
     /** Never read, and nothing told a person to look: only the editors' list reveals them. */
     unseen: sum(in_, u => u.status === 'missed' && !u.flagged),
     silent: sum(in_, u => u.status === 'wrong-silent'), exactButFlagged: sum(in_, u => u.status === 'exact' && u.flagged),
