@@ -1,21 +1,33 @@
 import type { Feature } from './model.js'
 
 export type Usage = { inputTokens: number; outputTokens: number; costUsd?: number }
+// Where the cost of a call comes from: its runner, its tokens and a price, or only the `cost` in the settings.
+export type Source = 'reported' | 'computed' | 'estimated'
 export type Kind = 'checks' | 'review' | 'guard' | 'conflict'
 export type StepRole = 'architect' | 'developer' | 'reviewer'
+// The version of the journal format. Raise it when an older reader would misunderstand a new journal.
+export const format = 1
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 export type Event =
-  | { type: 'run.started'; run: string; name: string; base: string; branch: string; merge: boolean; features: Feature[] }
-  | { type: 'run.resumed'; cut: number; unpriced?: number }
+  | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; agents?: number; features: Feature[] }
+  | { type: 'run.resumed'; cut: number; unpriced?: number; agents?: number }
   | { type: 'base.checked'; ms: number }
-  | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[] }
-  | { type: 'step.finished'; step: number; ms: number; cost?: number; usage?: Usage; error?: string }
+  | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
+  | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string }
   | { type: 'spec.proposed'; feature: string; text: string; sha: string }
   | { type: 'spec.asked'; feature: string }
   | { type: 'spec.decided'; feature: string; sha: string; approved: boolean }
   | { type: 'work.recorded'; feature: string; revision: string; base: string }
+  // It conflicts with what landed, and its developer resolves that next. Others that conflict there wait.
+  | { type: 'work.resolving'; feature: string; files: string[] }
   | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string; patch?: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
+  // One run of setup and the landing checks on one commit. Without a command, everything passed.
+  | { type: 'landing.checked'; candidate: string; onto: string; features: string[]; ms: number; command?: string }
+  // This command failed and then passed on the same commit.
+  | { type: 'check.flaky'; commit: string; features: string[]; command: string; detail: string }
+  // A candidate built on another one that did not land.
+  | { type: 'landing.discarded'; candidate: string; onto: string; features: string[]; checked: boolean; reviewed: boolean }
   | { type: 'landing.split'; onto: string; features: string[]; kind: Kind; detail: string }
   | { type: 'landing.returned'; feature: string; onto: string; kind: Kind; detail: string; files?: string[] }
   | { type: 'landing.prepared'; candidate: string; onto: string; features: string[] }
@@ -36,7 +48,6 @@ export type FeatureState = Feature & {
   route?: string
   revision?: string
   base?: string
-  onto?: string
   feedback?: string
   // Files this feature is resolving a conflict in. Others that conflict there wait for it.
   resolving?: string[]
@@ -46,9 +57,22 @@ export type FeatureState = Feature & {
   failures: Record<string, number>
   attempts: number
   detail?: string
+  // When it entered the queue, and the time it has spent there. It can enter more than once.
+  queuedAt?: number
+  queuedMs: number
   landedAt?: number
 }
-export type Score = { tries: number; passes: number; calls: number; spent: number }
+export type Score = {
+  tries: number
+  passes: number
+  calls: number
+  spent: number
+  // The most expensive call so far, including failed ones.
+  most: number
+  // Finished calls with a measured cost, and those booked at the estimate. A refused call is neither.
+  priced: number
+  estimated: number
+}
 export type State = {
   run: string
   name: string
@@ -61,15 +85,23 @@ export type State = {
   queue: string[]
   prepared?: { candidate: string; onto: string; features: string[] }
   steps: number
-  active: Map<number, { role: StepRole; route: string; features: string[] }>
+  active: Map<number, { role: StepRole; route: string; features: string[]; cost?: number }>
   peak: number
   spent: number
   // Agent calls whose price nobody reported. Never shown as free.
   unpriced: number
+  // The part of `spent` that nobody measured.
+  estimated: { steps: number; usd: number }
   scores: Record<string, Score>
   landings: number
   splits: number
   returns: number
+  // Commits with a recorded passing run of the landing checks.
+  passed: Set<string>
+  landingChecks: number
+  discardedChecks: number
+  discardedReviews: number
+  flaky: Record<string, number>
   seq: number
   startedAt: number
   updatedAt: number
@@ -77,6 +109,10 @@ export type State = {
   asked?: number
   humanMs: number
   downMs: number
+  // Time with something in the queue, and agent time that went unused while features waited for others to land.
+  queueMs: number
+  agents?: number
+  idleMs: number
   outcome?: 'complete' | 'incomplete' | 'paused'
   detail?: string
   merged?: string
@@ -90,7 +126,22 @@ export function fold(events: Recorded[]) {
 }
 
 const score = (state: State, route: string) =>
-  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0 })
+  (state.scores[route] ??= { tries: 0, passes: 0, calls: 0, spent: 0, most: 0, priced: 0, estimated: 0 })
+
+const leave = (f: FeatureState, at: number) => {
+  f.queuedMs += at - (f.queuedAt ?? at)
+  delete f.queuedAt
+}
+// Account for the time since the previous event, while nothing changed.
+function pass(state: State, ms: number) {
+  if (state.queue.length) state.queueMs += ms
+  const free = (state.agents ?? 0) - state.active.size
+  if (!ms || free <= 0) return
+  let held = 0
+  for (const f of state.features.values())
+    if (f.status === 'approved' && !lost(state, f) && f.dependsOn.some((d) => state.features.get(d)!.status !== 'landed')) held++
+  state.idleMs += ms * Math.min(free, held)
+}
 
 export function apply(state: State, event: Recorded) {
   const feature = (name: string) => {
@@ -99,21 +150,27 @@ export function apply(state: State, event: Recorded) {
     return found
   }
   const previous = state.updatedAt
+  if (event.type !== 'run.started' && event.type !== 'run.resumed') pass(state, event.at - previous)
   state.updatedAt = event.at
   state.seq = event.seq
   switch (event.type) {
     case 'run.started':
       Object.assign(state, {
         run: event.run, name: event.name, base: event.base, branch: event.branch, merge: event.merge,
-        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0,
+        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, spent: 0, unpriced: 0, estimated: { steps: 0, usd: 0 },
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
-        features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0 }])),
+        passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0, agents: event.agents,
+        features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0, queuedMs: 0 }])),
       })
       break
     case 'run.resumed':
       state.downMs += event.at - previous
+      state.agents = event.agents
+      for (const f of state.features.values()) if (f.queuedAt) f.queuedAt += event.at - previous
       // Calls that a crash cut off may have been billed.
       state.spent += event.cut
+      state.estimated.steps += state.active.size - (event.unpriced ?? 0)
+      state.estimated.usd += event.cut
       state.unpriced += event.unpriced ?? 0
       state.active.clear()
       delete state.asked
@@ -133,10 +190,20 @@ export function apply(state: State, event: Recorded) {
       state.active.delete(event.step)
       state.spent += event.cost ?? 0
       if (event.cost === undefined) state.unpriced++
-      if (step && !event.error && event.cost !== undefined) {
+      if (step && event.cost !== undefined) {
         const s = score(state, step.role + ':' + step.route)
-        s.calls++
-        s.spent += event.cost
+        s.most = Math.max(s.most, event.cost)
+        // Journals from before this was recorded cannot tell, unless the runner gave the amount.
+        const source = event.source ?? (event.usage?.costUsd === undefined ? 'estimated' : 'reported')
+        if (source === 'estimated') {
+          state.estimated.steps++
+          state.estimated.usd += event.cost
+          if (!event.error) s.estimated++
+        } else if (!event.error || event.cost) s.priced++
+        if (!event.error) {
+          s.calls++
+          s.spent += event.cost
+        }
       }
       break
     }
@@ -158,6 +225,9 @@ export function apply(state: State, event: Recorded) {
     case 'work.recorded':
       Object.assign(feature(event.feature), { revision: event.revision, base: event.base, unchecked: true })
       break
+    case 'work.resolving':
+      feature(event.feature).resolving = event.files
+      break
     case 'work.failed': {
       const f = feature(event.feature)
       f.feedback = event.detail
@@ -171,9 +241,8 @@ export function apply(state: State, event: Recorded) {
     case 'feature.queued': {
       const f = feature(event.feature)
       if (f.status !== 'approved') throw Error(f.id + ' was queued while ' + f.status)
-      Object.assign(f, { status: 'queued', revision: event.revision, base: event.base, route: event.route, unchecked: false })
+      Object.assign(f, { status: 'queued', revision: event.revision, base: event.base, route: event.route, unchecked: false, queuedAt: event.at })
       delete f.feedback
-      delete f.onto
       // Whoever resolved a conflict lands next, before the files change again.
       if (f.resolving) state.queue.unshift(f.id)
       else state.queue.push(f.id)
@@ -182,13 +251,25 @@ export function apply(state: State, event: Recorded) {
       s.passes++
       break
     }
+    case 'landing.checked':
+      state.landingChecks++
+      if (!event.command) state.passed.add(event.candidate)
+      break
+    case 'check.flaky':
+      state.flaky[event.command] = (state.flaky[event.command] ?? 0) + 1
+      break
+    case 'landing.discarded':
+      if (event.checked) state.discardedChecks++
+      if (event.reviewed) state.discardedReviews++
+      break
     case 'landing.split':
       state.splits++
       break
     case 'landing.returned': {
       const f = feature(event.feature)
-      Object.assign(f, { status: 'approved', onto: event.onto, resolving: event.files, feedback: event.detail })
+      Object.assign(f, { status: 'approved', resolving: event.files, feedback: event.detail })
       f.returns++
+      leave(f, event.at)
       // A conflict is nobody's fault. Anything else means the route's result was not good enough.
       if (event.kind !== 'conflict' && f.route) {
         f.failures[f.route] = (f.failures[f.route] ?? 0) + 1
@@ -207,6 +288,7 @@ export function apply(state: State, event: Recorded) {
         const f = feature(name)
         if (f.status !== 'queued') throw Error(name + ' landed while ' + f.status)
         Object.assign(f, { status: 'landed', landedAt: event.at })
+        leave(f, event.at)
       }
       state.queue = state.queue.filter((name) => !event.features.includes(name))
       state.tip = event.candidate
@@ -255,7 +337,7 @@ export const settled = (state: State) =>
 export type Priced = { name: string; cost?: number }
 // Expected price of a passing result when starting at each route and climbing after a failure.
 // Unknown pass rates start at one half, so the cheapest route goes first until it proves poor.
-export function choose(state: Pick<State, 'scores'>, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
+export function choose(state: { scores: Record<string, Omit<Score, 'most' | 'priced' | 'estimated'>> }, role: StepRole, routes: Priced[], failures: Record<string, number>, climbAfter: number) {
   let first = 0
   routes.forEach((r, i) => {
     if ((failures[r.name] ?? 0) >= climbAfter) first = Math.min(i + 1, routes.length - 1)
@@ -277,9 +359,26 @@ export function choose(state: Pick<State, 'scores'>, role: StepRole, routes: Pri
   return best
 }
 
+// The features of the longest chain of dependencies, first to last. They can only land one after the other.
+export function longestChain(features: Feature[]) {
+  const known = new Map(features.map((f) => [f.id, f]))
+  const chains = new Map<string, string[]>()
+  const chain = (id: string): string[] => {
+    const found = chains.get(id)
+    if (found) return found
+    const before = known.get(id)!.dependsOn.map(chain).reduce((a, b) => (b.length > a.length ? b : a), [])
+    chains.set(id, [...before, id])
+    return chains.get(id)!
+  }
+  return features.map((f) => chain(f.id)).reduce((a, b) => (b.length > a.length ? b : a), [])
+}
+
 export function summary(state: State) {
   const features = [...state.features.values()]
   const count = (test: (f: FeatureState) => boolean) => features.filter(test).length
+  const waits = features.filter((f) => f.status === 'landed').map((f) => f.queuedMs).sort((a, b) => a - b)
+  const quantile = (q: number) => waits[Math.ceil(q * waits.length) - 1] ?? 0
+  const elapsedMs = state.updatedAt - state.startedAt - state.downMs
   return {
     run: state.run,
     name: state.name,
@@ -290,19 +389,31 @@ export function summary(state: State) {
     detail: state.detail,
     merged: state.merged,
     total: features.length,
-    landed: count((f) => f.status === 'landed'),
+    landed: waits.length,
     failed: count((f) => f.status === 'failed'),
     rejected: count((f) => f.status === 'rejected'),
     blocked: count((f) => !['failed', 'rejected'].includes(f.status) && lost(state, f)),
-    elapsedMs: state.updatedAt - state.startedAt - state.downMs,
+    elapsedMs,
     humanMs: state.humanMs,
     agentSteps: state.steps,
     peakAgents: state.peak,
     landings: state.landings,
     splits: state.splits,
     returns: state.returns,
+    // Time that landed features spent in the queue, and the part of the run in which the queue was not empty.
+    queue: { medianMs: quantile(0.5), p90Ms: quantile(0.9), maxMs: quantile(1), share: elapsedMs ? state.queueMs / elapsedMs : 0 },
+    // Agent time, so two free agents count twice. Unknown in runs that did not record the number of agents.
+    idleForDependenciesMs: state.agents === undefined ? null : state.idleMs,
+    longestChain: longestChain(features),
+    landingChecks: state.landingChecks,
+    discardedChecks: state.discardedChecks,
+    discardedReviews: state.discardedReviews,
+    flakyChecks: state.flaky,
     spentUsd: Number(state.spent.toFixed(4)),
     unpricedSteps: state.unpriced,
+    estimatedSteps: state.estimated.steps,
+    estimatedUsd: Number(state.estimated.usd.toFixed(4)),
+    costPerLandedUsd: state.unpriced || !waits.length ? null : Number((state.spent / waits.length).toFixed(4)),
     routes: state.scores,
     features: features.map((f) => ({
       id: f.id, patch: f.patch,

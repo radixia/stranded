@@ -81,7 +81,7 @@ The `--profile` flag overrides the active profile. A role-specific setting such 
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
 | AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
-Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and a 15-minute cancellation signal. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
+Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
 
 ## 4. Decisions and failure cases
 
@@ -106,6 +106,7 @@ The controller trims surrounding whitespace and compares the text to the expecte
 
 - The controller runs Git with the local identity. The sandbox limits worker writes to a temporary directory and, where allowed, the assigned checkout. The architect and reviewer have read-only checkout access. Setup and test commands need write access to the checkout.
 - macOS uses `sandbox-exec` and Linux uses `bwrap`. Runs must stop when the required mechanism is unavailable. The sandbox permits network access and reads of files the user can access. Use only trusted projects, configurations and executables.
+- On Linux, each sandbox has its own `/tmp` and cannot reach the usual sockets of container engines, key agents, the message bus and the user's runtime folder, so setup and checks cannot use Docker. This is not complete: other Unix sockets, sockets without a file, and services on local ports stay reachable, and one that runs commands for its callers gets around the write limits. macOS has none of this protection.
 - The Claude hook checks paths before file operations. The native file tool rejects absolute paths, parent traversal, symlinks and environment files. It reads ordinary files up to 256 KiB. The shared process helper currently trims surrounding whitespace from file contents.
 - Each CLI receives a temporary home. The controller can copy selected authentication files and pass provider keys. Temporary Herdr launch scripts can contain environment values until they start. Keep temporary directories private and keep `.env` out of Git.
 - Processes receive a short list of variables. It includes the standard proxy, npm proxy and certificate settings. The controller removes proxy passwords and other logins from error output before it shows, stores or sends it to an agent.
@@ -178,6 +179,7 @@ On resume, the controller removes its leftover worktrees and compares the journa
 3. The developer step edits the files. The controller commits the result and keeps it at `refs/stranded/<run>/<feature>`.
 4. The controller refuses the commit if it changes a protected file or the specification, or implements nothing. Otherwise it runs setup, the `developer` checks and a review of that exact commit.
 5. A failure goes back to the developer with the error. A pass puts the feature in the landing queue.
+6. Every new attempt first merges the newest tip. If the tip moved during an attempt that fails its checks, the same result is checked once more on the new tip, and only a failure there counts. If the merge conflicts in a file that another feature is resolving, the feature waits for that one.
 
 ### Landing
 
@@ -186,8 +188,18 @@ Only one loop moves the integration branch.
 1. It compares every queued feature with the tip, using `git merge-tree`. This needs Git 2.38 or later. A feature that conflicts goes back to its developer, but only one at a time for each contested file. It lands next once it is resolved.
 2. It merges up to `batch` of the others on the tip in a fresh checkout. It runs setup, the `landing` checks and a review on that exact commit, even for a single feature. A developer's own checkout can hold files that Git ignores, so it is never used for landing.
 3. After a pass, it records the intended move, updates the branch only if its tip has not changed, and records the landing.
-4. If the checks fail, it runs them for each feature alone, several at once. Features that fail alone go back, and the others are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
-5. A failure other than a conflict counts against the route that built the feature.
+4. If the checks fail, it runs them again on the same commit, and at the same time for each feature alone. A second run that passes counts, and the failure is recorded as `check.flaky`. After a second failure, features that failed alone are also run again on the same commit. They go back only if that fails too. The others do not wait for this and are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
+5. A failure other than a conflict counts against the route that built the feature. A failing setup counts against nobody if it also fails on the tip. The run then pauses.
+
+With `lanes` above 1, up to that many candidates are checked at once. Each is built on the one before, so it already contains everything that would have landed. These rules keep it safe:
+
+- Only the first candidate can land, by the same compare-and-swap, after its own checks and review. The next one is then first.
+- A paid review starts only when the checks of that candidate and of all before it have passed.
+- If the first candidate fails, the others are discarded, whatever their result. Their features never left the queue, and new candidates are built on what has landed.
+- Only a conflict with the tip sends a feature back. A conflict with a candidate that may never land just makes the feature wait.
+- Candidates live in memory. After a crash they are gone, and the journal and the branch agree as with one lane.
+
+[ADR-0008](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md) proposes this and has measurements.
 
 With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
 
@@ -195,14 +207,15 @@ With `--merge`, a complete run then moves `mainBranch` under the same lock as `s
 
 For each developer step, the controller computes the expected cost of a passing result from each route, using the pass rate seen in this run. An untried route counts as one half. After `climbAfter` failures of one feature on a route, that feature moves to a later one. The architect and the reviewer have exactly one route.
 
-An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt.
+An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. When a model refuses calls because of a rate limit, the controller halves the calls it makes to that model at once, then adds one for every full round that succeeds. Waiting for a turn fails no feature. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt. A reviewer that does so refuses the change, so a batch is split. A full disk pauses the run.
 
-The cost of a call is the one its runner reports, then tokens times `price`, then the route's `cost`. A failed call is billed at `cost`. Calls cut off by a crash are added at their estimate on resume. Before each step, the controller adds the estimates of running calls to the amount spent, and pauses if the next one would cross `budgetUsd`.
+The cost of a call is the one its runner reports, then tokens times `price`, then the amount it reserved. This also holds for failed calls. One that the provider refused costs nothing. Each call reserves the higher of the route's `maxCost`, or `cost` without one, and the most expensive call on its route so far. Calls cut off by a crash are added at that amount on resume. A step starts only if the amount spent, all reservations and its own stay within `budgetUsd`. It waits if it would fit once others finish, and the run pauses if it would not. A route starts with two calls in flight and may have four more for each finished call, so that a wrong estimate is noticed early. Each `step.finished` says whether its cost was reported, computed from tokens or only estimated, and the report adds up the estimates separately. On a route without measured costs, the limit counts calls times the estimate and nothing more. The worst case above the limit is the number of calls in flight times what each costs above its reservation. This happens when prices rise late in a run. With `maxCost`, the runner stops a call before its next turn: Claude through `--max-budget-usd`, the native agent through a hook that multiplies its tokens by `price`. What a call can cost above its reservation is then one turn. Answers that break off are the exception, because the native agent cannot know what they cost. Only a limit at the provider is hard.
 
 ### Limits
 
 - One controller on one machine runs a roadmap. Losing the machine loses the run and its local branches.
-- The journal format has no version number yet. Finish or abandon open runs before updating the harness.
+- The first event of a journal holds the format version. Journals without one still open. A newer version than the harness knows is refused. There is no conversion between versions.
+- A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
 - Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
@@ -213,7 +226,7 @@ The `agentcore` runner sends one step to the same native agent, running in a Bed
 
 - **Submit and poll.** The controller sends the step with a job ID, then asks for its state until it is done. No request stays open for the length of the step, so the 15-minute limit on one AgentCore request does not apply. Sending the same job again does not start it twice.
 - **One session per step.** The controller stops the session when the step ends. A worker that hears nothing for 3 minutes cancels its job.
-- **What is sent.** The files committed at `HEAD`, the prompt and the model name. Git data, untracked files and environment files stay behind. A request holds up to 100 MB, which leaves about 75 MB for the compressed checkout.
+- **What is sent.** The files committed at `HEAD`, the prompt and the model name. Git data, untracked files and environment files stay behind. While a developer has a merge to resolve, the merged tracked files are sent as they are, with their conflict markers. A request holds up to 100 MB, which leaves about 75 MB for the compressed checkout.
 - **What comes back.** An answer, token counts and, for a step that may write, a patch of up to 10 MB. The controller treats it as untrusted. It refuses changes to links, submodules, `.git`, environment files, ignored files or anything outside the checkout. A roadmap run then applies its own protected file rules.
 - **What contains the agent.** In AWS, the session's microVM. The agent has only the file tool and cannot run commands or tests. A worker on this machine uses the write sandbox and accepts local connections only.
 - **Protocol.** Controller and worker refuse messages of another protocol version. The version of the image itself is not compared, so deploy a new image when you update the harness.

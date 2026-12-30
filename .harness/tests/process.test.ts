@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
+import { git } from '../src/git.js'
 import { environment, isolated, redact, run, temp, discard } from '../src/process.js'
 
 // Run an action with exactly these network variables, whatever this machine uses.
@@ -144,4 +148,96 @@ test('shortening the output never leaves the end or the start of a password', as
     assert.match(killed, /SIGTERM\nkept/)
     assert.doesNotMatch(killed, /S3cret/)
   })
+})
+
+// macOS cannot give a process its own /tmp, so there such a tool still fails.
+if (process.platform === 'linux') test('each sandbox has its own /tmp, for tools that ignore TMPDIR', async () => {
+  const name = '/tmp/stranded-fixed-place-' + process.pid
+  const lock = 'mkdir ' + name + ' && sleep 0.5 && echo mine > ' + name + '/lock && cat ' + name + '/lock'
+  const [one, two] = [temp(), temp()]
+  try {
+    const runs = [isolated(one, ['sh', '-c', lock]), isolated(two, ['sh', '-c', lock]), isolated(one, ['sh', '-c', lock], false)]
+    assert.deepEqual(await Promise.all(runs), ['mine', 'mine', 'mine'])
+    assert.ok(!existsSync(name), 'nothing reaches the /tmp of this machine')
+    await assert.rejects(isolated(one, ['sh', '-c', 'echo x > ' + join(one, 'x')], false), /Read-only file system/)
+    assert.deepEqual(readdirSync(one), [])
+  } finally {
+    discard(one)
+    discard(two)
+    discard(name)
+  }
+})
+
+const refused = /Read-only file system|Operation not permitted/
+test('a worktree under /tmp works in the sandbox, and nothing beside it can be written', async () => {
+  const [root, elsewhere] = [mkdtempSync('/tmp/stranded repo '), mkdtempSync('/tmp/stranded-tree-')]
+  try {
+    const repo = join(root, 'product')
+    const cwd = join(elsewhere, 'product')
+    mkdirSync(repo)
+    await git(repo, 'init', '-b', 'main')
+    await git(repo, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '--allow-empty', '-m', 'first')
+    await git(repo, 'worktree', 'add', '--detach', cwd)
+    writeFileSync(join(cwd, 'new'), '')
+    for (const writable of [true, false]) {
+      assert.equal(await isolated(cwd, ['git', 'status', '--porcelain'], writable), '?? new')
+      for (const path of [join(repo, 'x'), join(repo, '.git/x'), join(root, 'x'), join(elsewhere, 'x'), join(cwd, '.git')])
+        await assert.rejects(isolated(cwd, ['sh', '-c', 'echo x >> "$0"', path], writable), refused, path)
+      await assert.rejects(isolated(cwd, ['git', 'add', 'new'], writable), refused)
+    }
+    assert.match(readFileSync(join(cwd, '.git'), 'utf8'), /^gitdir: .+\n$/)
+    assert.deepEqual([readdirSync(root), readdirSync(elsewhere), readdirSync(repo)], [['product'], ['product'], ['.git']])
+  } finally {
+    discard(root)
+    discard(elsewhere)
+  }
+})
+
+if (process.platform === 'linux') test('sockets that would act for a step outside the sandbox are out of its reach', async () => {
+  // Outside /tmp, which a step does not see anyway.
+  const home = mkdtempSync('/var/tmp/stranded-home-')
+  const cwd = temp()
+  const saved = { ...process.env }
+  const paths = ['.docker/run/docker.sock', '.ssh/agent/s.1', '.gnupg/S.gpg-agent', 'given.sock', 'other.sock'].map((path) => join(home, path))
+  const servers = await Promise.all(paths.map(async (path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    const server = createServer((socket) => socket.end())
+    await new Promise<void>((ready) => server.listen(path, ready))
+    return server
+  }))
+  try {
+    Object.assign(process.env, { HOME: home, SSH_AUTH_SOCK: join(home, 'given.sock') })
+    const script = `for (const path of process.argv.slice(1)) require('net').connect(path)
+      .on('connect', () => console.log(path)).on('error', () => {})`
+    for (const writable of [true, false])
+      // An ordinary socket stays reachable, for example that of a local database.
+      assert.equal(await isolated(cwd, ['node', '-e', script, ...paths], writable), join(home, 'other.sock'))
+  } finally {
+    for (const name of ['HOME', 'SSH_AUTH_SOCK'])
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    for (const server of servers) server.close()
+    discard(cwd)
+    discard(home)
+  }
+})
+
+test('a failed command keeps the start and the end of its output, without a password across the gap', async () => {
+  const cwd = temp()
+  try {
+    await network({ HTTPS_PROXY: 'http://me:pa55-w0rd@proxy.invalid:1' }, async () => {
+      // As esbuild does: the problem first, then a long command line and a stack trace.
+      for (const stream of ['stdout', 'stderr']) {
+        const script = `process.${stream}.write('src/a.ts:3:7: ERROR: Expected ";"\\n' + 'pa55-w0rd at x\\n'.repeat(500) + 'the end', () => process.exit(1))`
+        const { message } = await isolated(cwd, ['node', '-e', script], false).then(() => assert.fail(), (error: Error) => error)
+        assert.match(message, /ERROR: Expected ";"/)
+        assert.match(message, /the end$/)
+        assert.match(message, /\[\d+ characters left out\]/)
+        assert.doesNotMatch(message, /pa55|w0rd/)
+        assert.ok(message.length < 2100)
+      }
+    })
+  } finally {
+    discard(cwd)
+  }
 })

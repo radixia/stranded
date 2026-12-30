@@ -39,9 +39,11 @@ export type AgentCore = z.infer<typeof agentcore>
 const commands = z.array(z.array(z.string().min(1)).min(1))
 const gate = z.strictObject({ commands: commands.min(1), maxRetries: z.number().int().min(0).max(10) })
 // A route is one way to run a step. `price` is in USD per million tokens, `cost` a rough USD estimate per call.
+// `maxCost` is the most one call may cost, in USD. The runner stops the agent before its next turn.
 const route = spec.extend({
   name: name.optional(),
   cost: z.number().nonnegative().optional(),
+  maxCost: z.number().positive().optional(),
   price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
 })
 export type Route = z.infer<typeof route> & { name: string }
@@ -49,6 +51,8 @@ export const roadmap = z.strictObject({
   agents: z.number().int().min(1).max(1000).default(4),
   checks: z.number().int().min(1).max(256).default(2),
   batch: z.number().int().min(1).max(64).default(8),
+  // Combined commits checked at once, each built on the one before. Each needs its own checkout, setup and checks.
+  lanes: z.number().int().min(1).max(16).default(1),
   attempts: z.number().int().min(1).max(50).default(6),
   climbAfter: z.number().int().min(1).max(10).default(2),
   faults: z.number().int().min(0).max(20).default(5),
@@ -71,7 +75,11 @@ export const roadmap = z.strictObject({
     .array(z.string().min(1))
     .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
       // Instructions that the reviewing agent would load from the checkout.
-      '**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '**/.claude/**', '**/.codex/**', '**/.gemini/**', 'package.json#scripts']),
+      '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
+      // The folders, and a link that takes the place of one.
+      ...['.claude', '.codex', '.gemini'].flatMap((folder) => ['**/' + folder, '**/' + folder + '/**']),
+      // Settings that make a package manager run code during setup or tests.
+      '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts']),
 })
 const schema = z.strictObject({
   session: name,
@@ -121,6 +129,15 @@ export function checkSpec(label: string, value: unknown, settings?: AgentCore): 
     if (checked.customHarness) throw Error(label + ': the agentcore runner does not support a custom harness')
   }
   return checked
+}
+export type Cap = Pick<Route, 'maxCost' | 'price'>
+// A cap that nothing enforces would be worse than none.
+export function checkCap(label: string, { runner, cli, maxCost, price }: Pick<Spec, 'runner' | 'cli'> & Cap) {
+  if (maxCost === undefined) return
+  if (nativeRunner(runner)) {
+    if (!price) throw Error(label + ': maxCost needs a price, because this runner reports tokens and not money')
+  } else if (runner !== 'headless' || cli !== 'claude')
+    throw Error(label + ': maxCost works with strands, agentcore and headless claude only. Nothing can stop ' + cli + ' in ' + runner + ' at an amount')
 }
 export const usage = 'stranded run [--repo PATH] [--profile NAME] [--merge] "feature"'
 export function configure(args: string[]) {
@@ -217,9 +234,11 @@ export function roadmapSettings(config: Config) {
   const settings = config.roadmap ?? roadmap.parse({})
   const routes = (role: 'architect' | 'developer' | 'reviewer', fallback: Role): Route[] => {
     const list = (settings.routes[role] ?? [config.nodes[fallback]]).map((r) => {
-      const { name: _name, cost: _cost, price: _price, ...rest } = r as z.infer<typeof route>
+      const { name: _name, cost: _cost, maxCost: _maxCost, price: _price, ...rest } = r as z.infer<typeof route>
       checkSpec('roadmap ' + role, rest, config.agentcore)
       const given = r as z.infer<typeof route>
+      checkCap('roadmap ' + role, given)
+      if (given.maxCost !== undefined && (given.cost ?? 0) > given.maxCost) throw Error('roadmap ' + role + ': cost is above maxCost')
       return { ...given, name: given.name ?? [given.runner, given.model].join('-') }
     })
     if (new Set(list.map((r) => r.name)).size !== list.length) throw Error(role + ': give each route its own name')
