@@ -150,7 +150,10 @@ async function look(url) {
     try { playwright ??= near(name) } catch {}
   if (!playwright) throw new Problem('Install @playwright/test in the project. The comparison with mockups uses its browser.')
   const { chromium } = playwright
-  const browser = await chromium.launch({ args: ['--no-proxy-server'] }).catch((error) => chromium.launch({ channel: 'chrome', args: ['--no-proxy-server'] }).catch(() => { throw error }))
+  const args = ['--no-proxy-server']
+  const browser = await chromium.launch({ args }).catch((own) => chromium.launch({ channel: 'chrome', args }).catch((chrome) => {
+    throw new Problem('No browser starts. Install one with npx playwright install chromium.\nPlaywright\'s own: ' + own.message + '\nChrome: ' + chrome.message)
+  }))
   const problems = []
   try {
     // A name for a colour can stand in a style sheet or in any shape of JSON.
