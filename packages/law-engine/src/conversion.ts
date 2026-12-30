@@ -1,6 +1,6 @@
 import { applyOp, readArticles, resolve, settle } from './apply.ts';
 import { Citations } from './cite.ts';
-import { readEdits, type Edit, type Step, type UnitKind } from './directives.ts';
+import { readEdits, type Edit, type Op, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
 import { closed, Q, QRE } from './quotes.ts';
 import { buildTree, normNum } from './structure.ts';
@@ -120,6 +120,17 @@ function head(t: string): { steps: Step[]; quoted?: Step[]; article?: string; re
 const move = (from: Step[], to: Step[]): Step[] => to.length
   ? [...from.filter(s => s.kind !== 'rubric' && RANK[s.kind] < RANK[to[0]!.kind] && !(s.kind === 'alinea' && to[0]!.kind !== 'period')), ...to] : from;
 
+/** Readings of a place named after another one: inside the law quoted there, or in the decree-law itself. */
+function onward(w: DecreeEdit['at'][number], steps: Step[]): DecreeEdit['at'] {
+  const flatter = { path: move(w.path, steps) }, inner = w.inner;
+  if (!inner) return [flatter];
+  const deep = { path: w.path, inner: move(inner, steps) }, r = RANK[steps[0]!.kind];
+  const within = inner.length ? r >= Math.min(...inner.map(s => RANK[s.kind])) : r > 0,
+    // A comma named after "capoverso Art. 3-bis" is that article's, not the decree-law's.
+    outside = !(inner[0]?.kind === 'article' && steps[0]!.kind === 'comma') && w.path.some(s => RANK[s.kind] >= r);
+  return within && !outside ? [deep, flatter] : [flatter, deep];
+}
+
 const SUBJECT = new RegExp(`^\\s*(?:dopo |prima del(?:la |l'| )?)?(?:l'|il |la |i |le |gli )?(?:${O} )?(comm[ai]|letter[ae]|numer[oi]|period[oi]|rubrica)(?= )(?!:)`, 'i');
 const VERB = /\b(?:sostituit|inserit|aggiunt|soppress|abrogat|premess|eliminat|precedut)[aeio]\b/i;
 const START = `(?:l[ae] parol[ae]\\b|il segno\\b|dopo\\b|prima del|${PREP}(?:parol[ae]\\b|${ITEM.replace(/\?<\w+>/g, '?:')})|(?:il|la|i|le|gli|l')\\s?(?:${O} (?:comma|periodo)|comm[ai]|letter[ae]|numer[oi]|capovers[oi]|articol[oi]|rubrica|period[oi]|alinea)\\b|(?:e'|sono) aggiunt)`;
@@ -190,6 +201,7 @@ function byArticle(piece: string, quotes: string[]): string {
 const CHUNK = new RegExp(`(?<=[»a-z]\\.)(?<!\\d-[a-z]+\\.)\\s+(?=(?:All'articolo ${NUM}(?::|(?<=».{0,40}),)|(?:Dopo|Prima del)\\s?l'articolo ${NUM}(?:,| e'| sono)|L'articolo ${NUM} e' (?:soppr|sost)|Gli articoli ))`);
 function readPart(src: string, urn: string, out: DecreeEdit[]) {
   const m = mask(src), t = squash(m.text);
+  m.quotes = m.quotes.map(q => q.replace(/^Art (?=\d)/, 'Art. '));
   const show = (s: string, f = (q: string) => q) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${f(m.quotes[+i]!)}»`);
   const id = /decreto\.legge:(\d{4})-(\d\d)-(\d\d);(\w+)/.exec(urn);
   const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
@@ -197,30 +209,22 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
   const target = { urn, annex: '' };
   // A full stop outside the quotes closes the changes to one article.
   for (const sentence of t.split(/(?<!\bn)\.\s+(?=[A-Z])/)) {
-    let article: string | undefined, path: Step[] = [], inner: Step[] | undefined, annexed = '';
+    // Where the last instruction stood, most likely reading first.
+    let article: string | undefined, spots: DecreeEdit['at'] = [{ path: [] }], annexed = '';
     for (const clause of sentence.split(/;\s*/)) for (let piece of pieces(clause)) {
       if (!piece.trim()) continue;
       piece = byArticle(piece, m.quotes);
       const h = head(piece);
-      let at: DecreeEdit['at'];
-      if (h.article) { article = h.article; path = []; inner = undefined; }
+      if (h.article) { article = h.article; spots = [{ path: [] }]; }
       const alt = /^\s*(?:all'|all[ae] |nell[ae]? ?|al )\s?(?:allegat|tabell|titol|cap[oi]\b|part[ei]\b|sezion)[^:,]*/i.exec(h.rest);
       if (alt && !h.article) annexed = squash(alt[0]);
       let rest = h.rest;
       // "dopo il capoverso 2-bis e' inserito": the unit named is inside the quoted text.
       const cap = /\bcapovers[oi]\b/i.test(rest.replace(new RegExp(QRE, 'g'), ''));
-      if (h.quoted) { path = move(path, h.steps); inner = h.quoted; at = [{ path, inner }]; }
-      else if (inner && h.steps.length) {
-        const deep = move(inner, h.steps), flatter = move(path, h.steps);
-        const within = (inner.length ? RANK[h.steps[0]!.kind] >= Math.min(...inner.map(s => RANK[s.kind])) : RANK[h.steps[0]!.kind] > 0), 
-          // A comma named after "capoverso Art. 3-bis" is that article's, not the decree-law's.
-          outside = !(inner[0]?.kind === 'article' && h.steps[0]!.kind === 'comma') && path.some(s => RANK[s.kind] >= RANK[h.steps[0]!.kind]);
-        at = within && !outside ? [{ path, inner: deep }, { path: flatter }] : [{ path: flatter }, { path, inner: deep }];
-        if (within && !outside) inner = deep; else { path = flatter; inner = undefined; }
-      } else {
-        path = move(path, h.steps); at = [{ path }];
-        if (inner) at = [{ path, inner }, { path }];
-      }
+      if (h.quoted) spots = spots.map(w => ({ path: move(w.path, h.steps), inner: h.quoted }));
+      else if (h.steps.length) spots = spots.flatMap(w => onward(w, h.steps));
+      spots = spots.filter((w, i) => spots.findIndex(x => JSON.stringify(x) === JSON.stringify(w)) === i).slice(0, 3);
+      let at = h.steps.length || h.quoted ? spots : spots.flatMap(w => w.inner ? [w, { path: w.path }] : [w]);
       if (cap) {
         rest = rest.replace(new RegExp(`(?:l'|il |i )?capovers[oi] ((?:(?:comma|lettera|numero) )?(?:${LET}\\)|${N1}\\)?))(?: e (${LET}\\)|${N1}\\)?))?`, 'gi'), (_, a: string, b?: string) => {
           const x = label(a), y = b ? label(b) : undefined, two = !!y;
@@ -228,32 +232,38 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
           const p = x.kind === 'comma' ? '' : ')';
           return `${w} ${x.num}${p}${y ? ` e ${y.num}${p}` : ''}`;
         });
-        at = [{ path, inner: inner ?? [] }];
+        at = spots.slice(0, 1).map(w => ({ path: w.path, inner: w.inner ?? [] }));
       }
       // "la rubrica", "il comma 3", "dopo la lettera a)": the unit named replaces what stood at its level.
       const unit = SUBJECT.exec(rest);
       if (unit) {
         const r = /^ru/i.test(unit[1]!) ? 0 : /^comm/i.test(unit[1]!) ? 1 : /^lett/i.test(unit[1]!) ? 2 : /^num/i.test(unit[1]!) ? 3 : 5;
         const up = (p: Step[]) => p.filter(s => s.kind !== 'rubric' && RANK[s.kind] < r && !(r < 5 && s.kind === 'alinea'));
-        if (r === 0) { at = [{ path: [] }]; inner = undefined; path = []; }
+        if (r === 0) at = spots = [{ path: [] }];
         else at = at.map(w => w.inner ? { path: w.path, inner: up(w.inner) } : { path: up(w.path) });
         // After a quoted comma, "la lettera b)" may be the decree-law's own.
-        if (at.length === 1 && at[0]!.inner && !h.quoted && !cap) at.push({ path: up(path) });
+        if (at.length === 1 && at[0]!.inner && !h.quoted && !cap) at.push({ path: up(at[0]!.path) });
+        at = at.filter((w, i) => at.findIndex(x => JSON.stringify(x) === JSON.stringify(w)) === i);
       }
       const from = { article: 'Allegato', path: article ? `art. ${article}` : '' };
       const bad = (why: string) => out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article, path: at[0]!.path, doubts: [why] } });
       if (annexed) { article = undefined; bad(`modifica fuori dagli articoli (${annexed.slice(0, 60)})`); continue; }
       if (!VERB.test(rest)) { if (rest.trim()) bad('istruzione non compresa'); continue; }
+      // "l'alinea e' sostituito dal seguente": the words before the list or the quoted law, which stay.
+      const intro = new RegExp(`^\\s*l'alinea (?:e'|è) sostituito dal seguente:? ?${QRE}\\s*$`, 'i').exec(rest);
+      if (intro) {
+        out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article, path: at[0]!.path, doubts: [], op: { t: 'replaceUnit', units: [{ kind: 'alinea', num: '' }], text: m.quotes[+intro[1]!]! } } });
+        continue;
+      }
       let got = false;
       const lead = (p: Step[]) => `${article ? `All'articolo ${article} del ${act}` : `Al ${act}`}${p.length ? `, ${words(p)}` : ''}, `;
       const read = (p: Step[]) => readEdits({ urn: '', type: '', title: '', published: '', closing: '',
         articles: [{ annex: '', id: 'x', label: '', nodes: [], raw: [`1. ${lead(p)}${show(rest, hide)}.`], notes: [] }] }).map(bare);
-      const main = read(at[0]!.inner ?? at[0]!.path), other = at[1] && read(at[1].inner ?? at[1].path);
+      const reads = at.map(w => read(w.inner ?? w.path)), main = reads[0]!;
       main.forEach((e, i) => {
         got = true;
-        const ways = [main, ...(other && other.length === main.length ? [other] : [])].map((es, k) =>
-          at[k]!.inner ? { path: at[k]!.path, inner: es[i]!.path } : { path: es[i]!.path });
-        const same = ways.length === 2 && !ways[0]!.inner && !ways[1]!.inner;
+        const ways = at.flatMap((w, k) => reads[k]!.length !== main.length ? [] : [w.inner ? { path: w.path, inner: reads[k]![i]!.path } : { path: reads[k]![i]!.path }]);
+        const same = ways.length > 1 && ways.every(w => !w.inner) && new Set(ways.map(w => JSON.stringify(w))).size === 1;
         out.push({ at: same ? [ways[0]!] : ways, edit: { ...e, id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article: e.article ?? article, path: ways[0]!.path,
           doubts: [...e.doubts, ...(m.broken ? ['virgolette non bilanciate'] : [])] } });
       });
@@ -288,6 +298,24 @@ export function nested(a: Article): Article {
   return { ...a, nodes: rub ? [rub, ...nodes.filter(n => n.kind !== 'rubric')] : nodes, raw: a.raw };
 }
 
+/** New text for the decree-law, with the law it quotes kept on one line: its commas are not the decree-law's. */
+function shield(text: string): string {
+  const m = mask(text); if (m.broken || !m.quotes.length) return text;
+  m.quotes = m.quotes.map(q => q.replace(/\s*\n\s*/g, ' ').replace(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/g, ' \u2060'));
+  return unmask(m.text, m);
+}
+/** New words before a list or before quoted law, which stay as they were. */
+function newAlinea(a: Article, path: Step[], text: string): Tried {
+  const spot = resolve(a, path.filter(s => s.kind !== 'alinea')), n = typeof spot === 'string' ? undefined : spot.nodes[0];
+  if (!n) return { ok: false, doubts: [typeof spot === 'string' ? spot : 'alinea non trovato'] };
+  const m = mask(n.text), i = m.broken ? -1 : m.quotes.findIndex((_, k) => LAW.test(m.text.slice(0, m.text.indexOf(Q(k)))));
+  n.text = i >= 0 && !/[«"“]/.test(text) ? `${squash(text)} ${unmask(m.text.slice(m.text.indexOf(Q(i))), m)}` : squash(text);
+  return { ok: true, doubts: [] };
+}
+/** What stands before new law quoted by a decree-law. */
+const LAW = /seguent[ei][^\u27e6]{0,40}$/i;
+
+const alinea = (op: NonNullable<Edit['op']>): op is Extract<Op, { t: 'replaceUnit' }> => op.t === 'replaceUnit' && op.units[0]!.kind === 'alinea';
 interface Tried { ok: boolean; doubts: string[] }
 /** Edit the law quoted at a place of the decree-law. */
 function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Edit['op']>): Tried {
@@ -300,16 +328,17 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
   const look = (n: Node) => {
     for (const field of ['text', 'tail'] as const) {
       const src = n[field]; if (!/[«“"]/.test(src)) continue;
-      const m = mask(src); if (m.broken) continue;
+      const m = mask(src);
       m.quotes.forEach((q, i) => {
-        if (!/seguent[ei][^\u27e6]{0,40}$/i.test(m.text.slice(0, m.text.indexOf(Q(i))))) return;
+        q = q.replaceAll('\u2060', '');
+        if (!LAW.test(m.text.slice(0, m.text.indexOf(Q(i))))) return;
         let body = q, lead = '';
         const h = new RegExp(`^\\s*Art(?:icolo|\\.) ?(${NUM})\\s*\\.?\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\)\\.?)?\\s*[-–.]*\\s*`, 'i').exec(q);
         if (want) { if (!h || normNum(h[1]!) !== want.num) return; }
         if (h) { lead = q.slice(0, h[0].length); body = q.slice(h[0].length); }
-        const nodes = buildTree(body.split('\n').flatMap(l => l.split(SPLIT)));
+        const nodes = buildTree(body.replace(new RegExp(`(?<=(?:^|[.;:] )\\d+)- (?=(?:${LATIN})\\. )`, 'g'), '-').split('\n').flatMap(l => l.split(SPLIT)));
         const has = (ns: Node[]): boolean => ns.some(x => x.num === named!.num && (x.kind === named!.kind || x.kind === 'sub') || has(x.kids));
-        if (named && named.num[0] !== '#' && !has(nodes)) return;
+        if (named && named.num[0] !== '#' && RANK[named.kind] >= 1 && RANK[named.kind] <= 3 && named.kind !== 'alinea' && !has(nodes)) return;
         if (!named && !steps.length && 'old' in op && !squash(q).includes(squash(op.old))) return;
         hits.push({ n, field, m, i, lead, nodes });
       });
@@ -320,11 +349,11 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
   if (!hits.length) return { ok: false, doubts: ['capoverso non trovato'] };
   if (hits.length > 1) return { ok: false, doubts: ['capoverso presente piu\' volte'] };
   const h = hits[0]!, sub: Article = { annex: '', id: '', label: '', nodes: h.nodes, raw: [], notes: [] };
-  const r = applyOp(sub, steps, op);
+  const r = alinea(op) ? newAlinea(sub, steps, op.text) : applyOp(sub, steps, op);
   if (!r.ok) return r;
   h.m.quotes[h.i] = `${h.lead}${linesOf(sub.nodes).join('\n')}`;
   h.n[h.field] = unmask(h.m.text, h.m);
-  return r;
+  return h.m.broken ? { ...r, doubts: [...r.doubts, 'virgolette non chiuse nel testo citato'] } : r;
 }
 
 export interface Converted {
@@ -340,7 +369,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
   const get = (id: string | undefined) => act.articles.find(a => !a.annex && a.id === id);
   let last: string | undefined;
   for (const { edit, at } of edits) {
-    const op = edit.op, id = edit.article;
+    const given = edit.op, id = edit.article, op = given && 'text' in given && !(given.t === 'insertUnit' && given.kind === 'article') ? { ...given, text: shield(given.text) } : given;
     const put = (r: Tried) => { log.push({ edit, ok: r.ok, doubts: [...new Set([...edit.doubts, ...r.doubts])] }); };
     if (!op || !id) { put({ ok: false, doubts: edit.doubts.length ? [] : ['istruzione non compresa'] }); continue; }
     const cur = get(id);
@@ -369,7 +398,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
       act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
     const a = get(id)!;
     // Try each reading of the place on a copy. Two that both work are a doubt.
-    const tries = at.map(w => { const c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, op) : applyOp(c, w.path, op) }; });
+    const tries = at.map(w => { const c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, op) : alinea(op) ? newAlinea(c, w.path, op.text) : applyOp(c, w.path, op) }; });
     const good = tries.filter(x => x.r.ok);
     // Words that occur once in the whole unit need no finer place.
     if (!good.length && at[0]!.inner && (op.t === 'replaceWords' || op.t === 'insertWords')) {
@@ -474,7 +503,7 @@ function mask(src: string): Masked {
       if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; }
     } else if (depth) buf += c; else out += c;
   }
-  if (depth) { broken = true; quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); }
+  if (depth) { broken = true; quotes.push(buf); marks.push([open, '']); out += Q(quotes.length - 1); }
   return { text: out, quotes: quotes.map(q => q.trim()), broken, marks };
 }
 function straightOutside(src: string): boolean {
