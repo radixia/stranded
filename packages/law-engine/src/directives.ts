@@ -144,7 +144,7 @@ const RULES: Rule[] = [
   [rx(`(?:le )?parole(?: da)?:? ?%Q,? (?:e )?(?:sino|fino) alla fine(?: (del periodo|del comma|della lettera|del numero|dell'alinea|dell'articolo))?,? sono soppresse`),
     (m, q) => ({ t: 'replaceWords', old: q(m[1]), toEnd: /periodo/.test(m[2] ?? '') ? 'period' : 'unit', text: '', every: false })],
   [rx(`(?:l[ae]|il|i|gli|l')? ?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque|ogni volta|ovunque esse)[^,;:]*,?)?) ${SOST}(?: ${PAR})?:? ?%Q`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), text: q(m[3]), every: !!m[2] })],
+    (m, q) => /^(?:la )?rubrica/i.test(m[0]) ? { t: 'replaceUnit', units: [{ kind: 'rubric', num: '' }], text: q(m[3]) } : { t: 'replaceWords', old: q(m[1]), text: q(m[3]), every: !!m[2] }],
   [rx(`(?:l[ae]|il|i|gli|l')? ?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque)[^,;:]*,?)?) (?:sono|e'|è) (?:soppress|abrogat|eliminat)[aeio]`),
     (m, q) => ({ t: 'replaceWords', old: q(m[1]), text: '', every: !!m[2] })],
   [rx(`(dopo|prima del(?:la|le)?|prima di) (?:l[ae] |il )?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque)[^,;:]*,?)?) ${INS},? (?:l[ae]|il|i) seguent[ei](?: ${PAR})?:? ?%Q`),
@@ -200,7 +200,9 @@ function narrow(ctx: Ctx, t: string, cites: Citations): Ctx[] {
   let out: Ctx[] = arts.length ? arts[0]!.nums.map(a => ({ ...base, article: a })) : [base];
   for (const k of ['rubric', 'comma', 'alinea', 'letter', 'number', 'sub', 'period'] as UnitKind[]) {
     const f = own.find(x => x.kind === k);
-    if (f) out = out.flatMap(c => f.nums.map(num => ({ ...c, path: [...c.path, { kind: k, num }] })));
+    // "commi 1 e 5, lettera a)": the letter belongs to the last comma named.
+    const many = f && own.find(x => RANK[x.kind] < RANK[f.kind] && x.nums.length > 1 && x.end <= f.at && /^,? ?$/.test(t.slice(x.end, f.at)));
+    if (f) out = out.flatMap(c => many && c.path.some(s => s.kind === many.kind && s.num !== many.nums[many.nums.length - 1]) ? [c] : f.nums.map(num => ({ ...c, path: [...c.path, { kind: k, num }] })));
   }
   return out;
 }

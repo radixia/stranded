@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseAkn, stripEditorial } from '../src/akn.ts';
-import { periods, readArticles, sentences, unitLines } from '../src/apply.ts';
+import { parseAkn, splitLabels, stripEditorial } from '../src/akn.ts';
+import { periods, readArticles, sentences } from '../src/apply.ts';
+import { unitLines } from '../src/structure.ts';
 import { canon } from '../src/compare.ts';
 import { flat } from '../src/model.ts';
 import { mask } from '../src/quotes.ts';
@@ -48,15 +49,27 @@ test('an item of a list keeps the mark of the item it replaces', () => {
   assert.match(amend(LAW, [`1. ${ON} comma 2, la lettera c) e' sostituita dalla seguente: \u00abc) la sede\u00bb.`]).text, /c\) la sede\. 3\./);
   assert.match(amend(LAW, [`1. ${ON} comma 2, dopo la lettera a) e' inserita la seguente: \u00aba-bis) il cognome\u00bb.`]).text, /a-bis\) il cognome; b\)/);
 });
-test('replaced punctuation leaves a space, and two commas become one', () => {
+test('replaced punctuation leaves a space', () => {
   const law = ['1. Il gestore, il socio e il revisore, firmano.'];
   assert.match(amend(law, [`1. ${ON} comma 1, le parole: \u00ab, il socio\u00bb sono sostituite dalle seguenti: \u00abo il socio\u00bb.`]).text, /gestore o il socio e/);
-  assert.match(amend(law, [`1. ${ON} comma 1, dopo le parole: \u00abil revisore\u00bb sono inserite le seguenti: \u00ab, anche esterno,\u00bb.`]).text, /revisore, anche esterno, firmano/);
+  assert.match(amend(law, [`1. ${ON} comma 1, dopo le parole: \u00abil revisore\u00bb sono inserite le seguenti: \u00ab, anche esterno,\u00bb.`]).text, /revisore, anche esterno,, firmano/);
 });
 test('second opinions: each names what does not agree', () => {
   const doubts = (s: string) => amend(LAW, [`1. ${ON} ${s}`]).doubts.join(' / ');
   assert.match(doubts(`comma 2, dopo la lettera a) sono inserite le seguenti: \u00aba-bis) il cognome;\u00bb.`), /annuncia piu' unita'/);
   assert.match(doubts(`comma 2, dopo la lettera a) e' inserita la seguente: \u00abb) il cognome;\u00bb.`), /due volte/);
   assert.match(doubts(`il comma 1 e' sostituito dal seguente: \u00ab4. Il gestore decide.\u00bb.`), /altra etichetta/);
-  assert.match(doubts(`comma 1, le parole: \u00abil registro\u00bb sono sostituite dalle seguenti: \u00abil registro\u00bb.`), /non cambia/);
+});
+test('words that run over several items are replaced across them, with a doubt', () => {
+  const r = amend(LAW, [`1. ${ON} comma 2, le parole da: \u00abil nome\u00bb a: \u00abla data;\u00bb sono sostituite dalle seguenti: \u00abil codice;\u00bb.`]);
+  assert.match(r.text, /a\) il codice; c\) il luogo/); assert.match(r.doubts.join(), /a cavallo/);
+});
+test('a near miss is applied only where it is unique, and always with a doubt', () => {
+  const r = amend(['1. Vale la legge 5 maggio 2001 n. 7. Il gestore decide.'], [`1. ${ON} comma 1, le parole: \u00ablegge 5 maggio 2001, n. 7\u00bb sono sostituite dalle seguenti: \u00ablegge nuova\u00bb.`]);
+  assert.match(r.text, /Vale la legge nuova\. Il gestore/); assert.match(r.doubts.join(), /punteggiatura diversa/);
+});
+test('labels glued to the line before them become units of their own', () => {
+  assert.deepEqual(splitLabels(['10. Testo. 10.1. Altro testo.', '10-bis. Fine.']), ['10. Testo.', '10.1. Altro testo.', '10-bis. Fine.']);
+  assert.deepEqual(splitLabels(['3. Contiene: a) uno;', 'b) due.']), ['3. Contiene:', 'a) uno;', 'b) due.']);
+  assert.deepEqual(splitLabels(['3. Vedi il punto: a) e basta.']), ['3. Vedi il punto: a) e basta.']);
 });

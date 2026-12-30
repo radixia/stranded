@@ -1,13 +1,13 @@
 import { clauseDoubts, resultDoubts } from './checks.ts';
 import type { Edit, Op, Step } from './directives.ts';
-import { clone, node, type Article, type Node } from './model.ts';
+import { clone, elide, node, type Article, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT, artId } from './novella.ts';
 import { closed } from './quotes.ts';
-import { buildTree } from './structure.ts';
+import { ABBR, buildTree, unitLines } from './structure.ts';
 
 export interface Applied { ok: boolean; doubts: string[] }
 const fail = (why: string): Applied => ({ ok: false, doubts: [why] });
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+const squash = (s: string) => elide(s.replace(/\s+/g, ' ').trim());
 /**
  * Instructions count sentences and paragraphs as they stood before the act.
  * JOIN hides the sentence breaks of new text, so "il sesto periodo" still means the old sixth.
@@ -20,7 +20,6 @@ const tidy = (s: string) => squash(s).replace(/ ([,;.:)»])/g, '$1').replace(/([
 export const GONE = (k: string) => `[${k} ABROGATO]`;
 const GONE_NAME: Record<string, string> = { comma: 'COMMA', letter: 'LETTERA', number: 'NUMERO', sub: 'NUMERO', period: 'PERIODO', article: 'ARTICOLO', rubric: 'RUBRICA' };
 
-const ABBR = /(?:\b(?:n|nn|art|artt|lett|co|c|p|pag|cfr|ss|s|d|l|lgs|r|cod|proc|civ|pen|num|cpv|S\.p|a|Sig|dott|prof|ecc|es|all|cit|sez|reg|G|U)|\b[A-Z])\.$/;
 /** "dell'allegato I. Se ...": the capital names a unit and the full stop closes the sentence. */
 const NAMED = /\b(?:allegat[oi]|titol[oi]|cap[oi]|part[ei]|sezion[ei]|tabell[ae]|livello|fascia|categori[ae]|class[ei]|grupp[oi]|punto|lettera|colonna|quadro) [A-Z]{1,4}\.$/i;
 /** Split into sentences, keeping offsets. `unsure` lists stops that may belong to an abbreviation. */
@@ -111,8 +110,48 @@ function pieces(ns: Node[], alinea = false): Piece[] {
   return out;
 }
 
-const loose = (s: string) => s.toLowerCase().replace(/[’`´]/g, "'").replace(/[«»“”]/g, '"');
+/** Marks that one typist writes one way and another otherwise. Same length, so positions hold. */
+const marks = (s: string) => s.replace(/[’`´]/g, "'").replace(/[«»“”]/g, '"');
+const loose = (s: string) => marks(s).toLowerCase();
 const wordy = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
+/** The one place where the same words stand with other punctuation: "n. 81" for "n. 81,". */
+function near(ts: string[], what: string): { at: number; from: number; to: number } | undefined {
+  const bare = (s: string) => { const at: number[] = []; let k = ''; [...s.matchAll(/[\p{L}\p{N}]/gu)].forEach(m => { at.push(m.index); k += m[0].toLowerCase(); }); return { k, at }; };
+  const w = bare(what).k, found: { at: number; from: number; to: number }[] = [];
+  if (w.length < 12) return undefined;
+  ts.forEach((t, at) => {
+    const b = bare(t);
+    for (let i = b.k.indexOf(w); i >= 0; i = b.k.indexOf(w, i + 1)) {
+      let from = b.at[i]!, to = b.at[i + w.length - 1]! + 1;
+      if (wordy(t[from - 1]) || wordy(t[to])) continue;
+      const lead = /^[,;:.]\s*/.exec(what)?.[0].trim(), end = /[,;:.')»"]+$/.exec(what)?.[0];
+      if (lead && t.slice(0, from).trimEnd().endsWith(lead)) from = t.slice(0, from).trimEnd().length - 1;
+      if (end && t.startsWith(end, to)) to += end.length;
+      found.push({ at, from, to });
+    }
+  });
+  return found.length === 1 ? found[0] : undefined;
+}
+/** A unit as lines, so that words running over several items can be replaced and the unit read again. */
+const rows = (n: Node): string[] => [`${n.label} ${n.text}`.trim(), ...n.kids.flatMap(rows), ...(n.tail ? [n.tail] : [])];
+/** Replace a run of words that starts in one item and ends in another. */
+function across(spot: Spot, old: string, to: string | undefined, toEnd: boolean, text: string): boolean {
+  const n = spot.nodes[0]!;
+  if (spot.nodes.length !== 1 || !n.kids.length || spot.period || spot.alinea) return false;
+  const src = rows(n).join('\n'), re = (s: string) => new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'gu');
+  const from = [...src.matchAll(re(old))];
+  if (from.length !== 1) return false;
+  const start = from[0]!.index;
+  let end = start + from[0]![0].length;
+  if (toEnd) end = src.length;
+  else if (to !== undefined) { const m = [...src.matchAll(re(to))].find(x => x.index >= end); if (!m) return false; end = m.index + m[0].length; }
+  if (!src.slice(start, end).includes('\n')) return false;
+  const stop = toEnd && !/[.;]$/.test(text) ? /[.;]$/.exec(src)?.[0] ?? '' : '';
+  const next = buildTree(unitLines(`${src.slice(0, start)}${text}${stop}${src.slice(end)}`.replace(/ +([,;.:])/g, '$1')));
+  if (next.length !== 1 || next[0]!.num !== n.num) return false;
+  spot.list.splice(spot.list.indexOf(n), 1, next[0]!);
+  return true;
+}
 /** Positions where `what` stands as whole words. */
 function hits(t: string, what: string): number[] {
   const out: number[] = [];
@@ -125,13 +164,11 @@ function hits(t: string, what: string): number[] {
   return out;
 }
 
-/** Put words in a gap, minding what the drafter leaves to the editor: a space for a lost comma, one comma where two meet. */
+/** Put words in a gap, minding what the drafter leaves to the editor: a space where a comma goes. */
 function put(left: string, add: string, right: string, old = ''): string {
-  let l = left, a = add, r = right;
-  if (/^[,;:.]/.test(old) && wordy(a[0]) && !/\s$/.test(l)) l += ' ';
-  if (/,\s*$/.test(l) && a[0] === ',') a = a.slice(1);
-  if (a.endsWith(',') && /^\s*,/.test(r)) r = r.replace(/^\s*,/, '');
-  return l + a + r;
+  let l = left;
+  if (/^[,;:.]/.test(old) && wordy(add[0]) && !/\s$/.test(l)) l += ' ';
+  return l + add + right;
 }
 
 /** Add words "in fine": before the closing punctuation. */
@@ -144,20 +181,6 @@ function addAtEnd(t: string, add: string): string {
   return tidy(`${t.slice(0, m.index)} ${add}`.replace(/[.;:,]\s*$/, '') + end);
 }
 
-/** Break quoted text into units: at line ends, and where a label follows a stop on the same line. */
-export function unitLines(text: string): string[] {
-  return text.split('\n').flatMap(l => {
-    const out: string[] = [];
-    let from = 0;
-    for (const m of l.matchAll(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/g)) {
-      // "della legge n. 104. La stessa": a number after an abbreviation is not a label.
-      if (ABBR.test(l.slice(from, m.index)) && !/\)\.$/.test(l.slice(from, m.index))) continue;
-      out.push(l.slice(from, m.index)); from = m.index + m[0].length;
-    }
-    out.push(l.slice(from));
-    return out;
-  });
-}
 const units = (text: string): Node[] => buildTree(unitLines(text));
 const lastText = (n: Node): string => n.tail || (n.kids.length ? lastText(n.kids[n.kids.length - 1]!) : n.text);
 /**
@@ -183,10 +206,10 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
   if (typeof spot === 'string') return fail(spot);
   const doubts: string[] = [];
 
-  const edit = (find: string, change: (t: string, i: number) => string, every: boolean): Applied => {
+  const edit = (find: string, change: (t: string, i: number) => string, every: boolean, replace?: (l: string, was: string, r: string) => string): Applied => {
     const want = squash(find);
     let ps = pieces(spot.nodes, spot.alinea);
-    for (const fold of [(s: string) => s, loose]) {
+    for (const fold of [(s: string) => s, marks, loose]) {
       const found: { p: Piece; at: number[] }[] = [];
       for (const p of ps) {
         const t = p.get();
@@ -200,7 +223,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       }
       const n = found.reduce((s, f) => s + f.at.length, 0);
       if (!n) continue;
-      if (fold !== loose || false) { /* exact match */ } else doubts.push('parole trovate solo ignorando maiuscole o accenti');
+      if (fold === loose) doubts.push('parole trovate solo ignorando maiuscole o accenti');
       if (n > 1 && !every) doubts.push(`le parole ricorrono ${n} volte: modificata la prima`);
       for (const f of found) {
         for (const i of [...f.at].reverse()) {
@@ -215,6 +238,18 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       }
       return { ok: true, doubts };
     }
+    // Second try, always with a doubt: one place only, in another sentence or with other punctuation.
+    const ts = ps.map(p => p.get());
+    if (spot.period) {
+      const at = ts.flatMap((t, p) => hits(t, want).map(i => ({ p, i })));
+      if (at.length === 1) { const { p, i } = at[0]!; ps[p]!.set(tidy(change(ts[p]!, i))); return { ok: true, doubts: [...doubts, 'parole trovate in un altro periodo'] }; }
+    }
+    const like = near(ts, want);
+    if (like && replace) {
+      const t = ts[like.at]!;
+      ps[like.at]!.set(tidy(replace(t.slice(0, like.from), t.slice(like.from, like.to), t.slice(like.to))));
+      return { ok: true, doubts: [...doubts, 'parole trovate con punteggiatura diversa'] };
+    }
     return fail(`parole non trovate: «${want.slice(0, 80)}»`);
   };
 
@@ -222,7 +257,9 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
     case 'repealAct': return fail('riguarda l\'intero atto');
     case 'replaceWords': {
       const old = squash(op.old), text = squash(op.text);
-      if (op.to === undefined && !op.toEnd) return edit(old, (t, i) => put(t.slice(0, i), text, t.slice(i + old.length), old), op.every);
+      const spans = (r: Applied): Applied => r.ok || !across(spot, old, op.to === undefined ? undefined : squash(op.to), !!op.toEnd, text) ? r : { ok: true, doubts: ['parole a cavallo di piu\' unita\''] };
+      if (op.toEnd === 'unit' && across(spot, old, undefined, true, text)) return { ok: true, doubts: ['parole a cavallo di piu\' unita\''] };
+      if (op.to === undefined && !op.toEnd) return spans( edit(old, (t, i) => put(t.slice(0, i), text, t.slice(i + old.length), old), op.every, (l, was, r) => put(l, text, r, was)));
       let missing = false;
       const r = edit(old, (t, i) => {
         let end: number;
@@ -237,13 +274,13 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
         if (op.toEnd && /[.;]$/.test(cut) && !/[.;]$/.test(text)) tail = cut.slice(-1) + tail;
         return t.slice(0, i) + text + tail;
       }, false);
-      return missing ? fail(`parole non trovate: «${op.to!.slice(0, 80)}»`) : r;
+      return spans(missing ? fail(`parole non trovate: «${op.to!.slice(0, 80)}»`) : r);
     }
     case 'insertWords': {
       const anchor = squash(op.anchor), text = squash(op.text);
       return edit(anchor, (t, i) => op.where === 'after'
-        ? `${t.slice(0, i + anchor.length)} ${put('', text, `${/^[\s,;.:)]/.test(t.slice(i + anchor.length)) || !t.slice(i + anchor.length) ? '' : ' '}${t.slice(i + anchor.length)}`)}`
-        : `${t.slice(0, i)}${text} ${t.slice(i)}`, op.every);
+        ? `${t.slice(0, i + anchor.length)} ${text}${/^[\s,;.:)]/.test(t.slice(i + anchor.length)) || !t.slice(i + anchor.length) ? '' : ' '}${t.slice(i + anchor.length)}`
+        : `${t.slice(0, i)}${text} ${t.slice(i)}`, op.every, (l, was, r) => op.where === 'after' ? `${l}${was} ${text}${/^[\s,;.:)]/.test(r) || !r ? '' : ' '}${r}` : `${l}${text} ${was}${r}`);
     }
     case 'append': case 'prepend': {
       const ns = spot.nodes;

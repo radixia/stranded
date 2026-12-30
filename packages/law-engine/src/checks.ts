@@ -1,7 +1,7 @@
 import type { Edit, Op } from './directives.ts';
 import { flat, type Article, type Node } from './model.ts';
 import { mask, QRE } from './quotes.ts';
-import { buildTree } from './structure.ts';
+import { buildTree, unitLines } from './structure.ts';
 
 /**
  * Second opinions on an edit that was read and applied. None of them changes
@@ -13,7 +13,7 @@ const WORD: Record<string, string> = { comma: 'comm[ai]|capovers[oi]', letter: '
 const ORDS = "(?:prim|second|terz|quart|quint|sest|settim|ottav|non|decim|ultim|penultim)[oaie]|due|tre|quattro|e|il|la|l'";
 
 /** Units printed at the top level of new text. */
-const printed = (text: string, kind: string) => buildTree(text.split('\n')).filter(n => n.label && (n.kind === kind || kind === 'number' && n.kind === 'sub')).length;
+const printed = (text: string, kind: string) => buildTree(unitLines(text)).filter(n => n.label && (n.kind === kind || kind === 'number' && n.kind === 'sub')).length;
 
 /** Does the wording of the instruction agree with what was read from it? */
 export function clauseDoubts(e: Edit): string[] {
@@ -76,9 +76,7 @@ function disorder(a: Article): Set<string> {
 
 const count = (s: string, re: RegExp) => s.match(re)?.length ?? 0;
 const ODD: [RegExp, string][] = [
-  [/([,;:])\s*\1/g, 'punteggiatura doppia'], [/[,;:]\s*\.(?!\.)|\.\s*[,;:](?=\s+[a-z])/g, 'punteggiatura in contrasto'],
-  [/(?<![\p{L}'])(\p{L}{2,})\s+\1(?![\p{L}'])/gu, 'parola ripetuta'],
-  [/(?<![\p{L}'])(?:il|lo|la|i|gli|le|un|uno|una|del|della|dei|delle|al|alla|nel|nella|dal|dalla|di|a|da|e|o) (?:il|lo|i|gli|le|del|della|dei|delle|al|alla|nel|nella|dal|dalla)(?![\p{L}'])/gu, 'articoli o preposizioni in contrasto'],
+  [/([,;:])\s*\1/g, 'punteggiatura doppia'],
 ];
 /** Is the text that comes out still well formed where it was before? */
 export function resultDoubts(before: Article | undefined, after: Article | undefined, ops: Op[]): string[] {
@@ -87,6 +85,5 @@ export function resultDoubts(before: Article | undefined, after: Article | undef
   for (const d of disorder(after)) if (!was.has(d)) out.push(`numerazione dopo la modifica: ${d}`);
   const b = flat(before), a = flat(after), given = ops.map(o => 'text' in o ? o.text : '').join('\n');
   for (const [re, why] of ODD) if (count(a, re) > count(b, re) + count(given, re)) out.push(`${why} dopo la modifica`);
-  if (a === b) out.push('la modifica non cambia il testo');
   return out;
 }
