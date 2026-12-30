@@ -1,0 +1,46 @@
+---
+id: contratto-appalto-pulizie
+client: Clinica Vallefiorita S.r.l. (società inventata)
+kind: contratto
+title: Contratto di appalto di servizi di pulizia e sanificazione
+date: 2020-10-05
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+Tra Clinica Vallefiorita S.r.l. (il "Committente") e Nitor Servizi Soc. Coop. (l'"Appaltatore"), soggetti inventati.
+
+Art. 1 - Oggetto
+Il Committente affida all'Appaltatore il servizio di pulizia e sanificazione dei locali indicati nella planimetria allegata, con organizzazione dei mezzi e gestione a rischio dell'Appaltatore (art. 1655 c.c.).
+
+Art. 2 - Durata
+L'appalto dura trentasei mesi. È escluso il rinnovo tacito.
+
+Art. 3 - Personale
+3.1 L'Appaltatore impiega personale regolarmente assunto e applica il CCNL di settore.
+3.2 L'Appaltatore può ricorrere alla somministrazione di lavoro solo previa comunicazione al Committente e nei limiti quantitativi di legge.
+3.3 Il personale espone la tessera di riconoscimento con fotografia.
+
+Art. 4 - Sicurezza
+4.1 Il Committente verifica l'idoneità tecnico-professionale dell'Appaltatore e fornisce informazioni sui rischi specifici dell'ambiente.
+4.2 Le parti hanno sottoscritto il DUVRI allegato, che indica le misure per eliminare i rischi da interferenze e i relativi costi, ai sensi dell'art. 26, commi 3 e 5, del Decreto Legislativo n. 81/2008.
+4.3 L'Appaltatore comunica al Committente il nominativo di chi, tra il proprio personale, svolge le funzioni di preposto.
+
+Art. 5 - Corrispettivo
+5.1 Il corrispettivo mensile è fatturato in via posticipata.
+5.2 Il Committente paga entro sessanta (60) giorni dalla data della fattura, previa consegna del DURC regolare.
+
+Art. 6 - Responsabilità solidale
+6.1 L'Appaltatore tiene indenne il Committente dalle pretese dei lavoratori per retribuzioni e contributi. Resta ferma la responsabilità solidale del Committente entro due anni dalla cessazione dell'appalto, ai sensi dell'art. 29, comma 2, D.Lgs. 276/2003.
+
+Art. 7 - Subappalto
+Il subappalto è vietato senza consenso scritto del Committente (art. 1656 c.c.).
+
+Art. 8 - Penali
+Per ogni giorno di mancato servizio è dovuta una penale pari a 250 euro.
+
+Art. 9 - Modello organizzativo
+L'Appaltatore dichiara di conoscere il modello adottato dal Committente ai sensi del D.Lgs. 231/2001 e si impegna a segnalare all'Organismo di Vigilanza le violazioni di cui viene a conoscenza.
+
+Art. 10 - Risoluzione
+Costituiscono clausola risolutiva espressa la perdita dei requisiti di idoneità, il mancato pagamento delle retribuzioni e la violazione dell'art. 7 del presente contratto.
