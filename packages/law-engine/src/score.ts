@@ -31,9 +31,12 @@ export interface Group {
   /** Why each edit has its date, in the order of `edits`. */
   dates: EditDate[];
 }
-/** An edit with its date and its doubts. A repeal that waits for an event is not made yet. */
+/**
+ * An edit with its date and its doubts. While its event is awaited, the official text does not yet show
+ * a repeal, an instruction that carries the condition itself, or what waits for a conversion law.
+ */
 function dated(e: Edit, d: EditDate): Edit {
-  const wait = d.pending ? [`decorrenza da stabilire: «${d.pending}»`] : [], hold = d.pending && /^repeal/.test(e.op?.t ?? '');
+  const wait = d.pending ? [`decorrenza da stabilire: «${d.pending}»`] : [], hold = d.pending && (/^repeal/.test(e.op?.t ?? '') || d.kind === 'istruzione' || /legge di conversione/i.test(d.pending));
   return { ...e, op: hold ? undefined : e.op, effective: d.date, doubts: [...wait, ...e.doubts, ...d.doubts] };
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
