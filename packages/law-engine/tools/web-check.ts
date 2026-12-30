@@ -33,9 +33,9 @@ function cases(o: Article, p: Article, forgotten: string[]): Case[] {
   for (const m of mine) {
     const t = had.get(bare(m.s)), raw = m.s.slice(-60); if (!t) continue;
     const a = tight(m.s), b = tight(t.s); if (a === b) continue;
-    if (m.head && b.endsWith('.') && !a.endsWith('.')) out.push({ kind: 'rubrica: ").", punto tolto', needle: b.slice(-45, -1), fixed: '', raw });
+    if (m.head && b.endsWith('.') && !a.endsWith('.')) out.push({ kind: 'rubrica: ").", punto tolto', needle: b.slice(-121, -1), fixed: '', raw });
     if (m.head && a[0] === '(' && b[0] !== '(') out.push({ kind: 'rubrica: parentesi rimessa', needle: b.slice(0, 40), fixed: '(', raw: t.s.slice(0, 60) });
-    if (!m.head && a.length === b.length + 1 && a.startsWith(b)) out.push({ kind: `fine: "${a.slice(-1)}" rimesso${forgotten.some(f => bare(f) === bare(m.s)) ? " dopo un'unita' dimenticata" : ''}`, needle: b.slice(-40), fixed: a.slice(-1), raw });
+    if (!m.head && a.length === b.length + 1 && a.startsWith(b)) out.push({ kind: `fine: "${a.slice(-1)}" rimesso${forgotten.some(f => bare(f) === bare(m.s)) ? " dopo un'unita' dimenticata" : ''}`, needle: b.slice(-120), fixed: a.slice(-1), raw });
   }
   return out;
 }
