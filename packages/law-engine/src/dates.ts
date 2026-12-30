@@ -156,7 +156,7 @@ function placesOf(a: Article): Place[] {
     if (n.tail) out.push({ node: { ...n, text: n.tail, kids: [] }, path: here, up: [] });
   };
   // An article may quote with two kinds of marks: hide the second kind too.
-  const text = mask(a.raw.join('\n')).text.replace(/“[^“”]*”/g, '«»').replace(/(?<=^|[\s(:'])"(?=[^\s;.,:)])[^"]*"(?=[\s;.,:)]|$)/gm, '«»');
+  const raw = a.raw.join('\n'), m = mask(raw), text = (m.broken ? raw : m.text).replace(/“[^“”]*”/g, '«»').replace(/(?<=^|[\s(:'])"(?=[^\s;.,:)])[^"]*"(?=[\s;.,:)]|$)/gm, '«»');
   for (const n of buildTree(text.split('\n'))) walk(n, '', []);
   seen.set(a, out);
   return out;
@@ -371,6 +371,8 @@ function decide(start: Start, own: Moment | undefined, said: Statement[], op: Ed
   if (!own && new Set(said.map(x => x.when.date ?? x.when.pending)).size > 1) doubts.push('piu\' decorrenze per la stessa modifica');
   if (w.pending) return { ...base, why, kind, pending: w.pending, doubts };
   const onItsDay = kind === 'vigore' || !w.tax && w.date! > start.date && (op?.t === 'repealUnit' || op?.t === 'repealAct');
+  // Practice on words said to "enter into force" later is split, so a person must look.
+  if (kind === 'vigore' && w.date! > start.date && said[0]?.scopes !== 'whole' && !/^repeal/.test(op?.t ?? '')) doubts.push(`il testo ufficiale puo' mostrare la modifica gia' dal ${start.date}`);
   return onItsDay ? { date: w.date!, why, kind, doubts } : { ...base, why, kind, doubts, applies: w.date === start.date ? undefined : w.date };
 }
 

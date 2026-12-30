@@ -31,6 +31,11 @@ export interface Group {
   /** Why each edit has its date, in the order of `edits`. */
   dates: EditDate[];
 }
+/** An edit with its date and its doubts. A repeal that waits for an event is not made yet. */
+function dated(e: Edit, d: EditDate): Edit {
+  const wait = d.pending ? [`decorrenza da stabilire: «${d.pending}»`] : [], hold = d.pending && /^repeal/.test(e.op?.t ?? '');
+  return { ...e, op: hold ? undefined : e.op, effective: d.date, doubts: [...wait, ...e.doubts, ...d.doubts] };
+}
 /** What an act orders, by article: the editors' list joined with what the engine read. */
 export function plan(xml: string, published: string, later: Act[] = []): { act: Act; start: Start; groups: Group[] } {
   const act = parseAkn(xml);
@@ -55,7 +60,7 @@ export function plan(xml: string, published: string, later: Act[] = []): { act: 
   for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
   for (const g of groups.values()) if (g.edits.length) {
     g.dates = g.edits.map(e => when.get(e.id)!);
-    g.edits = g.edits.map((e, i) => ({ ...e, effective: g.dates[i]!.date, doubts: [...e.doubts, ...g.dates[i]!.doubts, ...(g.dates[i]!.pending ? [`decorrenza da stabilire: «${g.dates[i]!.pending}»`] : [])] }));
+    g.edits = g.edits.map((e, i) => dated(e, g.dates[i]!));
     const order = g.edits.map((_, i) => i).sort((a, b) => g.dates[a]!.date.localeCompare(g.dates[b]!.date) || a - b);
     g.edits = order.map(i => g.edits[i]!); g.dates = order.map(i => g.dates[i]!);
     const days = g.dates.map(d => d.date);
