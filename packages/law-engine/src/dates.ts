@@ -295,7 +295,7 @@ export function timetable(act: Act, given?: Start, turned?: Turned): Timetable {
   const start: Start = said?.when.date ? { date: said.when.date, why: said.words, doubts: [...said.when.doubts] }
     : said ? { date: addDays(act.published, 15), why: said.words, doubts: [`entrata in vigore da stabilire: «${said.when.words}»`] }
     // The amendments of a conversion law run from the day after its publication (law 400 of 1988, art. 15).
-    : body.some(a => /\bconvertit[oi] in legge\b/i.test(a.raw.join(' '))) ? { date: addDays(act.published, 1), why: 'giorno successivo alla pubblicazione della legge di conversione (art. 15, legge n. 400 del 1988)', doubts: [] }
+    : (!act.type || act.type === 'legge') && body.some(a => /(?:\be'|è|\bsono) convertit[oi] in legge\b/i.test(a.raw.join(' ').replace(/«[^»]*»|"[^"]*"/g, ''))) ? { date: addDays(act.published, 1), why: 'giorno successivo alla pubblicazione della legge di conversione (art. 15, legge n. 400 del 1988)', doubts: [] }
     : { date: addDays(act.published, 15), why: 'quindicesimo giorno dopo la pubblicazione (art. 73 Cost.)', doubts: [] };
   if (said && !said.when.date) {
     const r = /^[^:]*:.*?\b(?:alla|dalla|nella) (?:medesima |stessa )?data (?:prevista|stabilita|indicata|fissata|di entrata in vigore di cui|di cui) (.+)/i.exec(said.words), f = r && readRefs(r[1]!, cites)[0], at = f?.scopes[0];

@@ -117,3 +117,10 @@ test('an edit that waits for the conversion law gets its day once that law is pu
   assert.ok(before.pending); assert.equal(before.date, '2019-03-02');
   assert.equal(after.pending, undefined); assert.deepEqual([after.date, after.applies], ['2019-04-21', undefined]);
 });
+test('a conversion whose sentence was lost is known by its title; a mention of one is no conversion', () => {
+  const last = art('1', ['2. La presente legge entra in vigore il giorno successivo a quello della sua pubblicazione.']);
+  const lost: Act = { ...act('legge', [last]), title: 'LEGGE Conversione in legge, con modificazioni, del decreto-legge 3 marzo 2019, n. 900, recante misure sui fari.' };
+  assert.deepEqual([conversionOf(lost)?.urn, conversionOf(lost)?.amended], ['urn:nir:stato:decreto.legge:2019-03-03;900', true]);
+  const other: Act = { ...act('decreto.legislativo', [art('1', ["1. Restano fermi i fari di cui al decreto-legge 3 marzo 2019, n. 900, che e' convertito in legge."])]), type: 'decreto.legislativo', published: '2019-05-01' };
+  assert.equal(entryIntoForce(other).date, '2019-05-16');
+});

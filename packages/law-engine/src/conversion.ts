@@ -46,6 +46,9 @@ export function conversionOf(law: Act): Conversion | undefined {
     if (arts && acts[0]) dropped.push({ urn: acts[0].urn, articles: arts[1]!.split(/, | e /).map(normNum) });
     else if (/^\s*(?:\d+\S*\.\s*)?(?:Il|I) decret[oi]-legge\b/i.test(subject)) for (const c of acts) dropped.push({ urn: c.urn });
   }
+  // The export can lose the sentence that converts: the title still says it.
+  const said = /\bConversione in legge\b(,? con modificazioni,?)?/i.exec(law.title);
+  if (!found && said) { const c = new Citations().all(law.title.slice(said.index)).find(x => /:decreto\.legge:/.test(x.urn)); if (c) found = { urn: c.urn, amended: !!said[1], dropped }; }
   return found;
 }
 
