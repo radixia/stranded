@@ -186,6 +186,15 @@ export function splitLabels(ls: string[]): string[] {
 
 const ART = new RegExp(`^\\(*Art(?:icolo|t?)\\.?\\s*(${NUM}|unico)\\s*\\.?\\s*`, 'i');
 
+/**
+ * How the site prints a heading when its article stops being new: "(( (Titolo). ))" becomes
+ * "(Titolo)" (122 of 135 times, in 57 laws), and now and then "Titolo).", which lost its first bracket with the marks.
+ */
+function heading1(t: string): string {
+  const n = (c: string) => t.split(c).length;
+  if (n(')') === n('(') + 1 && /^[^(].*\)\.?$/.test(t)) t = `(${t}`;
+  return t.replace(/^(\(.*\))\.$/, '$1');
+}
 function article(annex: string, ls: string[], heading = ''): Article | undefined {
   const { lines: clean, notes } = stripEditorial(ls);
   const m = ART.exec(clean[0] ?? '');
@@ -204,7 +213,7 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
     else if (nodes.length > 1 && (annex || nodes[1]!.num === '1' && !/[.;:]$/.test(nodes[0]!.text)) && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
       && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
     // "(Titolo)." while the article is marked as new, "(Titolo)" once it is not: the full stop is layout.
-    for (const n of nodes) if (n.kind === 'rubric') n.text = n.text.replace(/^(\(.*\))\.$/, '$1');
+    for (const n of nodes) if (n.kind === 'rubric') n.text = heading1(n.text);
     return nodes;
   };
   // An act has hundreds of articles and an edit needs one: the tree is built when first read.

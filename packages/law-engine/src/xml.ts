@@ -11,7 +11,8 @@ export function parseXml(src: string): El {
   const re = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!(?:[^>])*>|<\/([^\s>]+)\s*>|<([^\s/>]+)((?:\s+[^\s=>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
   for (let m; (m = re.exec(src));) {
     const top = stack[stack.length - 1]!;
-    if (m[6] !== undefined) top.kids.push(decode(m[6]));
+    // The site escapes "&" again and again: one address went from 2 to 7 times "amp;" and back with no amendment.
+    if (m[6] !== undefined) top.kids.push(decode(m[6].replace(/&(?:amp;)+/g, '&amp;')));
     else if (m[1] !== undefined) top.kids.push(m[1]);
     else if (m[2] !== undefined) {
       if (top.name !== m[2]) throw new Error(`unbalanced </${m[2]}> inside <${top.name}>`);

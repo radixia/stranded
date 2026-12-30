@@ -86,3 +86,9 @@ test('comparing sets aside the wording of a repeal placeholder, never the words 
   assert.equal(c('1. [COMMA ABROGATO]'), '1. [COMMA ABROGATO]');
   assert.notEqual(c("1. PERIODO ABROGATO DAL D.L. Il gestore applica la legge n. 5."), c('1. PERIODO ABROGATO DAL D.L. Il socio applica la legge n. 5.'));
 });
+test('the site drops a bracket or a stop from headings, and escapes "&" many times', () => {
+  const read = (head: string) => canon(parseAkn(akn(`<article eId="art_1"><num>Art. 1.</num><heading>${head}</heading><paragraph eId="c1"><num>1.</num><content><p>Vedi a?b&amp;amp;amp;c.</p></content></paragraph></article>`, [])).articles[0]);
+  assert.equal(read('<ins eId="ins_1">(( (Registro dei soci). ))</ins>'), '(Registro dei soci) 1. Vedi a?b&c.');
+  assert.equal(read('Registro dei soci).'), '(Registro dei soci) 1. Vedi a?b&c.');
+  assert.notEqual(read('Registro dei soci'), read('(Registro dei soci)'));
+});
