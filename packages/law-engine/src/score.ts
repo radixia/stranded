@@ -1,8 +1,9 @@
 import { officialEdits, parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { addDays, entryIntoForce, type Start } from './dates.ts';
+import { addDays, type EditDate, type Start } from './dates.ts';
 import { readEdits, type Edit } from './directives.ts';
+import { datesOf, laterActs } from './later.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
 
@@ -27,16 +28,19 @@ export interface Group {
   urn: string; annex: string; id: string; ordered: number; edits: Edit[];
   /** First day any of these edits applies, and the first day all do. */
   first: string; last: string;
+  /** Why each edit has its date, in the order of `edits`. */
+  dates: EditDate[];
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string): { act: Act; start: Start; groups: Group[] } {
+export function plan(xml: string, published: string, later: Act[] = []): { act: Act; start: Start; groups: Group[] } {
   const act = parseAkn(xml);
   act.published ||= published;
-  const start = entryIntoForce(act), base = start.effect ?? start.date;
+  const edits = readEdits(act), { table, dates } = datesOf(act, edits, later), start = table.start, base = start.date;
+  const when = new Map(edits.map((e, i) => [e.id, dates[i]!]));
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
     const k = `${urn}|${id}`;
-    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base });
+    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base, dates: [] });
     g.annex ||= annex;
     return g;
   };
@@ -46,19 +50,25 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     if (seen.has(k)) continue; seen.add(k);
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
-  const edits = readEdits(act);
   for (const e of edits) if (e.op?.t === 'repealAct')
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
   for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
   for (const g of groups.values()) if (g.edits.length) {
-    const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
+    g.dates = g.edits.map(e => when.get(e.id)!);
+    g.edits = g.edits.map((e, i) => ({ ...e, effective: g.dates[i]!.date, doubts: [...e.doubts, ...g.dates[i]!.doubts, ...(g.dates[i]!.pending ? [`decorrenza da stabilire: «${g.dates[i]!.pending}»`] : [])] }));
+    const order = g.edits.map((_, i) => i).sort((a, b) => g.dates[a]!.date.localeCompare(g.dates[b]!.date) || a - b);
+    g.edits = order.map(i => g.edits[i]!); g.dates = order.map(i => g.dates[i]!);
+    const days = g.dates.map(d => d.date);
     g.first = days[0]!; g.last = days[days.length - 1]!;
   }
   return { act, start, groups: [...groups.values()] };
 }
 
 export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
-  const { act, start, groups } = plan(await n.original(key), key.gu);
+  const xml = await n.original(key);
+  let { act, start, groups } = plan(xml, key.gu);
+  // Only an act with edits still to come can have its dates moved.
+  if (groups.some(g => g.dates.some(d => d.pending || d.date > start.date))) ({ act, start, groups } = plan(xml, key.gu, await laterActs(n, act)));
   const units: Unit[] = [];
   const cache = new Map<string, Act | 'missing' | 'later'>();
   const load = async (urn: string, date: string) => {

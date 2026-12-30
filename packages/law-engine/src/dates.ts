@@ -41,6 +41,11 @@ interface Base { published: string; inForce?: string }
 const OWN = "(?:(?:de|a)l(?:la|l')? ?(?:present[ei]|medesim[oa]|stess[oa]|predett[oa]) |del codice|del testo unico)";
 /** The day an event named in the text happened, for the few events known on publication day. */
 function event(s: string, b: Base): { date?: string; end: number } | undefined {
+  const e = named(s, b);
+  // "pubblicazione nella Gazzetta Ufficiale della legge di conversione" is not this act's.
+  return e && /^,? (?:del|della|dello|dell'|dei|delle|degli) ?(?!present|medesim|stess|predett|Repubblica)/i.test(s.slice(e.end)) || /legge di conversione/i.test(s.slice(0, e?.end ?? 0)) ? undefined : e;
+}
+function named(s: string, b: Base): { date?: string; end: number } | undefined {
   let m = new RegExp(`^[^,;.]{0,60}?\\bentrata in vigore(?: ${OWN}[a-z-]*(?: legislativo)?| dell[ae] present[ei] \\w+(?: di legge)?|(?=\\s*(?:[,;.:)]|$|e |sono |si |all')))`, 'i').exec(s);
   if (m) return { date: b.inForce, end: m[0].length };
   m = new RegExp(`^[^,;.]{0,60}?\\bpubblicazione(?: ${OWN}[a-z-]*(?: legislativo)?)?(?=\\s*(?:[,;.:)]|$|e |sono |si |nella Gazzetta|sulla Gazzetta))(?: (?:nella|sulla) Gazzetta Ufficiale(?: della Repubblica(?: italiana)?)?(?: ${OWN}[a-z-]*)?)?`, 'i').exec(s);
@@ -61,6 +66,8 @@ export function readWhen(s0: string, b: Base): Moment | undefined {
   if (m) return done(readDate(m[0])!, m[0].length);
   m = new RegExp(`^dal(?: mese di|la mensilita' di)? (${MONTHS.join('|')}) (\\d{4})`, 'i').exec(s);
   if (m) return done(`${m[2]}-${pad(MONTHS.indexOf(m[1]!.toLowerCase()) + 1)}-01`, m[0].length);
+  m = /^dal (\d{4})(?![\/\d])/i.exec(s);
+  if (m) return done(`${m[1]}-01-01`, m[0].length);
   m = /^(?:dal|dall'|per il|per i|nel|ai|al) ?(?:primo )?(?:period[oi]|ann[oi]|esercizi[oo]?) (?:d'imposta |di imposta |finanziario |d'esercizio )?/i.exec(s);
   if (m) {
     const rest = s.slice(m[0].length), tax = /imposta/i.test(m[0]);
@@ -98,7 +105,7 @@ export function readWhen(s0: string, b: Base): Moment | undefined {
   m = /^(?:(?:d|a)?alla (?:medesima |stessa )?data (?:di|della)|dall'|dalla|alla|all') ?(?=\S)/i.exec(s);
   if (m) {
     const e = event(s.slice(m[0].length), b);
-    if (e?.date && !/legge di conversione/i.test(s.slice(0, m[0].length + e.end + 24))) return done(e.date, m[0].length + e.end);
+    if (e?.date) return done(e.date, m[0].length + e.end);
   }
   if (lead.trim() && /^(?:dal|dall'|dalla|dai|dalle) ?\S/i.test(s) || /^(?:decors[oi]|trascors[oi]|subordinat|contestualmente|(?:d|a)alla data (?:di|della|in cui|fissata|stabilita|individuata|prevista))\b/i.test(s)) return wait();
   return undefined;
@@ -119,7 +126,7 @@ export interface Start {
   /** Later date from which the act says its provisions take effect. */
   effect?: string; effectWhy?: string;
 }
-export interface Timetable { start: Start; statements: Statement[]; act: Act }
+export interface Timetable { start: Start; statements: Statement[]; act: Act; cites: Citations }
 
 const TIME = "(?:a decorrere|a partire|con decorrenza|con effetto|a far data|dal|dall'|dalla|decors[oi]|trascors[oi]|il|l'|al|alla|dopo|contestualmente|\\d+ giorni|[a-z]+ (?:giorni|mesi|anni?) (?:dopo|dalla))";
 const VERB = new RegExp("\\b(?:(entra(?:no)?|entrera(?:nno|')) in vigore|((?:ha|hanno|avra'|avranno|prend[eo](?:no)?|produc[eo](?:no)?|acquista(?:no)?|acquisisc[eo](?:no)?|esplica(?:no)?) (?:effett[oi]|efficacia)|(?:e'|sono|divent[ai](?:no)?|diveng[ao](?:no)?|diviene) efficac[ei]|decorr[eo](?:no)?)|(si applica(?:no)?|trova(?:no)? applicazione))"
@@ -131,6 +138,7 @@ const SELF_ARTICLE = /\bpresente articolo\b/i;
 const SELF_COMMA = /\b(?:present[ei] (?:comma|disposizion[ei]|periodo|lettera)|period[oi] precedent[ei]|precedent[ei] period[oi]|tal[ei] (?:modific[a-z]*|disposizion[ei])|(?:prim|second|terz|quart|quint|sest)o periodo)\b/i;
 const CHAPTER = /\b(?:cap[oi]|titol[oi]|sezion[ei]|libr[oi]|part[ei]) [IVXL\d]+\b|\bpresente (?:capo|titolo|sezione)\b/i;
 
+const AMENDS = /(?:modific\w+|sostituit[aeio]|inserit[aeio]|aggiunt[aeio])[^.]{0,80}:\s*$/i;
 const Q = new RegExp(QRE, 'g');
 const flatText = (s: string) => s.replace(Q, '«»').replace(/\s+/g, ' ').replace(/\b[eE]\u0300|è/g, "e'");
 interface Place { node: Node; path: string; up: string[] }
@@ -146,7 +154,9 @@ function placesOf(a: Article): Place[] {
     for (const k of n.kids) walk(k, here, [...up, text]);
     if (n.tail) out.push({ node: { ...n, text: n.tail, kids: [] }, path: here, up: [] });
   };
-  for (const n of buildTree(mask(a.raw.join('\n')).text.split('\n'))) walk(n, '', []);
+  // An article may quote with two kinds of marks: hide the second kind too.
+  const text = mask(a.raw.join('\n')).text.replace(/“[^“”]*”/g, '«»'), even = (text.match(/"/g)?.length ?? 0) % 2 === 0;
+  for (const n of buildTree((even ? text.replace(/"[^"]*"/g, '«»') : text).split('\n'))) walk(n, '', []);
   seen.set(a, out);
   return out;
 }
@@ -160,8 +170,30 @@ const fromPath = (path: string): Scope => {
   return s;
 };
 
+const SAME = /\b(?:da|a)l(?:la)? (?:medesim[ao]|stess[ao]|predett[ao]|suddett[ao]|citat[ao]|tale) (?:data|termine)\b/i;
+const THAT = /\b(?:da|a)l(?:la)? (?:data|termine) (?=(?:di cui|previst[ao]|indicat[ao]|stabilit[ao]|fissat[ao]) )/i;
+/** "dalla medesima data", "dalla data di cui al comma 1": the date stands elsewhere in the act. */
+function lookUp(w: Moment, act: Act, art: Article, path: string, before: string, cites: Citations): Moment {
+  if (!w.pending) return w;
+  const every = (t: string) => [...t.matchAll(new RegExp(D, 'gi'))].filter(m => !/\bn?\.? ?$|(?:legge|decreto|legislativo|Repubblica|ministri),? $/i.test(t.slice(Math.max(0, m.index - 30), m.index)) && !/^,? n\./.test(t.slice(m.index + m[0].length))).map(m => readDate(m[0])!);
+  if (SAME.test(w.pending)) {
+    const ps = placesOf(art), i = ps.findIndex(p => p.path === path);
+    const text = [...ps.slice(0, Math.max(0, i)).map(p => flatText(p.node.text)), before], near = text.reverse().find(t => every(t).length);
+    if (!near) return w;
+    const found = every(near);
+    return { date: found.at(-1)!, words: w.pending, doubts: near === before || new Set(found).size === 1 ? [] : ['data ripresa da una frase precedente'] };
+  }
+  if (THAT.test(w.pending)) {
+    const r = readRefs(w.pending, cites)[0], sc = r && r.foreign === undefined ? r.scopes[0] : undefined;
+    const home = sc && (sc.article ? act.articles.find(a => !a.annex && a.id === sc.article!.from) : art);
+    const found = home ? new Set(placesOf(home).filter(p => !sc!.comma || depth({ comma: sc!.comma }, { comma: fromPath(p.path).comma?.from })).flatMap(p => every(flatText(p.node.text)))) : new Set<string>();
+    if (found.size === 1) return { date: [...found][0]!, words: w.pending, doubts: [] };
+  }
+  return w;
+}
+
 /** Every statement of time in one sentence. */
-function readSentence(s: string, art: Article, p: Place, b: Base, cites: Citations): Statement[] {
+function readSentence(s: string, art: Article, p: Place, b: Base, cites: Citations, act: Act): Statement[] {
   const out: Statement[] = [];
   let from = 0, last: Statement | undefined;
   const self: Scope = { article: { from: art.id, to: art.id } }, here = { ...self, ...fromPath(p.path) };
@@ -173,7 +205,7 @@ function readSentence(s: string, art: Article, p: Place, b: Base, cites: Citatio
   };
   VERB.lastIndex = 0;
   for (const m of s.matchAll(VERB)) {
-    const end = m.index + m[0].length, when = readWhen(s.slice(end), b);
+    const end = m.index + m[0].length, read = readWhen(s.slice(end), b), when = read && lookUp(read, act, art, p.path, s.slice(0, m.index), cites);
     let subject = s.slice(from, m.index);
     subject = subject.slice(subject.lastIndexOf(';') + 1);
     from = end;
@@ -227,11 +259,13 @@ export function timetable(act: Act): Timetable {
       const t = flatText(p.node.text);
       for (const [f, e] of periods(t)) {
         const s = t.slice(f, e);
-        if (/vigore|effett|efficac|applica|decorr/i.test(s)) sentences.push([p.node.kids.length && /:$/.test(s) ? s : s, a, p]);
+        // Sentences of new law put into another act speak of that act, not of this one.
+        if (p.up.some(u => AMENDS.test(u)) || (s.match(/"/g)?.length ?? 0) % 2) continue;
+        if (/vigore|effett|efficac|applica|decorr/i.test(s)) sentences.push([s, a, p]);
       }
     }
   }
-  const read = (b: Base) => sentences.flatMap(([s, a, p]) => readSentence(s, a, p, b, cites));
+  const read = (b: Base) => sentences.flatMap(([s, a, p]) => readSentence(s, a, p, b, cites, act));
   const first = read({ published: act.published }).filter(s => s.kind === 'vigore' && s.scopes === 'whole');
   const said = first[first.length - 1];
   const start: Start = said?.when.date ? { date: said.when.date, why: said.words, doubts: [...said.when.doubts] }
@@ -241,10 +275,98 @@ export function timetable(act: Act): Timetable {
   const statements = read({ published: act.published, inForce: start.date });
   const eff = statements.find(s => s.scopes === 'whole' && s.kind !== 'vigore' && !s.when.tax && s.when.date && s.when.date > start.date);
   if (eff) { start.effect = eff.when.date; start.effectWhy = eff.words; }
-  return { start, statements, act };
+  return { start, statements, act, cites };
 }
 /** When an act takes effect: what it says, else fifteen days after publication. */
 export const entryIntoForce = (act: Act): Start => timetable(act).start;
+
+const DEEP = ['article', 'comma', 'letter', 'number'] as const;
+/** How precisely a scope names the place of an edit: 0 when it does not. */
+function depth(s: Scope, at: Partial<Record<typeof DEEP[number], string>>): number {
+  let d = 0;
+  for (const [i, k] of DEEP.entries()) {
+    const r = s[k];
+    if (!r) continue;
+    const v = at[k];
+    // An edit of a whole article is not an edit of one of its commas, and the reverse holds.
+    if (v === undefined || !within(v, r)) return 0;
+    d = i + 1;
+  }
+  return d;
+}
+const inside = (ss: Scope[], at: Parameters<typeof depth>[1]) => Math.max(0, ...ss.map(s => depth(s, at)));
+/** Units of the amended act that an edit touches. */
+function touched(e: Edit): Parameters<typeof depth>[1][] {
+  const base: Parameters<typeof depth>[1] = { article: e.article };
+  for (const s of e.path) if (s.kind === 'comma' || s.kind === 'letter' || s.kind === 'number') base[s.kind] = s.num;
+  const op = e.op;
+  if (op && 'units' in op) return op.units.map(u => u.kind === 'comma' || u.kind === 'letter' || u.kind === 'number' ? { ...base, [u.kind]: u.num } : base);
+  if (op?.t === 'insertUnit') {
+    const ls = op.text.split('\n').map(l => labelOf(l.trim())).filter(l => l?.kind === op.kind);
+    if (ls.length) return ls.map(l => ({ ...base, [l!.kind]: l!.num }));
+  }
+  return [base];
+}
+
+export interface EditDate {
+  /** Day the official text shows the edit. */
+  date: string;
+  /** Day it applies, when later than the text. */
+  applies?: string;
+  /** Event the edit waits for, quoted. */
+  pending?: string;
+  /** Statement or words the date rests on. */
+  why: string; kind: Kind | 'istruzione' | 'atto'; doubts: string[];
+}
+const ADVERB = /(?:^|[,;:.)] |\b(?:abrogat|soppress|sostituit|inserit|aggiunt)[aeio],? )((?:a decorrere|a partire|con decorrenza|con effetto|a far data|decors[oi]|trascors[oi]) .+)/i;
+/** A date written in the instruction, or in the line that opens its list. */
+function ownDate(t: Timetable, e: Edit, b: Base): Moment | undefined {
+  const art = t.act.articles.find(a => !a.annex && a.id === e.from.article);
+  if (!art) return undefined;
+  const p = placesOf(art).filter(x => x.path === e.from.path);
+  const hide = (s: string) => flatText(s.replace(/«[\s\S]*?»(?!\s*»)/g, '«»')), clause = hide(e.clause);
+  const lead = clause.slice((periods(clause).at(-1) ?? [0])[0]);
+  const texts = [lead];
+  for (const x of p) {
+    const own = flatText(x.node.text), i = own.indexOf(clause);
+    // What follows the verb: "e' abrogato a decorrere dal 1 gennaio 2024".
+    if (i >= 0) { const after = /^,? (?:a decorrere|a partire|con decorrenza|con effetto|decors[oi]) [^;.]*/i.exec(own.slice(i + clause.length)); if (after) texts.push(after[0].replace(/^,/, '')); }
+    for (const u of [...x.up].reverse()) if (/:\s*$/.test(u)) texts.push(u.slice((periods(u).at(-1) ?? [0])[0]));
+  }
+  for (const s of texts) {
+    const m = ADVERB.exec(s.trim()), read = m && readWhen(m[1]!, b);
+    const w = read && lookUp(read, t.act, art, e.from.path, p[0] ? flatText(p[0].node.text).split(clause)[0]! : '', t.cites);
+    // A time before the place of the edit governs it; one inside another law's title or amount does not.
+    if (w && (!w.pending || /(?:abrogat|soppress|sostituit|inserit|aggiunt|modificazioni|apportate)/i.test(s))) return w;
+  }
+  return undefined;
+}
+
+/** From when one edit holds, and why. */
+export function editDate(t: Timetable, e: Edit): EditDate {
+  const b: Base = { published: t.act.published, inForce: t.start.date };
+  const own = ownDate(t, e, b), from = { article: e.from.article, ...Object.fromEntries(Object.entries(fromPath(e.from.path)).map(([k, v]) => [k, (v as { from: string }).from])) };
+  const there = touched(e);
+  let best: { s: Statement; d: number }[] = [];
+  for (const s of t.statements) {
+    if (inside(s.except, from)) continue;
+    const d = s.scopes === 'whole' ? 0.5 : s.target ? (s.target === e.target?.urn ? Math.max(...there.map(x => inside(s.scopes as Scope[], x))) + 0.1 : 0) : inside(s.scopes, from);
+    if (d < 0.5 || s.scopes === 'whole' && s.kind === 'vigore') continue;
+    if (!best.length || d > best[0]!.d) best = [{ s, d }]; else if (d === best[0]!.d) best.push({ s, d });
+  }
+  return decide(t.start, own, best.map(x => x.s));
+}
+function decide(start: Start, own: Moment | undefined, said: Statement[]): EditDate {
+  const base: EditDate = { date: start.date, why: start.why, kind: 'atto', doubts: [...start.doubts] };
+  const s = said[0], w = own ?? s?.when;
+  if (!w) return base;
+  const why = own ? `nell'istruzione: ${own.words}` : s!.words, kind = own ? 'istruzione' as const : s!.kind;
+  const doubts = [...base.doubts, ...w.doubts];
+  if (!own && new Set(said.map(x => x.when.date ?? x.when.pending)).size > 1) doubts.push('piu\' decorrenze per la stessa modifica');
+  if (w.pending) return { ...base, why, kind, pending: w.pending, doubts };
+  if (w.date! < start.date && kind !== 'vigore') return { ...base, why, kind, doubts, applies: w.date };
+  return { date: w.date!, why, kind, doubts, applies: w.tax ? w.date : undefined };
+}
 
 /** "a decorrere dal 1 gennaio 2024" in front of an instruction. */
 export function clauseDate(t: string): string | undefined {
