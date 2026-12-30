@@ -1,7 +1,7 @@
 {
  "updated": "30 December 2026, evening",
  "first": "23G00003",
- "scope": "Practice scores on acts published in 2021 to 2023. They were computed just before annexes and codes were added, and before changes made by laws converting decree-laws are read, which are the largest group of missed edits. Scores are not comparable with earlier versions of this page: matches that proved nothing no longer count as exact, and changes the engine never read count as unflagged. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
+ "scope": "Practice scores on acts published in 2021 to 2023. Known fault: some comparison texts had been downloaded wrongly, as the act first published and not as in force on the day. They are being downloaded again, and all scores will be recomputed. Repealing a whole act now counts as one edit and changes made by laws converting decree-laws are read, so scores are not comparable with earlier versions of this page. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
  "asks": [
   [
    "Two lawyers, a few hours a week",
@@ -18,6 +18,14 @@
   [
    "Licence, please confirm",
    "The Normattiva open-data site says that from 1 January 2026 all acts, at any date, may be downloaded and used under CC BY 4.0, which allows commercial use. Please have a lawyer confirm it covers texts read from normattiva.it as well as the open-data downloads."
+  ],
+  [
+   "Gazzetta reuse terms",
+   "The daily run reads new acts on the Gazzetta Ufficiale site. It allows free reading but states no terms for commercial reuse or automated download. Please ask Istituto Poligrafico in writing before selling a service built on it."
+  ],
+  [
+   "GitHub billing",
+   "Automatic checks on the pull request do not start: GitHub reports a failed payment or a spending limit. Fix it under Billing & plans."
   ]
  ],
  "how": [
@@ -27,6 +35,6 @@
   "If the official text already had the change the day before the engine's date, the edit counts as unproven, not exact, and stays in the total.",
   "The number of edits ordered comes from Normattiva's editors, not from the engine, so an edit it fails to read counts as a miss. If one edit in an article is wrong, all the edits to that article count as wrong.",
   "The engine follows written rules and uses no language model, so it cannot be repeating a law it has seen.",
-  "Some counted edits are not yet read by design: those made when Parliament converts a decree-law, annexes and tables, and whole new chapters. They count as misses until the engine handles them."
+  "Listed edits the engine does not read count as misses. Edits whose official text is not available, or is cut short in the export, are left out of the total."
  ]
 }
