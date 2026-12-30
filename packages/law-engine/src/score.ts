@@ -12,6 +12,8 @@ export interface Unit {
   ordered: number;
   status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
+  /** The engine changed nothing and only asks a person to look. Such a unit is "exact" when the official text did not change either. */
+  onlyDoubt?: boolean;
 }
 export interface ActScore { act: string; start: Start; units: Unit[] }
 
@@ -49,7 +51,11 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   const edits = readEdits(act);
   for (const e of edits) if (e.op?.t === 'repealAct' || e.everywhere)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
-  for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  for (const e of edits) if (e.target && e.article) {
+    // A mere doubt on an article nobody lists is no edit: counting it would add easy "exact" units.
+    if (!e.op && !groups.has(`${e.target.urn}|${e.article}`)) continue;
+    at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  }
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
     g.first = days[0]!; g.last = days[days.length - 1]!;
@@ -84,6 +90,7 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     const r = applyAll(before === 'missing' ? undefined : pickArt(before, g.annex, g.id), g.edits);
     u.reasons = [...new Set(r.edits.flatMap(x => x.doubts))];
     u.flagged = u.reasons.length > 0;
+    if (g.edits.every(e => !e.op)) u.onlyDoubt = true;
     const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
     if (mine && mine === off) u.status = 'exact';
     else { u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(mine, off); }
@@ -99,5 +106,7 @@ export function totals(scores: ActScore[]) {
     acts: scores.length, articles: us.length, articlesExact: us.filter(u => u.status === 'exact').length,
     edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.status === 'wrong-flagged' || u.status === 'missed'),
     silent: sum(u => u.status === 'wrong-silent'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
+    /** Of the exact ones, those where the engine changed nothing and only raised a doubt. */
+    exactOnlyDoubt: sum(u => u.status === 'exact' && !!u.onlyDoubt),
   };
 }

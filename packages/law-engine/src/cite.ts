@@ -1,18 +1,18 @@
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const TYPES: [RegExp, string][] = [
-  [/decreto del Presidente della Repubblica|d\.? ?P\.? ?R\.?/i, 'decreto.del.presidente.della.repubblica'],
+  [/Presidente della Repubblica|d\.? ?P\.? ?R\.?/i, 'decreto.del.presidente.della.repubblica'],
   [/decreto del Presidente del Consiglio dei ministri/i, 'decreto.del.presidente.del.consiglio.dei.ministri'],
   [/decreto legislativo luogotenenziale/i, 'decreto.legislativo.luogotenenziale'],
   [/decreto legislativo del Capo provvisorio dello Stato/i, 'decreto.legislativo.del.capo.provvisorio.dello.stato'],
   [/regio decreto legislativo/i, 'regio.decreto.legislativo'],
   [/decreto[- ]legislativo|d\.? ?lgs\.?/i, 'decreto.legislativo'],
   [/regio decreto[- ]legge/i, 'regio.decreto.legge'],
-  [/regio decreto/i, 'regio.decreto'],
+  [/regio[- ]decreto/i, 'regio.decreto'],
   [/decreto[- ]legge|d\.? ?l\./i, 'decreto.legge'],
   [/legge costituzionale/i, 'legge.costituzionale'],
   [/legge/i, 'legge'],
 ];
-const T = '(decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto legislativo luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio decreto|decreto[- ]legge|legge costituzionale|legge)';
+const T = '((?:decreto del )?Presidente della Repubblica(?= \\d)|decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto legislativo luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio[- ]decreto|decreto[- ]legge|legge costituzionale|legge)';
 /** `urn` is empty for an act that is named but is not on Normattiva, or is not to be edited. */
 export interface ActRef { urn: string; annex: string; }
 const ATT = "(?:disposizioni|norme) (?:di attuazione|per l'attuazione|di coordinamento|transitorie)(?:,? (?:e )?(?:di attuazione|di coordinamento|transitorie|regolamentari))*,? (?:del|per il)";
@@ -28,7 +28,11 @@ const CODES: [RegExp, ActRef][] = [
   [/codice penale/i, { urn: 'urn:nir:stato:regio.decreto:1930-10-19;1398', annex: 'CODICE PENALE' }],
   [/codice della navigazione/i, { urn: 'urn:nir:stato:regio.decreto:1942-03-30;327', annex: 'CODICE DELLA NAVIGAZIONE' }],
 ];
-const FULL = new RegExp(`${T},? (\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\.? ?(\\d+)`, 'gi');
+const FULL = new RegExp(`${T},? (?:del(?:l')? ?)?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\.? ?(\\d+)`, 'gi');
+/** "i decreti legislativi 24 febbraio 1997, n. 46, e 14 dicembre 1992, n. 507": one noun for several acts. */
+const DATED = `(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\.? ?(\\d+)`;
+const SEVERAL = new RegExp(`(leggi|decreti[- ]legge|decreti legislativi|regi decreti(?:[- ]legge)?|decreti del Presidente della Repubblica) (${DATED}(?:(?:, | e |, e |,? nonche' )${DATED})+)`, 'gi');
+const SINGULAR: [RegExp, string][] = [[/^leggi/i, 'legge'], [/^decreti[- ]legge/i, 'decreto-legge'], [/^decreti leg/i, 'decreto legislativo'], [/^regi decreti.legge/i, 'regio decreto-legge'], [/^regi/i, 'regio decreto'], [/^decreti del/i, 'decreto del Presidente della Repubblica']];
 /** "decreto-legge n. 203 del 20 ottobre 2010" */
 const TURNED = new RegExp(`${T} n\\. ?(\\d+),? del(?:l')? ?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4})`, 'gi');
 const SHORT = new RegExp(`${T} n\\. ?(\\d+) del (\\d{4})`, 'gi');
@@ -40,6 +44,7 @@ const FOREIGN = [
   `(?:regolamento|direttiva|decisione)(?: di esecuzione| delegat[oa]| quadro)? (?:\\((?:UE|CE|CEE|Euratom|UE, Euratom)\\)|n\\. ?\\d+[/]\\d+|\\d+/\\d+)(?: n\\.)?(?: ?\\d+/\\d+)?(?:/(?:UE|CE|CEE))?`,
   `Costituzione`, `Trattato [^,;.]{3,60}`, `present[ei] (?:decreto-legge|decreto legislativo|decreto|legge|regolamento)`,
 ].map(x => new RegExp(x, 'gi'));
+const BARE = new RegExp(`(?<![\\p{L}])decreto (?:del )?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\. ?(\\d+)`, 'giu');
 const MINISTRY = new RegExp(`^decreto del(?:la|lo|l')? ?Minist(?:r[oa]|ero) (.+?)(?:, di concerto.*?)?,? (?:in data |del )?(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\. ?(\\d+)$`, 'i');
 /** Normattiva names a minister's decree after the ministry, without articles and prepositions. */
 function ministry(s: string): string {
@@ -93,13 +98,27 @@ export class Citations {
       this.short.set(`${type(m[1]!)}:${m[4]};${m[5]}`, urn);
       add({ urn, annex: '' }, m.index, m[0].length);
     }
+    for (const m of t.matchAll(SEVERAL)) {
+      const one = SINGULAR.find(([re]) => re.test(m[1]!))![1], from = m.index + m[0].length - m[2]!.length;
+      let first = true;
+      for (const d of m[2]!.matchAll(new RegExp(DATED, 'gi'))) {
+        const at = first ? m.index : from + d.index;
+        add({ urn: this.urn([d[0], one, d[1]!, d[2]!, d[3]!, d[4]!]), annex: '' }, at, from + d.index + d[0].length - at); first = false;
+      }
+    }
     for (const m of t.matchAll(TURNED)) add({ urn: this.urn([m[0], m[1]!, m[3]!, m[4]!, m[5]!, m[2]!]), annex: '' }, m.index, m[0].length);
     for (const m of t.matchAll(SHORT)) {
       const k = `${type(m[1]!)}:${m[3]};${m[2]}`;
       add({ urn: this.short.get(k) ?? `urn:nir:stato:${k}`, annex: '' }, m.index, m[0].length);
     }
     for (const [re, r] of CODES) for (const m of t.matchAll(new RegExp(re.source, 'gi'))) add(r, m.index, m[0].length);
-    for (const re of FOREIGN) for (const m of t.matchAll(re)) add({ urn: ministry(m[0]), annex: '' }, m.index, m[0].length);
+    for (const re of FOREIGN) for (const m of t.matchAll(re)) {
+      const urn = ministry(m[0]), k = / (\d{1,2})[°º]? (\w+) (\d{4}),? n\. ?(\d+)$/.exec(m[0]);
+      if (urn && k) this.short.set(`${k[1]} ${k[2]!.toLowerCase()} ${k[3]};${k[4]}`, urn);
+      add({ urn, annex: '' }, m.index, m[0].length);
+    }
+    // "decreto 13 gennaio 2010, n. 33", after the minister who made it was named once.
+    for (const m of t.matchAll(BARE)) add({ urn: this.short.get(`${m[1]} ${m[2]!.toLowerCase()} ${m[3]};${m[4]}`) ?? '', annex: '' }, m.index, m[0].length);
     const low = t.toLowerCase();
     for (const [name, r] of [...this.alias].sort((a, b) => b[0].length - a[0].length)) {
       const i = low.indexOf(name);
@@ -111,6 +130,12 @@ export class Citations {
       const w = m[1]!.toLowerCase(), hit = [...this.seen].reverse().find(s => s.name.includes(w));
       if (hit) add(hit.ref, m.index, m[0].length, true);
     }
-    return out.sort((a, b) => a.at - b.at);
+    out.sort((a, b) => a.at - b.at);
+    // "del codice penale, approvato con regio decreto ...": one act, named twice.
+    for (let i = 0; i + 1 < out.length; i++) {
+      const a = out[i]!, b = out[i + 1]!;
+      if (a.annex && !b.annex && /^,? (?:di cui al|approvat[oa]|emanat[oa]|adottat[oa])[^.;:()]{0,50}$/i.test(t.slice(a.end, b.at)) && CODES.some(([, r]) => r.urn === a.urn)) { a.end = b.end; out.splice(i + 1, 1); }
+    }
+    return out;
   }
 }

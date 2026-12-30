@@ -48,7 +48,7 @@ const DET = `(?:il |lo |la |i |gli |le |l'|al |allo |alla |ai |agli |alle |all'|
 const SEP = `(?:,? (?:nonche'|e|ed|o|ovvero) |, )${DET}?`;
 const AND = `,? (?:nonche'|e|ed|o|ovvero) ${DET}?`;
 /** "1, 3 e da 5 a 7": after "e" the list is closed, so "commi 4 e 5, 6-bis" goes back to the articles. */
-const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:, ${DET}?${y})*(?:${AND}${y})*`; };
+const LIST = (x: string) => { const y = `(?:da(?:l|lla|ll')? ?${x} (?:a|al|alla|all') ?${x}|${x})`; return `${y}(?:, ${DET}?${y})*(?:${AND}${y})${/\\\)$/.test(x) ? '*' : '?'}`; };
 /** After a singular noun only "e" can add another. */
 const ONE = (x: string) => `${x}(?:${AND}${x}(?!\\s*(?:${O})))?`;
 const OL = `(?:${O})(?:${SEP}(?:${O}))*`;
@@ -149,7 +149,7 @@ export function atoms(t: string, cites: Citations): Atom[] {
     if (a.kind === 'article') { if (!a.head) plural = /^articoli|^artt/i.test(noun) ? 'article' : undefined; article = top; comma = 0; }
     else if (a.kind === 'comma') { if (!a.head && plural !== 'article') plural = /^commi/i.test(noun) ? 'comma' : undefined; comma = top; }
     else if (a.kind === 'act') plural = undefined;
-    if (!plural || a.kind === plural && !a.head) continue;
+    if (!plural) continue;
     const m = new RegExp(`^(?:, |,? e |,? ed )(${LIST(NUM)})(?=,|;| del| sono| e |\\s*(?:$|\\|))`).exec(t.slice(a.end, raw[i + 1]?.at ?? t.length));
     if (!m) continue;
     const first = parseInt(m[1]!.replace(/^\D+/, ''), 10), deep = a.kind !== 'article' && a.kind !== 'comma' || a.kind === 'comma' && !!a.head;
@@ -160,8 +160,9 @@ export function atoms(t: string, cites: Citations): Atom[] {
   let from = 0;
   for (const a of raw) {
     const before = t.slice(from, a.at), { tie, cut, cui } = tieOf(from ? ` ${before}` : before);
-    const head = a.head && out.findLast(o => o.kind === a.kind);
-    out.push({ ...a, tie: head ? head.tie : tie, cui, gap: before.slice(0, Math.max(0, from ? cut - 1 : cut)) });
+    // "gli articoli 2 e 5, comma 1, articolo 7": what is named without a tie goes on with the list.
+    const like = out.findLast(o => o.kind === a.kind), goesOn = a.head || tie === '' && a.kind !== 'act' && a.kind !== 'other' && /^[\s,]*(?:e|ed|nonche')?[\s,]*$/.test(before) && like?.tie === 'the';
+    out.push({ ...a, tie: goesOn && like ? like.tie : tie, cui, gap: before.slice(0, Math.max(0, from ? cut - 1 : cut)) });
     from = a.end;
   }
   return out;
@@ -171,6 +172,9 @@ export function atoms(t: string, cites: Citations): Atom[] {
 const JOINED = /^[\s,;:]*(?:\([^()]*\))?[\s,]*(?:e successive modificazioni[\s,]*)?(?:(?:e|ed|nonche'|ovvero|o)?(?: altresi'| anche)?)[\s,]*$/i;
 
 const HOLDS = /(?:codice|tariffa|testo unico|statuto|ordinamento|regolamento|disposizioni|norme|legge|leggi)(?![\p{L}])[^.;:]*di cui ?$/iu;
+/** "l'articolo 5 e il comma 3 dell'articolo 6" are two places; "l'articolo 5, il comma 3" is one. */
+const apart = (a: Atom, last: Atom, next: Atom | undefined) =>
+  /\b(?:e|ed|nonche')\b/.test(a.gap) || /,/.test(a.gap) && (next?.tie === 'of' || RANK[a.kind as UnitKind] <= RANK[last.kind as UnitKind]);
 /** Join the atoms of a text into places. */
 export function places(t: string, cites: Citations): Place[] {
   interface Chain { units: Atom[]; act?: Atom; own: boolean; stays?: boolean; other?: string; annex?: string; vague?: boolean }
@@ -180,7 +184,7 @@ export function places(t: string, cites: Citations): Place[] {
   let gap = '', about = false;
   const as = atoms(t, cites);
   const named = as.some(a => a.kind === 'article' && a.tie !== 'ref' && a.tie !== 'of');
-  for (const a0 of as) {
+  for (const [n, a0] of as.entries()) {
     let a = a0;
     gap += a.gap;
     // "Le disposizioni di cui all'articolo 14 e all'articolo 16": both are what the sentence is about.
@@ -219,9 +223,9 @@ export function places(t: string, cites: Citations): Place[] {
       if (i >= 0 && !dirty) us.splice(i, 1);
       open.units = us.filter(u => u.kind !== kind);
       if (kind === 'article') for (const c of done) if (!c.units.some(u => u.kind === 'article')) c.units.unshift({ ...a, tie: 'of' });
-    } else if (last && (RANK[kind] <= RANK[last.kind as UnitKind] || same || a.tie === 'the' && last.tie === 'the' && /\b(?:e|ed|nonche')\b|,/.test(a.gap))) {
+    } else if (last && (RANK[kind] <= RANK[last.kind as UnitKind] || same || a.tie === 'the' && last.tie === 'the' && apart(a, last, as[n + 1]))) {
       flush();
-      open = { units: us.filter(u => RANK[u.kind as UnitKind] < RANK[kind] && !(a.tie === 'the' && last.tie === 'the' && u.tie === 'the')), act: open.act, own: false, other: undefined };
+      open = { units: us.filter(u => RANK[u.kind as UnitKind] < RANK[kind] && !(a.tie === 'the' && last.tie === 'the' && u.tie === 'the' && apart(a, last, as[n + 1]))), act: open.act, own: false, other: undefined };
     }
     // "articoli 10, 12, comma 2": the comma belongs to the last article only.
     const top = open.units[open.units.length - 1];

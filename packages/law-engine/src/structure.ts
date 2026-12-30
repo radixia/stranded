@@ -22,14 +22,16 @@ export function labelOf(line: string): { kind: 'comma' | 'letter' | 'number' | '
  * a node; a line without one is an unnumbered comma, or closing text when it
  * follows a list. Works the same on Gazzetta text and on Normattiva text.
  */
-export function buildTree(lines: string[]): Node[] {
+/** `nested`: lines whose letter stands below a number ("2) al comma 1: a) ..."). */
+export function buildTree(lines: string[], nested?: Set<number>): Node[] {
   const top: Node[] = [];
   let stack: Node[] = [];
   let sawNumbered = false;
-  for (const raw of lines) {
+  for (const [i, raw] of lines.entries()) {
     const line = squash(raw);
     if (!line) continue;
-    const l = labelOf(line);
+    let l = labelOf(line);
+    if (l && nested?.has(i)) l = { ...l, kind: 'sub' };
     if (l) {
       if (l.kind === 'comma') sawNumbered = true;
       const n = node(l.kind, l.num, l.label, l.rest);
