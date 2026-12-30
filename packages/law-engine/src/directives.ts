@@ -1,9 +1,10 @@
 import { Citations, type ActRef } from './cite.ts';
-import { clauseDate } from './dates.ts';
-import { LATIN, NUM, type Act, type Article, type Node } from './model.ts';
-import { articleIds } from './novella.ts';
+import { clauseDate, readDate } from './dates.ts';
+import type { Act, Article, Node } from './model.ts';
+import { articleIds, withHeads } from './novella.ts';
+import { places, rank, type Place } from './places.ts';
 import { mask, QRE } from './quotes.ts';
-import { buildTree, labelOf, normNum } from './structure.ts';
+import { buildTree, labelOf } from './structure.ts';
 
 export type UnitKind = 'article' | 'rubric' | 'alinea' | 'comma' | 'letter' | 'number' | 'sub' | 'period';
 /** One step of a location. `num` is a label, or an ordinal "#1", "#-1" (last). */
@@ -29,83 +30,10 @@ export interface Edit {
   op?: Op;
   /** Start date written in the instruction itself. */
   effective?: string;
+  /** The words are changed wherever they stand in the act: the edit holds for each article that has them. */
+  everywhere?: boolean;
   /** Anything the reader was not sure of. A doubt always sends the edit to a person. */
   doubts: string[];
-}
-
-const ORD: Record<string, string> = { primo: '#1', prima: '#1', secondo: '#2', seconda: '#2', terzo: '#3', terza: '#3', quarto: '#4', quinto: '#5', sesto: '#6', settimo: '#7', ottavo: '#8', nono: '#9', decimo: '#10', undicesimo: '#11', dodicesimo: '#12', ultimo: '#-1', ultima: '#-1', penultimo: '#-2' };
-const O = Object.keys(ORD).join('|');
-const L = `[a-z]{1,2}(?:[ -](?:${LATIN}))?(?:\\.\\d+)*`;
-const N1 = `\\d+(?:[ -](?:${LATIN}))?`;
-const SEP = `(?:, nonche' |, | e | ed )(?:(?:il |la |i |le |lo |l'|al |alla |ai |alle |all'))?`;
-const LIST = (x: string) => `${x}(?:${SEP}${x})*`;
-const RANK: Record<UnitKind, number> = { article: 0, rubric: 1, alinea: 1.5, comma: 1, letter: 2, number: 3, sub: 4, period: 5 };
-
-const LOC = new RegExp([
-  `(?<art>articol[oi]|artt?\\.) ?(?<artn>${LIST(NUM)})`,
-  `comm[ai] (?<com>${LIST(NUM)})`,
-  `(?<como>${LIST(`(?:${O})`)}) comm[ai]`,
-  `letter[ae] (?<let>${LIST(`${L}\\)`)})`,
-  `numer[oi] (?<num>${LIST(`${N1}\\)`)})`,
-  `(?<per>${LIST(`(?:${O})`)}) period[oi]`,
-  `(?<ali>alinea)`,
-  `(?<rub>rubrica)`,
-].join('|'), 'gi');
-
-const cut = (s: string) => s.split(new RegExp(SEP)).filter(Boolean);
-const items = (s: string) => cut(s).map(x => normNum(x.trim().replace(/\)$/, ''))).filter(Boolean);
-const ords = (s: string) => cut(s).map(x => ORD[x.trim().toLowerCase()]!);
-
-interface Found { kind: UnitKind; nums: string[]; at: number; end: number }
-/** Words that announce a reference ("di cui al comma 1"), not the place to edit. */
-const REFERS = /(?:di cui|ai sensi|per gli effetti|in attuazione|nel rispetto|previst[aeio]|indicat[aeio]|disciplinat[aeio]|stabilit[aeio]|introdott[aeio]|modificat[aeio]|sostituit[aeio]|inserit[aeio]|come|fermo restando quanto) (?:a|al|allo|alla|all'|ai|agli|alle|dal|dallo|dalla|dall'|dai|dagli|dalle|del|dello|della|dell'|dei|degli|delle|nel|nella|nell')\s*$/i;
-/** "Le disposizioni di cui all'articolo 14 sono abrogate": here the reference is the place. */
-const SUBJECT = /(?:^|[.;:,] )(?:Le|Gli|I|Tutte le|le|gli|i) (?:disposizioni|norme|periodi|parole|commi|previsioni) (?:di cui|previst[aeio]|contenut[aeio]) \S+\s*$/;
-export function locate(t: string): Found[] {
-  const out: Found[] = [];
-  let skipped = -1;
-  for (const m of t.matchAll(LOC)) {
-    const g = m.groups!, at = m.index, end = at + m[0].length, before = t.slice(0, at);
-    const isRef = REFERS.test(before) && !SUBJECT.test(before)
-      || skipped >= 0 && /^,? ?(?:(?:del|della|dell'|dei|e) ?)?$/.test(t.slice(skipped, at)) && !g.artn;
-    if (isRef) { skipped = end; continue; }
-    skipped = -1;
-    if (g.artn) out.push({ kind: 'article', nums: items(g.artn), at, end });
-    else if (g.com) out.push({ kind: 'comma', nums: items(g.com), at, end });
-    else if (g.como) out.push({ kind: 'comma', nums: ords(g.como), at, end });
-    else if (g.let) out.push({ kind: 'letter', nums: items(g.let), at, end });
-    else if (g.num) out.push({ kind: 'number', nums: items(g.num), at, end });
-    else if (g.per) out.push({ kind: 'period', nums: ords(g.per), at, end });
-    else if (g.ali) out.push({ kind: 'alinea', nums: [''], at, end });
-    else if (g.rub) out.push({ kind: 'rubric', nums: [''], at, end });
-  }
-  return out;
-}
-
-/** "articolo 14, commi 2 e 3, e articolo 16, comma 1, lettera a)": one place for each unit named. */
-interface Place { article?: string; path: Step[] }
-function places(t: string): Place[] {
-  const out: Place[] = [];
-  let open: Found[] = [];
-  const flush = () => {
-    if (!open.length) return;
-    const byRank = [...open].sort((a, b) => RANK[a.kind] - RANK[b.kind]);
-    let ps: Place[] = [{ path: [] }];
-    for (const f of byRank) ps = ps.flatMap(p => f.nums.map(num => f.kind === 'article' ? { ...p, article: num } : { ...p, path: [...p.path, { kind: f.kind, num }] }));
-    out.push(...ps);
-  };
-  for (const f of locate(t)) {
-    const last = open[open.length - 1];
-    const parent = /(?:del|dello|della|dell'|dei|degli|delle)\s*$/.test(t.slice(0, f.at));
-    if (last && RANK[f.kind] <= RANK[last.kind] && !(parent && RANK[f.kind] < RANK[last.kind])) {
-      flush();
-      // The new place keeps what stands above it.
-      open = open.filter(o => RANK[o.kind] < RANK[f.kind]);
-    }
-    open.push(f);
-  }
-  flush();
-  return out;
 }
 
 interface Ctx {
@@ -113,222 +41,512 @@ interface Ctx {
   /** "Sono abrogati:" in front of a list applies to each item. */
   repeal?: 'abrogato' | 'soppresso';
   effective?: string;
+  /** The text around gives a start that no date could be read from. */
+  later?: boolean;
+  /** The act is taken from the comma before, which this one does not say. */
+  guess?: boolean;
 }
-const REPEAL_LIST = /(?:sono|e'|è|restano) (abrogat|soppress)[aeio](?: (?:i|le|gli|la|il) seguent[ei][^:]*| altresi'[^:]*)?\s*:?\s*$/i;
 
-const UNIT = `(?:comm[ai]|letter[ae]|numer[oi]|articol[oi]|period[oi]|alinea|rubrica|capovers[oi])`;
-const SOST = `(?:e'|sono|è) sostituit[aeio] (?:dal(?:la|le)?|dai|dagli)(?: seguent[ei])?`;
-const INS = `(?:(?:e'|è|sono) )?(?:inserit|aggiunt)[aeio](?:,? (?:in fine|infine))?`;
-/** A quoted text that opens with a label is a new unit, whatever the verb around it. */
-function asUnit(op: Op): Op {
-  if (op.t !== 'append') return op;
-  const l = labelOf(op.text);
-  return l && l.rest ? { t: 'insertUnit', kind: l.kind, where: 'end', text: op.text } : op;
-}
-const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: di interpunzione)?|period[oi]|numer[oi]|espression[ei]|importo|rubrica)`;
-
-type Rule = [RegExp, (m: RegExpExecArray, q: (i?: string) => string, h: H) => Op | undefined];
-interface H { units(t: string): Step[]; pre: string }
-const rx = (s: string) => new RegExp(s.replaceAll('%Q', QRE), 'i');
-const kindOf = (w: string): UnitKind => /^comm|capov/i.test(w) ? 'comma' : /^lett/i.test(w) ? 'letter' : /^num/i.test(w) ? 'number' : /^art/i.test(w) ? 'article' : 'period';
-
-/** Tried at every position; the earliest match wins, then the first in this list. */
-const RULES: Rule[] = [
-  // words
-  [rx(`(?:le )?parole(?: da)?:? ?%Q,? (?:fino )?a(?:lle parole)?:? ?%Q,?(?: ovunque ricorr[^,]*,)? ${SOST}:? ?%Q`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), to: q(m[2]), text: q(m[3]), every: false })],
-  [rx(`(?:le )?parole(?: da)?:? ?%Q,? (?:fino )?a(?:lle parole)?:? ?%Q,? sono (?:soppresse|abrogate)`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), to: q(m[2]), text: '', every: false })],
-  [rx(`(?:le )?parole(?: da)?:? ?%Q,? (?:e )?(?:sino|fino) alla fine(?: (del periodo|del comma|della lettera|del numero|dell'alinea|dell'articolo))?,? ${SOST}:? ?%Q`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), toEnd: /periodo/.test(m[2] ?? '') ? 'period' : 'unit', text: q(m[3]), every: false })],
-  [rx(`(?:le )?parole(?: da)?:? ?%Q,? (?:e )?(?:sino|fino) alla fine(?: (del periodo|del comma|della lettera|del numero|dell'alinea|dell'articolo))?,? sono soppresse`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), toEnd: /periodo/.test(m[2] ?? '') ? 'period' : 'unit', text: '', every: false })],
-  [rx(`(?:l[ae]|il|i|gli|l')? ?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque|ogni volta|ovunque esse)[^,;:]*,?)?) ${SOST}(?: ${PAR})?:? ?%Q`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), text: q(m[3]), every: !!m[2] })],
-  [rx(`(?:l[ae]|il|i|gli|l')? ?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque)[^,;:]*,?)?) (?:sono|e'|è) (?:soppress|abrogat|eliminat)[aeio]`),
-    (m, q) => ({ t: 'replaceWords', old: q(m[1]), text: '', every: !!m[2] })],
-  [rx(`(dopo|prima del(?:la|le)?|prima di) (?:l[ae] |il )?${PAR}:? ?%Q,?((?:,? ?(?:ovunque|dovunque)[^,;:]*,?)?) ${INS},? (?:l[ae]|il|i) seguent[ei](?: ${PAR})?:? ?%Q`),
-    (m, q) => ({ t: 'insertWords', where: /^dopo/i.test(m[1]!) ? 'after' : 'before', anchor: q(m[2]), text: q(m[4]), every: !!m[3] })],
-  // additions at the end or the start
-  [rx(`(?:(?:e'|è|sono) )?(?:aggiunt|inserit)[aeio],? in fine,? (?:l[ae]|il|i) seguent[ei]:? ?(parol[ae]|period[oi])?:? ?%Q`),
-    (m, q) => ({ t: 'append', what: /^period/i.test(m[1] ?? '') ? 'period' : 'words', text: q(m[2]) })],
-  [rx(`in fine,? (?:(?:e'|è|sono) )?(?:aggiunt|inserit)[aeio],? (?:l[ae]|il|i) seguent[ei]:? ?(parol[ae]|period[oi])?:? ?%Q`),
-    (m, q) => ({ t: 'append', what: /^period/i.test(m[1] ?? '') ? 'period' : 'words', text: q(m[2]) })],
-  [rx(`(?:(?:e'|è|sono) )?(?:aggiunt)[aeio],? (?:l[ae]|il|i) seguent[ei] (parole|period[oi]):? ?%Q`),
-    (m, q) => ({ t: 'append', what: /^period/i.test(m[1]!) ? 'period' : 'words', text: q(m[2]) })],
-  [rx(`(?:(?:e'|è|sono) )?premess[aeio],? (?:l[ae]|il|i) seguent[ei] (parol[ae]|period[oi]):? ?%Q`),
-    (m, q) => ({ t: 'prepend', what: /^period/i.test(m[1]!) ? 'period' : 'words', text: q(m[2]) })],
-  // whole units
-  [rx(`(dopo|prima del(?:la|l')?) ?((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,60}?|(?:${O}) (?:comma|periodo|capoverso))),? ${INS},? (?:l[ae]|il|i|gli) seguent[ei]:? ?(${UNIT})?:? ?%Q`),
-    (m, q, h) => {
-      const u = h.units(m[2]!), a = u[u.length - 1];
-      return a && { t: 'insertUnit', kind: a.kind, anchor: a, where: /^dopo/i.test(m[1]!) ? 'after' : 'before', text: q(m[4]) };
-    }],
-  [rx(`(?:(?:e'|è|sono) )?(?:aggiunt|inserit)[aeio],? (in fine, )?(?:l[ae]|il|i|gli) seguent[ei] (comm[ai]|letter[ae]|numer[oi]|articol[oi]):? ?%Q`),
-    (m, q) => ({ t: 'insertUnit', kind: kindOf(m[2]!), where: 'end', text: q(m[3]) })],
-  [rx(`(?:(?:e'|è|sono) )?premess[aeio],? (?:l[ae]|il|i|gli) seguent[ei] (comm[ai]|letter[ae]|numer[oi]|articol[oi]):? ?%Q`),
-    (m, q) => ({ t: 'insertUnit', kind: kindOf(m[1]!), where: 'start', text: q(m[2]) })],
-  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,80}?|(?:(?:${O})(?:, | e )?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? ${SOST}(?: ${UNIT})?:? ?%Q`),
-    (m, q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'replaceUnit', units: u, text: q(m[2]) } : undefined; }],
-  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,400}?|(?:(?:${O})(?:, | e )?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? (?:e'|sono|è) (abrogat|soppress)[aeio]`),
-    (m, _q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'repealUnit', units: u, how: /^abr/i.test(m[2]!) ? 'abrogato' : 'soppresso' } : undefined; }],
-];
-/** Signs of an instruction in text that no rule consumed. */
-const UNREAD = /\b(?:sostituit|inserit|aggiunt|soppress|premess|spostat|rinumerat|differit)[aeio]\b/i;
-const LOOKS_LIKE_EDIT = /sostituit|inserit|aggiunt|soppress|abrogat|premess|modificazioni|eliminat/i;
-
-const steps = (f: Found[]): Step[] => {
-  if (!f.length) return [];
-  const deep = f.reduce((a, b) => RANK[b.kind] > RANK[a.kind] ? b : a);
-  return deep.nums.map(num => ({ kind: deep.kind, num }));
-};
-
-/** Narrow a context by the location words in a text. Multiple numbers give several contexts. */
-function narrow(ctx: Ctx, t: string, cites: Citations): Ctx[] {
-  const acts = cites.all(t), found = locate(t);
-  // References to other law inside the location ("di cui all'articolo 3 della legge ...") are not the target.
-  const act = acts[0];
-  const keep = { repeal: ctx.repeal, effective: clauseDate(t) ?? ctx.effective };
-  let base: Ctx = act ? { target: { urn: act.urn, annex: act.annex }, path: [], ...keep } : { ...ctx, path: [...ctx.path] };
-  const arts = found.filter(f => f.kind === 'article');
-  if (arts.length) base = { target: base.target, article: undefined, path: [], ...keep };
-  const own = found.filter(f => f.kind !== 'article');
+/** Put what a text names on top of what already holds. */
+function over(c: Ctx, p: Place): Ctx {
+  const out: Ctx = { ...c, path: [...c.path] };
+  if (p.act && !(p.back && c.target)) {
+    if (p.act.urn !== c.target?.urn) { out.article = undefined; out.path = []; }
+    out.target = p.act.urn ? p.act : undefined; out.guess = undefined;
+  }
+  if (p.article !== undefined) { out.article = p.article; out.path = []; }
+  const own = p.anchor && p.anchor.step.kind !== 'article' ? [...p.path, p.anchor.step] : p.path;
   if (own.length) {
-    const top = Math.min(...own.map(f => RANK[f.kind]));
-    base.path = base.path.filter(s => RANK[s.kind] < top);
+    const top = Math.min(...own.map(s => rank(s.kind)));
+    out.path = [...out.path.filter(s => rank(s.kind) < top), ...p.path];
   }
-  let out: Ctx[] = arts.length ? arts[0]!.nums.map(a => ({ ...base, article: a })) : [base];
-  for (const k of ['rubric', 'comma', 'alinea', 'letter', 'number', 'sub', 'period'] as UnitKind[]) {
-    const f = own.find(x => x.kind === k);
-    if (f) out = out.flatMap(c => f.nums.map(num => ({ ...c, path: [...c.path, { kind: k, num }] })));
-  }
+  if (p.anchor?.step.kind === 'article') out.path = [];
   return out;
 }
+
+const AUX = `(?:e'|è|sono|viene|vengono)`;
+/** The verb of an instruction. Without "e'" or "sono" it may only be a participle ("introdotto da"). */
+const VERB = new RegExp(`(?<![\\p{L}'])(?:(?<aux>${AUX}) (?:(?:,? ?(?:altresi'|conseguentemente|rispettivamente|cosi'|inoltre|infine|in fine|alla fine|da ultimo|all'inizio),? )+)?)?(?<stem>sostituit|sostitut|inserit|aggiunt|premess|antepost|soppress|abrogat|eliminat)[aeio](?![\\p{L}])`, 'giu');
+const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: di interpunzione)?|period[oi]|numer[oi]|espression[ei]|import[oi]|sigl[ae]|rubrica|locuzion[ei]|dat[ae]|lemm[ai]|disposizion[ei]|virgol[ae]|congiunzion[ei]|numerazion[ei]|dizion[ei]|valor[ei])`;
+const THE = `(?:(?:il|lo|la|l'|i|gli|le) ?)?`;
+/** One quotation or a row of them: "le parole: A, B e C", "le parole A e la parola B". */
+const ROW = `${QRE}(?:(?:,? (?:e|ed|nonche'|o|ovvero) |, )(?:${THE}${PAR}:? ?)?${QRE})*`.replaceAll('(\\d+)', '\\d+');
+/** The same without a new noun: "e le parole" after a new text opens the next instruction. */
+const TEXTS = `${QRE}(?:(?:,? (?:e|ed) |[, ]+)${QRE})*`.replaceAll('(\\d+)', '\\d+');
+const EVERY = `(?:,? ?(?:ovunque|dovunque|ogni volta|in ogni|in qualunque)[^,;:\u27e6]*,?)`;
+/** The words an instruction is about, at the end of what precedes its verb. */
+const WORDS = new RegExp(`(?<pos>(?<![\\p{L}])(?:dopo|prima(?: di| del(?:la|le|l')?)?|tra|fra) ?)?${THE}(?<par>${PAR})?(?<da>,? ?(?:da(?: ${THE}${PAR})?|dall[ae] parol[ae]))?:? ?(?<row>${ROW})(?:`
+  + `,? ?(?:e )?(?:(?:sino|fino) )?(?:a|ad|al|alla|alle|allo|all')(?: (?:successiv[ae] )?${PAR})?:? ?(?<to>${QRE.replace('(\\d+)', '\\d+')})`
+  + `|,? ?(?<fin>(?:e )?(?:(?:sino|fino) )?(?:alla|a) fine)(?: (?<of>(?:del|dello|della|dell') ?(?:\\p{L}+ )?(?:periodo|comma|lettera|numero|alinea|articolo)))?)?(?<every>${EVERY})?(?<rest>[^\u27e6]*)$`, 'iu');
+const KW = `(?:parol|cifr|espression|segn|sigl|period|comm|letter|numer|articol|capovers|alinea|rubric|punt|cap[oi]|titol|sezion|voc|tabell|allegat|trattin|import|valor|dat[ae])\\p{L}*`;
+/** What follows "sostituito": "dal seguente: Q". */
+const BY = new RegExp(`^,? ?(?:rispettivamente,? ?)?(?:,? ?(?:da|del|della|delle|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?:? ?(?<row>${TEXTS})`, 'iu');
+/** What follows "aggiunto": ", in fine, il seguente periodo: Q". */
+const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultimo|all'inizio))?,? ?(?:anche |altresi',? |rispettivamente,? )?(?:(?:il|lo|la|l'|i|gli|le|un|una) ?)?(?:ulterior[ei] )?(?:seguent[ei])?,? ?(?<kw>${KW})?(?<lab> [^\u27e6;:]{1,60}?)?(?: ?seguent[ei])?,?(?<f2> ?(?:in fine|infine|alla fine),?)?:? ?(?<row>${TEXTS})(?<f3>,? (?:in fine|infine))?`, 'iu');
+const AFTER_VERB = new RegExp(`^,? ?(?:altresi'|inoltre)?,? ?(?:(?:il|lo|la|i|gli|le) |l')`, 'i');
+/** A condition that narrows the instruction: nothing here can apply it. */
+const ONLY_IF = /(?<![\p{L}])(?:limitatamente|ad eccezione|fatt[oaie] salv[oaie]|salvo|tranne|eccetto|nella parte in cui|per la parte|nei limiti)(?![\p{L}])/iu;
+const LOOKS_LIKE_EDIT = /(?<![\p{L}])(?:sostituit|sostitut|inserit|aggiunt|soppress|abrogat|premess|antepost|eliminat|modificat|rinumerat|ridenominat|rinominat)[aeio](?![\p{L}])/iu;
+const ORDERS_TEXT = new RegExp(`(?:seguent[ei]|parol[ae]|period[oi]|comm[ai]|letter[ae]|cifr[ae]|articol[oi]|rubrica|numer[oi]|titolo|sostituit[aeio]|inserit[aeio]|aggiunt[aeio])[^.;\u27e6]{0,40}${QRE}`, 'i');
+const RENUMBERS = /(?:e'|è|sono) (?:conseguentemente )?(?:rinumerat|ridenominat|rinominat)[aeio]/i;
+/** "L'autorizzazione di spesa di cui all'articolo 5 ... e' incrementata": the law changes, its text does not. */
+const EFFECT = /(?:autorizzazion[ei]|indennita'|misur[ae]|valor[ei]|assegn[oi]|compens[oi]|contribut[oi]|contingent[ei]|trattament[oi]|limit[ei]|fond[oi]|dotazion[ei]|stanziament[oi]|risorse|spes[ae]|termin[ei]|import[oi])[^;:]{0,160}?(?:di cui|previst[aeio]|fissat[aeio]|stabilit[aeio]|iscritt[aeio])[^;]*?(?:e'|è|sono) (?:\p{L}+ )?(?:incrementat|rideterminat|ridott|prorogat|differit|rifinanziat|integrat|elevat|fissat)[aeio](?![\p{L}])/iu;
+
+/** The last thing before the verb that an EFFECT is about. */
+function nearest(t: string): string {
+  let s = EFFECT.exec(t)?.[0] ?? t;
+  for (;;) { const m = EFFECT.exec(s.slice(1)); if (!m) return s; s = m[0]; }
+}
+
+/** "a decorrere dalla data di cui al comma 1": a start that no date gives. */
+const LATER = /(?:(?:a decorrere|a partire|con effetto|con decorrenza|decors[iao]|fino al)(?: (?:da|al)[^\s]*| ?dall')|(?<![\p{L}])dalla data (?:di|in cui))[^,;:]*/giu;
+const NOW = /entrata in vigore del(?:la|le)? (?:\p{L}+ )*?present[ei]|data di pubblicazione/iu;
+/** "A decorrere dall'anno 2023" says to what the new text applies, not when it is written. */
+const PERIOD = /(?:da|dal|dall'|dagli|dai) ?(?:\p{L}+ )?(?:ann[oi]|period[oi]|eserciz\p{L}+|mes[ei])(?![\p{L}])/iu;
+const late = (t: string) => [...t.matchAll(LATER)].some(x => (/dalla data (?:di|in cui)/i.test(x[0]) || !readDate(x[0].slice(0, 50))) && !NOW.test(x[0]) && !PERIOD.test(x[0]));
+const unsure = (t: string) => late(t) ? ['decorrenza non determinata'] : [];
+
+const quotesIn = (s: string) => [...s.matchAll(new RegExp(QRE, 'g'))].map(m => m[1]!);
+const kindOf = (w = ''): UnitKind | 'words' | 'block' | undefined => /^(?:comm|capov)/i.test(w) ? 'comma' : /^lett/i.test(w) ? 'letter' : /^(?:num|punt)/i.test(w) ? 'number'
+  : /^art/i.test(w) ? 'article' : /^period/i.test(w) ? 'period' : /^alin/i.test(w) ? 'alinea' : /^rubr/i.test(w) ? 'rubric' : /^(?:cap[oi]|titol|sez)/i.test(w) ? 'block' : w ? 'words' : undefined;
+const BLOCK = /^\s*(?:Capo|Titolo|Sezione|Parte|Libro)\s+[IVXL\d]/i;
+/** The unit a quoted text is, by its own label. */
+function unitOf(text: string): UnitKind | 'block' | undefined {
+  if (BLOCK.test(text)) return 'block';
+  if (articleIds(text).length) return 'article';
+  const l = labelOf(text);
+  return l && l.rest ? l.kind : undefined;
+}
+/** Sentence breaks outside quotes. */
+const sentences = (t: string) => t.split(/(?<=(?<!(?<![\p{L}])(?:n|nn|art|artt|lett|co|c|d|l|lgs|p|r|s|cfr|ss|S\.p|[A-Z]))\.)\s+(?=["(]?[A-ZÈ\u27e6])/u).filter(s => s.trim());
 
 /** Read every edit an act orders. */
 export function readEdits(act: Act): Edit[] {
   const cites = new Citations();
   const out: Edit[] = [];
+  cites.learn(act.title);
   for (const art of act.articles) if (!art.annex) readArticle(art, cites, out);
   return out;
 }
 
+const ALPHA = 'abcdefghilmnopqrstuvz';
+/** "2" then "3" or "2-bis"; "b" then "c" or "b-bis"; "z" then "aa". */
+function follows(prev: string, next: string): boolean {
+  const [p = '', ps] = prev.split('-'), [n = '', ns] = next.split('-');
+  if (p === n) return !!ns && ns !== ps;
+  if (ns) return false;
+  if (/^\d+$/.test(p) && /^\d+$/.test(n)) return +n === +p + 1;
+  if (!/^[a-z]+$/.test(p + n)) return false;
+  const i = ALPHA.indexOf(p[0]!), up = p[0] === 'z' ? ALPHA[0]! : ALPHA[i + 1];
+  return n.length === p.length + (p[0] === 'z' ? 1 : 0) && n[0] === up || n.length === p.length && ({ i: 'j', j: 'k', k: 'l' } as Record<string, string>)[p] === n;
+}
+/**
+ * The Gazzetta text sometimes runs commas and letters together on one line.
+ * A label is taken for one only when it is the next in its own series.
+ */
+export function unglue(lines: string[]): { lines: string[]; nested: Set<number> } {
+  const out: string[] = [], nested = new Set<number>();
+  const last: Record<string, string> = {};
+  // Letters may start again below a number: "b) all'articolo 5: 1) al comma 2: a) ...; b) ...; c) all'articolo 6".
+  const order = ['comma', 'letter', 'number', 'low', 'sub'];
+  let outer = '';
+  const mark = (kind: string, num: string) => { last[kind] = num; for (const k of order.slice(order.indexOf(kind) + 1)) delete last[k]; };
+  const names = (t: string) => /^(?:\S+ ){0,2}(?:all'|l'|gli |agli |nell'|dell')?articol[oi](?![\p{L}])/iu.test(t);
+  /** Which series a letter goes on: the one below a number, or the outer one. */
+  const level = (num: string, rest: string, opened: boolean): 'low' | 'letter' | undefined => {
+    if (num === 'a' && opened && last.number !== undefined) return 'low';
+    const low = last.low !== undefined && follows(last.low, num), up = last.letter !== undefined && follows(last.letter, num);
+    return low && !(up && names(rest) && names(outer)) ? 'low' : up ? 'letter' : undefined;
+  };
+  // "le lettere a),\nb) ed e) sono abrogate": a list of labels broken by a line end.
+  const whole: string[] = [];
+  for (const l of lines) {
+    if (whole.length && /(?:lettere|numeri) (?:[^\s,]+\), )*[^\s,]+\),$/.test(whole[whole.length - 1]!) && /^[^\s,]+\)(?:,| e | ed )/.test(l)) whole[whole.length - 1] += ` ${l}`;
+    else whole.push(l);
+  }
+  let opened = false;
+  for (const line of whole) {
+    let from = 0, low = false;
+    const enter = (kind: string, num: string, rest: string) => { mark(kind, num); low = kind === 'low'; if (kind === 'letter') outer = rest; };
+    const push = (t: string) => { if (low) nested.add(out.length); out.push(t); low = false; };
+    const l0 = labelOf(line);
+    if (l0) enter(l0.kind === 'letter' ? level(l0.num, l0.rest, opened) ?? 'letter' : l0.kind, l0.num, l0.rest);
+    for (const m of line.matchAll(/(?<=[:;.\u27e7]|; e|, e) (?=(?:\d+(?:-\w+)?\.|[a-z]{1,2}(?:-\w+)?\)|\d+(?:-\w+)?\)) ?\S)/g)) {
+      const l = labelOf(line.slice(m.index + 1)); if (!l || !l.rest) continue;
+      const before = line[m.index - 1]!;
+      let kind: string = l.kind, ok: boolean;
+      if (kind === 'letter' && (last.low !== undefined || before === ':' && last.number !== undefined)) {
+        const k = before === '.' ? undefined : level(l.num, l.rest, before === ':');
+        ok = !!k; kind = k ?? kind;
+      } else {
+        const prev = last[kind];
+        ok = kind === 'comma' ? !!prev && /[.\u27e7]/.test(before) && /^["(\u27e6A-ZÈ]/.test(l.rest) && follows(prev, l.num)
+          : before === ':' ? !prev && (l.num === 'a' || l.num === '1') : !!prev && before !== '.' && follows(prev, l.num);
+      }
+      if (!ok) continue;
+      push(line.slice(from, m.index)); from = m.index + 1; enter(kind, l.num, l.rest);
+    }
+    push(line.slice(from));
+    opened = /:\s*$/.test(line);
+  }
+  return { lines: out, nested };
+}
+
+type Words = { old: string; near?: string; pos?: string; to?: string; toEnd?: 'period' | 'unit'; every: boolean };
+
 function readArticle(art: Article, cites: Citations, out: Edit[]) {
   const m = mask(art.raw.join('\n'));
-  const show = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${m.quotes[+i]}»`);
-  const q = (i?: string) => m.quotes[+i!] ?? '';
+  const show = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${m.quotes[+i]}»`).trim();
+  const q = (i: string) => m.quotes[+i] ?? '';
+  /** The place of the comma before, for "al medesimo articolo". */
+  let before: Ctx = { path: [] };
+
+  /** "Modifiche al decreto legislativo ...": the heading names the act, and the text below may not repeat it. */
+  let titled: ActRef | undefined;
+  const heading = (t: string) => {
+    if (!/(?:modific|integrazion|abrogazion|introduzion|inseriment|soppression|sostituzion|novell)/i.test(t)) return;
+    const acts = cites.all(t).filter(a => a.urn && !a.back);
+    if (new Set(acts.map(a => a.urn)).size === 1) titled = { urn: acts[0]!.urn, annex: acts[0]!.annex };
+  };
 
   const visit = (n: Node, ctx: Ctx, path: string) => {
     const here = `${path}${n.label ? ` ${n.label}` : ''}`.trim();
-    cites.learn(n.text);
     let ctxs = [ctx];
+    if (!path && !n.label && !n.kids.length) heading(n.text);
     if (n.kind !== 'rubric') ctxs = clause(n.text, ctx, here, n.kids.length > 0);
+    cites.learn(n.text);
+    const def = new RegExp(`^${QRE}(?::| (?:il|la|lo) )`).exec(n.text); if (def) cites.define(q(def[1]!), n.text);
     for (const c of ctxs) for (const k of n.kids) visit(k, c, here);
+    if (n.tail) { clause(n.tail, { path: [] }, here, false); cites.learn(n.tail); }
+    if (!path && ctxs[0]?.target) before = ctxs[0];
+  };
+
+  const put = (path: string, clause: string, c: Ctx, op: Op | undefined, doubts: string[], article = c.article) => {
+    const d = [...doubts, ...quotesIn(clause).some(i => m.bad.has(+i)) ? ['virgolette non bilanciate'] : []];
+    if (c.later && !c.effective) d.push('decorrenza non determinata');
+    if (c.guess && c.target) d.push('atto dedotto dal comma precedente');
+    if (!c.target) d.push('atto da modificare non identificato');
+    if (!article && op?.t !== 'repealAct') d.push('articolo da modificare non identificato');
+    // "ovunque ricorrano" in a whole act.
+    const everywhere = op?.t === 'replaceWords' && op.every && !article && !c.path.length && !!c.target && d.length === 1;
+    if (everywhere) d.length = 0;
+    const e: Edit = { id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(clause), target: c.target, article,
+      path: c.path, op, effective: c.effective, ...(everywhere ? { everywhere } : {}), doubts: [...new Set(d)] };
+    const key = JSON.stringify([e.clause, e.target, e.article, e.path, e.op]);
+    if (!out.some(x => x.from.path === path && key === JSON.stringify([x.clause, x.target, x.article, x.path, x.op]))) out.push(e);
   };
 
   /** Returns the contexts that the children inherit. */
   const clause = (t: string, ctx: Ctx, path: string, hasKids: boolean): Ctx[] => {
-    let rest = t, cur = [ctx], any = false;
-    for (;;) {
-      let best: { m: RegExpExecArray; op: Op; pre: string } | undefined;
-      for (const [re, make] of RULES) {
-        const x = re.exec(rest);
-        if (!x || (best && x.index >= best.m.index)) continue;
-        const op = make(x, q, { units: s => steps(locate(s)), pre: rest.slice(0, x.index) });
-        if (op) best = { m: x, op: asUnit(op), pre: rest.slice(0, x.index) };
-      }
-      if (!best) break;
-      any = true;
-      const doubts: string[] = m.broken ? ['virgolette non bilanciate'] : [];
-      if (new RegExp(QRE).test(best.pre) || UNREAD.test(best.pre)) doubts.push('parte dell\'istruzione non letta');
-      // The location is what precedes the action, plus what the action itself names.
-      const inner = 'units' in best.op || best.op.t === 'insertUnit' ? best.m[0].replace(new RegExp(QRE, 'g'), '') : '';
-      const next = cur.flatMap(c => narrow(c, best.pre, cites));
-      const seen = new Set<string>(), after: Ctx[] = [];
-      const many = best.op.t === 'repealUnit' ? places(inner) : [];
-      if (new Set(many.map(p => JSON.stringify([p.article, p.path.slice(0, -1)]))).size > 1) {
-        const acts = cites.all(inner);
-        if (acts.length > 1) doubts.push('piu\' atti nella stessa abrogazione');
-        for (const c of next) for (const p of many) {
-          const target = acts[0] ? { urn: acts[0].urn, annex: acts[0].annex } : c.target, article = p.article ?? c.article;
-          const unit: Step = p.path[p.path.length - 1] ?? { kind: 'article', num: article ?? '' };
-          out.push({ id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show((best.pre + best.m[0]).trim()), target, article,
-            path: p.path.slice(0, -1), op: { t: 'repealUnit', units: [unit], how: (best.op as { how: 'abrogato' }).how }, effective: c.effective,
-            doubts: [...doubts, ...(target ? [] : ['atto da modificare non identificato']), ...(article ? [] : ['articolo da modificare non identificato']),
-              ...(/, e \d+-/.test(inner.replace(LOC, '')) ? ['elenco letto solo in parte'] : [])] });
-          after.push({ ...c, target, article });
-        }
-        next.length = 0;
-      }
-      for (const c0 of next) {
-        let c = c0;
-        const op = best.op;
-        if (inner) {
-          const f = locate(inner), a = cites.all(inner)[0];
-          if (a) c = { ...c, target: { urn: a.urn, annex: a.annex }, article: c.article, path: c.path };
-          const opKind = op.t === 'insertUnit' ? op.kind : 'units' in op ? op.units[0]!.kind : 'comma';
-          const outer = f.filter(x => RANK[x.kind] < RANK[opKind]);
-          for (const o of outer) c = o.kind === 'article' ? { ...c, article: o.nums[0], path: [] }
-            : { ...c, path: [...c.path.filter(s => RANK[s.kind] < RANK[o.kind]), { kind: o.kind, num: o.nums[0]! }] };
-          c = { ...c, path: c.path.filter(s => RANK[s.kind] < RANK[opKind]) };
-        }
-        let units = 'units' in op && op.units[0]!.kind === 'article' ? op.units : undefined;
-        if (op.t === 'append' && op.what === 'period') c = { ...c, path: c.path.filter(x => x.kind !== 'period') };
-        after.push(c);
-        const fresh = units && op.t === 'replaceUnit' || op.t === 'insertUnit' && op.kind === 'article'
-          ? articleIds((op as { text: string }).text) : [];
-        // Whole articles: one edit for each article printed in the quoted text.
-        const arts: { num: string; op: Op }[] = fresh.map(num => ({ num, op: op.t === 'replaceUnit' && units?.some(u => u.num === num)
-          ? { ...op, units: [{ kind: 'article', num }] } : { t: 'insertUnit', kind: 'article', where: 'after', text: (op as { text: string }).text } }));
-        for (const u of units ?? []) if (!fresh.includes(u.num)) arts.push({ num: u.num, op: { ...op, units: [u] } as Op });
-        if (!arts.length && op.t === 'insertUnit' && op.kind === 'article') doubts.push('articoli nuovi non leggibili');
-        for (const u of arts.length ? arts : [undefined]) {
-          const article = u ? u.num : c.article;
-          const o: Op = u ? u.op : op;
-          const d = [...doubts];
-          if (!c.target) d.push('atto da modificare non identificato');
-          if (!article) d.push('articolo da modificare non identificato');
-          const e: Edit = {
-            id: `${art.id}:${out.length + 1}`, from: { article: art.id, path },
-            clause: show((best.pre + best.m[0]).trim()), target: c.target, article, path: c.path, op: o, effective: c.effective, doubts: d,
-          };
-          const key = JSON.stringify([e.target, e.article, e.path, e.op]);
-          if (!seen.has(key)) { seen.add(key); out.push(e); }
-        }
-      }
-      cur = after;
-      rest = rest.slice(best.m.index + best.m[0].length);
-    }
-    const whole = /(?:e'|è|sono) abrogat[aeio]/i.test(rest) || ctx.repeal;
-    if (!any && !hasKids && whole && !locate(rest).length) {
-      const acts = cites.all(rest.split(/ (?:di cui|come|recante|fatt[oa] salv|ad eccezione|salvo|tranne)/i)[0]!);
-      if (acts.length) {
-        for (const a of acts) out.push({ id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(rest.trim()),
-          target: { urn: a.urn, annex: a.annex }, path: [], op: { t: 'repealAct' }, effective: clauseDate(rest) ?? ctx.effective,
-          doubts: /eccezione|salvo|tranne|salv[ei] /i.test(rest) ? ['abrogazione con eccezioni'] : [] });
-        return cur;
-      }
-    }
-    if (!any && !hasKids && ctx.repeal) {
-      const u = steps(locate(rest)), kind = u[0]?.kind;
-      for (const c of narrow(ctx, rest, cites)) for (const x of kind === 'article' ? u.filter(s => s.num === c.article) : u.slice(0, 1)) {
-        const op: Op = { t: 'repealUnit', units: kind === 'article' ? [x] : u, how: ctx.repeal };
-        if (kind !== 'article' && out.some(e => e.clause === show(rest.trim()) && e.article === c.article)) continue;
-        out.push({ id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(rest.trim()), target: c.target,
-          article: c.article, path: kind === 'article' ? [] : c.path.filter(s => RANK[s.kind] < RANK[kind!]), op, effective: c.effective,
-          doubts: [...(c.target ? [] : ['atto da modificare non identificato']), ...(c.article ? [] : ['articolo da modificare non identificato'])] });
-      }
-      return cur;
-    }
-    const quoted = new RegExp(QRE).test(rest);
-    if (LOOKS_LIKE_EDIT.test(rest) && quoted && !(hasKids && !any)) {
-      out.push({ id: `${art.id}:${out.length + 1}`, from: { article: art.id, path }, clause: show(rest.trim()),
-        target: cur[0]!.target, article: cur[0]!.article, path: cur[0]!.path, doubts: ['istruzione non compresa'] });
-    }
-    if (!hasKids) return cur;
-    const rep = REPEAL_LIST.exec(rest)?.[1];
-    return cur.flatMap(c => narrow(rep ? { ...c, repeal: /^abr/i.test(rep) ? 'abrogato' : 'soppresso' } : c, any ? '' : rest, cites));
+    let cur = [ctx];
+    const parts = sentences(t);
+    parts.forEach((s, i) => { cur = sentence(s, cur, path, hasKids && i === parts.length - 1); });
+    return cur;
   };
 
-  for (const n of buildTree(m.text.split('\n'))) visit(n, { path: [] }, '');
+  /** What a text names, on top of each context. */
+  const at = (cur: Ctx[], text: string): { c: Ctx; p: Place }[] => {
+    let ps = places(text, cites);
+    // A place in a foreign act, next to real ones, is a reference.
+    if (ps.some(p => p.act?.urn !== '')) ps = ps.filter(p => p.act?.urn !== '');
+    if (!ps.length || ps.every(p => !p.act)) {
+      // "Le norme stabilite dal decreto X si applicano con le seguenti modificazioni:"
+      const acts = /modific/i.test(text) && cur.every(c => !c.target) ? cites.all(text).filter(a => a.urn) : [];
+      const only = new Set(acts.map(a => a.urn)).size === 1 ? { urn: acts[0]!.urn, annex: acts[0]!.annex } : undefined;
+      ps = (ps.length ? ps : [{ path: [] }]).map(p => only ? { ...p, act: only } : p);
+    }
+    const effective = clauseDate(text);
+    const same = /(?:medesim|stess|predett|citat)[oa] (articolo|comma)(?! \d)/i.exec(text);
+    const res: { c: Ctx; p: Place }[] = [];
+    for (const c0 of cur) for (const p of ps) {
+      let base = c0;
+      if (!base.target && !p.act && (same || !base.article && p.article && before.target && /(?:medesim|stess|predett|citat)[oa] (?:decreto|legge|codice|testo unico)/i.test(text)))
+        base = { ...base, target: before.target, article: base.article ?? before.article, path: same?.[1] === 'comma' ? before.path : [] };
+      // "di cui all'articolo 2 del decreto-legge ..., al comma 3 del medesimo articolo 2"
+      if (!base.target && !p.act && p.article) {
+        const again = new RegExp(`(?:medesim|stess|predett|citat)[oa] articolo ${p.article}(?![\\d-])`, 'i').exec(text);
+        const a = again && cites.all(text.slice(0, again.index)).find(x => x.urn && new RegExp(`articol[oi] ${p.article}(?:,[^;]*)?,? del(?:la|l'|lo)? ?$`, 'i').test(text.slice(0, x.at)));
+        if (a) base = { ...base, target: { urn: a.urn, annex: a.annex } };
+      }
+      const c = over(base, p);
+      if (!c.target && !p.act && p.article && titled) c.target = titled;
+      else if (!c.target && !p.act && p.article && before.target) { c.target = before.target; c.guess = true; }
+      if (effective) c.effective = effective;
+      if (!res.some(x => JSON.stringify([x.c, x.p.the, x.p.anchor]) === JSON.stringify([c, p.the, p.anchor]))) res.push({ c, p });
+    }
+    return res;
+  };
+
+  const sentence = (s: string, ctxs: Ctx[], path: string, hasKids: boolean): Ctx[] => {
+    let cur = ctxs, from = 0, any = false;
+    const verbs = [...s.matchAll(VERB)];
+    let stem = '';
+    for (let i = 0; i < verbs.length; i++) {
+      const v = verbs[i]!;
+      if (v.index < from) continue;
+      const next = verbs.slice(i + 1).find(x => x.groups!.aux)?.index ?? s.length;
+      const r = order(s.slice(from, v.index), v, s.slice(v.index + v[0].length), s.slice(v.index + v[0].length, next), cur, path, hasKids);
+      if (!r) continue;
+      any = true; from = v.index + v[0].length + r.used; cur = r.next; stem = v.groups!.stem!;
+      // "... e dopo le parole: A le seguenti: B": the verb is not said again.
+      for (;;) {
+        const rest = s.slice(from), g = /^,? ?(?:e|ed|nonche')? ?(?=dopo |prima )[^\u27e6;]*\u27e6\d+\u27e7,? (?=(?:la|le|il|i) seguent)/i.exec(rest);
+        if (!g || !/^(?:inser|agg)/.test(stem)) break;
+        const w = new RegExp(VERB.source, 'iu').exec(`sono ${stem}e`);
+        const again = order(g[0], w!, ` ${rest.slice(g[0].length)}`, ` ${rest.slice(g[0].length)}`, cur, path, hasKids);
+        if (!again) break;
+        from += g[0].length + again.used - 1; cur = again.next;
+      }
+    }
+    const rest = s.slice(from);
+    if (!any && !hasKids && ctxs[0]!.repeal) { const r = repealed(rest, '', ctxs, path, ctxs[0]!.repeal, true); if (r) return r; }
+    const quoted = ORDERS_TEXT.test(rest);
+    if ((LOOKS_LIKE_EDIT.test(rest) && quoted || RENUMBERS.test(rest) || !any && EFFECT.test(rest)) && !(hasKids && !any)) {
+      const why = quoted ? 'istruzione non compresa' : RENUMBERS.test(rest) ? 'rinumerazione non eseguita' : 'importo o termine cambiato senza modificare il testo';
+      // "In attuazione dell'articolo 2, il fondo di cui all'articolo 5 e' incrementato": only what stands with the verb.
+      const near = quoted || RENUMBERS.test(rest) ? rest : nearest(rest);
+      const where = quoted || RENUMBERS.test(rest) ? at(cur, rest) : at([{ path: [] }], near.replace(/di cui (?=al)|previst[aeio] (?=dal)/g, '').replace(/(?<![\p{L}])dal(?=l|(?: ))/gu, 'al'));
+      const told = new Set<string>();
+      for (const { c } of where) if (!told.has(JSON.stringify([c.target, c.article])) && told.add(JSON.stringify([c.target, c.article])) && (quoted || c.target && c.article)) put(path, rest, c, undefined, [why]);
+    }
+    if (!hasKids) return cur;
+    const since = readDate(/(?:abrogat|soppress)[aeio] (?:a decorrere |a partire |con effetto |con decorrenza )?dal(?:l')? ?[^,;:]{0,25}/i.exec(rest)?.[0] ?? '');
+    const more = { ...(late(rest) ? { later: true } : {}), ...(since ? { effective: since } : {}) };
+    const rep = /(?:sono|e'|è|restano|(?:dalla|dal|decorrere)[^:]*) (?:altresi' |inoltre )?(abrogat|soppress)[aeio](?:[^:\u27e6]*)?:?\s*$/i.exec(rest)?.[1];
+    return at(cur, rest).map(({ c }) => ({ ...c, ...more, ...(rep ? { repeal: /^abr/i.test(rep) ? 'abrogato' as const : 'soppresso' as const } : {}) }));
+  };
+
+  /** One verb with what stands around it. Undefined when it orders nothing. */
+  function order(left: string, v: RegExpExecArray | RegExpMatchArray, right: string, near: string, cur: Ctx[], path: string, hasKids: boolean): { used: number; next: Ctx[] } | undefined {
+    const stem = v.groups!.stem!.toLowerCase(), done = (used: number, next: Ctx[]) => ({ used, next: next.length ? next : cur });
+    const drop = /^(?:sopp|elim|abr)/.test(stem);
+    const doubts: string[] = [];
+    if (ONLY_IF.test(left.replace(/(?:^|[,;] )(?:fermo|salvo)[^,]*,/gi, ''))) doubts.push('istruzione con eccezioni o condizioni');
+    doubts.push(...unsure(left));
+
+    // The words before the verb, if it is about words.
+    left = left.replace(TITLE, '$1');
+    let w = WORDS.exec(left);
+    // "l'articolo 5 «Congedi», le parole: «A»": the first quotation is a name, not words to look for.
+    if (w && !w.groups!.par && !w.groups!.pos && !w.groups!.da) w = WORDS.exec(left.slice(0, w.index) + left.slice(w.index).replace(new RegExp(`${QRE}(?=,? (?:e )?${THE}${PAR}:? ?${QRE})`), '')) ?? w;
+    const g = w?.groups;
+    // "al capo IV, «Congedo»": a quotation that only gives a name.
+    const name = !!g && !g.par && !g.pos && !g.da;
+    let words: Words[] = [], loc = left;
+    if (w && g && !name) {
+      loc = `${left.slice(0, w.index)} ${g.every ?? ''} ${g.rest}`.replace(/\s+/g, ' ');
+      const every = !!g.every || EVERY_AFTER.test(loc);
+      const to = g.to ? q(quotesIn(g.to)[0]!) : undefined, toEnd = g.fin ? (/periodo/i.test(g.of ?? '') ? 'period' as const : 'unit' as const) : undefined;
+      if (g.fin && g.of) loc += ` ${/^(?:del|dello|della|dell') ?(?:periodo|comma|lettera|numero|alinea|articolo)$/i.test(g.of) ? '' : g.of}`;
+      let row = quotesIn(g.row!), near: string | undefined;
+      // "dopo la parola: A, le parole: B sono soppresse"
+      if (/^dopo/i.test(g.pos ?? '') && row.length === 2 && !/^(?:ins|agg|pre|ant)/.test(stem)) near = q(row.shift()!);
+      words = row.map((x, i) => ({ old: q(x), pos: near === undefined ? g.pos?.trim().toLowerCase() : undefined, near, every, ...(i === row.length - 1 ? { to, toEnd } : {}) }));
+      // "dopo le parole: A, le parole: B sono soppresse"
+      const by = new RegExp(`(?:^|[ ,])dopo ${THE}${PAR}:? ?(${QRE}),? ?$`, 'i').exec(left.slice(0, w.index));
+      if (by && !words[0]!.pos) { words = words.map(x => ({ ...x, near: q(by[2]!) })); loc = `${left.slice(0, by.index)} ${g.rest}`; }
+    }
+    loc = loc.replace(NAME, '$1');
+    if (new RegExp(QRE).test(loc) || LOOKS_LIKE_EDIT.test(loc.replace(REFERENCE, ''))) doubts.push('parte dell\'istruzione non letta');
+    const clean = (x: string) => x.replace(new RegExp(QRE, 'g'), ' ');
+
+    if (/^sost/.test(stem)) {
+      const b = BY.exec(right); if (!b) return undefined;
+      const texts = quotesIn(b.groups!.row!).map(q), full = left + v[0] + b[0];
+      if (words.length && !words[0]!.pos) {
+        if (texts.length > 1 && texts.length !== words.length) doubts.push('piu\' testi nuovi per le stesse parole');
+        const where = at(cur, clean(loc));
+        for (const { c, p } of where) words.forEach((x, i) => put(path, full, c, swap(x, texts.length === 1 ? texts[0]! : texts[i] ?? texts.join(' ')), [...doubts, ...outside(p)]));
+        return done(b[0].length, where.map(x => x.c));
+      }
+      if (words.length) doubts.push('parte dell\'istruzione non letta');
+      const where = at(cur, clean(loc)), text = texts.join('\n');
+      // A name for the whole act, a chapter or an annex.
+      return units(where, 'replace', text, doubts, full, path, b[0].length, loc);
+    }
+
+    if (drop) {
+      const how = /^abr/.test(stem) ? 'abrogato' as const : 'soppresso' as const;
+      const post = new RegExp(`^,? ?(?:altresi',? )?${THE}(?:seguent[ei] )?${PAR}(?: seguent[ei])?:? ?(?<row>${ROW})(?!,? (?:${AUX}|sono) )(?<every>${EVERY})?`, 'i').exec(right)
+        ?? new RegExp(`^,? ?(?:altresi',? )?(?:le|la) seguent[ei]:? ?(?<row>${ROW})(?!,? (?:${AUX}|sono) )(?<every>${EVERY})?`, 'i').exec(right);
+      if (post || words.length && !words[0]!.pos) {
+        if (post) {
+          const anchor = words.length && words[0]!.pos === 'dopo' ? words[0]!.old : undefined;
+          if (words.length && !anchor) doubts.push('parte dell\'istruzione non letta');
+          words = quotesIn(post.groups!.row!).map(x => ({ old: q(x), every: !!post.groups!.every, near: anchor }));
+        }
+        const used = post ? post[0].length : 0, where = at(cur, clean(loc));
+        for (const { c, p } of where) for (const x of words) put(path, left + v[0] + right.slice(0, used), c, swap(x, ''), [...doubts, ...outside(p)]);
+        return done(used, where.map(x => x.c));
+      }
+      if (!v.groups!.aux) return undefined;
+      const stop = /[;:\u27e6]|\.(?=\s+["(]?[A-ZÈ]|\s*$)/.exec(near)?.index ?? near.length;
+      const after = AFTER_VERB.test(near) || /^,? (?:dal|a decorrere)[^;\u27e6]{0,90}?,? (?:il|lo|la|i|gli|le|l') ?/i.test(near) && !/\bgia' /.test(near.slice(0, 20)) ? near.slice(0, stop).replace(/,? (?:e|ed|nonche')\s*$/, '') : '';
+      if (!after && /^[^.;]*:\s*$/.test(near) && hasKids) return undefined;
+      if (ONLY_IF.test(after || near.slice(0, stop))) doubts.push('istruzione con eccezioni o condizioni');
+      const tail = near.slice(0, stop), since = readDate(/^,? ?(?:a decorrere |a partire |con effetto |con decorrenza )?dal(?:l')? ?[^,;]{0,25}/i.exec(tail)?.[0] ?? '');
+      if (!since) doubts.push(...unsure(tail));
+      if (since) cur = cur.map(c => ({ ...c, effective: since }));
+      const next = repealed(left, after, cur, path, how, false, v[0], doubts);
+      if (!next && how === 'abrogato' && !REFERENCE_ONLY.test(left) && cites.all(after || left).some(a => a.urn && !a.back)) {
+        const text = after || left;
+        for (const { c } of at(cur, clean(text)).slice(0, 5)) put(path, `${left}${v[0]}${after}`, c, undefined, [...doubts, 'abrogazione non compresa']);
+        return done(after.length, cur);
+      }
+      return next && done(after.length, next);
+    }
+
+    // inserito, aggiunto, premesso
+    const n = NEW.exec(right); if (!n) return undefined;
+    const ng = n.groups!, texts = quotesIn(ng.row!).map(q), full = left + v[0] + n[0];
+    if (!v.groups!.aux && !ng.f1 && !/seguent/i.test(n[0]) && !words.length) return undefined;
+    const end = /fin|ultimo|calce/i.test(`${ng.f1 ?? ''}${ng.f2 ?? ''}${ng.f3 ?? ''}${/fin|ultimo/i.exec(v[0]) ?? ''}`) || /(?:in|alla) fine,?\s*$/i.test(loc) || /(?:^|[ ,])(?:in|alla) fine[, ]/i.test(loc);
+    const start = /inizio/i.test(`${ng.f1 ?? ''}${v[0]}${loc}`) || /^(?:prem|ante)/.test(stem);
+    let said = kindOf(ng.kw);
+    const text = texts.join('\n'), own = unitOf(text);
+    if (words.length) {
+      const x = words[words.length - 1]!, where = at(cur, clean(loc));
+      if (!x.pos) doubts.push('parte dell\'istruzione non letta');
+      if (texts.length > 1) doubts.push('piu\' testi nuovi per le stesse parole');
+      const between = /^(?:tra|fra)/.test(x.pos ?? '') && words.length === 2;
+      if (/^(?:tra|fra)/.test(x.pos ?? '') && !between || words.length > 1 && !between && !x.every && words.length !== texts.length) doubts.push('piu\' punti di inserimento');
+      const asPeriod = said === 'period';
+      for (const { c, p } of where) for (const y of between ? [x] : words) put(path, full, c, between
+        ? { t: 'replaceWords', old: `${words[0]!.old} ${x.old}`, text: `${words[0]!.old} ${text} ${x.old}`, every: false }
+        : { t: 'insertWords', where: /^prima/.test(y.pos ?? '') ? 'before' : 'after', anchor: y.old, text, every: y.every }, [...doubts, ...outside(p), ...(asPeriod && !/[.]$/.test(y.old) ? ['periodo inserito dopo parole'] : [])]);
+      return done(n[0].length, where.map(z => z.c));
+    }
+    const where = at(cur, clean(loc)), anchored = where.some(x => x.p.anchor);
+    if (own && own !== 'block' && (!said || said === 'words' && !/parol/i.test(ng.kw ?? '') || said === 'number' || said === 'letter')) said = own;
+    if (own === 'block' || said === 'block') said = 'block';
+    if (said === 'article' || said === 'block' || (!said || said === 'comma' && !ng.kw) && where.some(x => x.p.anchor?.step.kind === 'article'))
+      return units(where, 'insert', text, doubts, full, path, n[0].length, loc);
+    const res: Ctx[] = [];
+    for (const { c, p } of where) {
+      const d = [...doubts, ...outside(p)], a = p.anchor;
+      res.push(c);
+      if (a) {
+        const kind = a.step.kind;
+        if (said && said !== kind && !(rank(kind) >= 3 && rank(said as UnitKind) === rank(kind))) d.push('il testo nuovo non e\' dello stesso tipo dell\'unita\' che lo precede');
+        put(path, full, c, { t: 'insertUnit', kind, anchor: a.step, where: start ? 'before' : a.where, text }, d);
+        continue;
+      }
+      const deep = c.path[c.path.length - 1];
+      // "al primo comma e' premesso il seguente: «...»": a comma before that comma.
+      if (!said && deep?.kind === 'comma' && /^(?:prem|ante)/.test(stem) && /[.]$/.test(text)) said = 'comma';
+      if (!said) {
+        if (anchored || !deep && !own) d.push('tipo di testo da inserire non indicato');
+        said = 'words';
+      }
+      if (said === 'words' || said === 'period' || said === 'alinea' || said === 'rubric') {
+        if (!end && !start && !stem.startsWith('agg')) d.push('punto di inserimento non indicato');
+        const inP = said === 'period' && deep?.kind === 'period';
+        put(path, full, inP ? { ...c, path: c.path.slice(0, -1) } : c, inP ? { t: 'insertUnit', kind: 'period', anchor: deep, where: start ? 'before' : 'after', text }
+          : { t: start ? 'prepend' : 'append', what: said === 'period' ? 'period' : 'words', text }, d);
+        continue;
+      }
+      const kind = said as UnitKind;
+      // "al comma 2 e' premesso il seguente: 01. ...": the place named is itself the anchor.
+      if (deep && rank(deep.kind) === rank(kind)) { put(path, full, { ...c, path: c.path.slice(0, -1) }, { t: 'insertUnit', kind, anchor: deep, where: start ? 'before' : 'after', text }, d); continue; }
+      const host = { ...c, path: c.path.filter(x => rank(x.kind) < rank(kind)) };
+      if (host.path.length < c.path.length) d.push('punto di inserimento non indicato');
+      const l = labelOf(text), base = !end && !start && l ? /^(.+)-bis$/.exec(l.num)?.[1] : undefined;
+      put(path, full, host, base ? { t: 'insertUnit', kind, anchor: { kind, num: base }, where: 'after', text } : { t: 'insertUnit', kind, where: start ? 'start' : 'end', text }, d);
+    }
+    return done(n[0].length, res);
+  }
+
+  function swap(x: Words, text: string): Op {
+    // "A" printed right before "B": both are found together, so B is the right one.
+    if (x.near !== undefined && x.to === undefined && !x.toEnd) return { t: 'replaceWords', old: `${x.near}${/^[,;:.)]/.test(x.old) ? '' : ' '}${x.old}`, text: `${x.near} ${text}`.trim(), every: false };
+    return { t: 'replaceWords', old: x.old, ...(x.to !== undefined ? { to: x.to } : {}), ...(x.toEnd ? { toEnd: x.toEnd } : {}), text, every: x.every };
+  }
+  /** Annexes, tables and the like stand outside the tree of articles. */
+  function outside(p: Place): string[] { return [...(p.other ? [`parte dell'atto non gestita: ${p.other}`] : []), ...(p.vague ? ['elenco di unita\' ambiguo'] : [])]; }
+
+  /** Whole units replaced or added: articles one by one, the rest under their parent. */
+  function units(where: { c: Ctx; p: Place }[], how: 'replace' | 'insert', raw: string, doubts: string[], full: string, path: string, used: number, loc: string): { used: number; next: Ctx[] } | undefined {
+    const next: Ctx[] = [], text = withHeads(raw, how === 'insert' && !BLOCK.test(raw)), ids = articleIds(text), acts = [...new Set(where.map(x => x.c.target?.urn))];
+    const deep = (x: { c: Ctx; p: Place }): Step | undefined => x.p.path[x.p.path.length - 1] ?? (x.p.article !== undefined ? { kind: 'article', num: x.p.article } : undefined);
+    const block = where.find(x => x.p.other && !x.p.path.length && x.p.article === undefined);
+    if (how === 'insert' || block || where.every(x => deep(x)?.kind === 'article')) {
+      const c0 = { ...where[0]!.c, path: [] }, named = how === 'replace' ? where.map(x => x.p.article).filter(x => x !== undefined) : [];
+      const isBlock = !!block && /^(?:cap|tit|sez|part|libr)/i.test(block.p.other!) || BLOCK.test(raw);
+      if (!ids.length) {
+        if (how === 'replace' && !named.length && !block) return undefined;
+        for (const x of where) put(path, full, { ...x.c, path: [] }, undefined, [...doubts, ...(block ? outside(block.p) : ['articoli nuovi non leggibili'])], how === 'insert' ? undefined : x.c.article);
+        return { used, next: where.map(x => x.c) };
+      }
+      const d = [...doubts, ...(acts.length > 1 ? ['piu\' atti nella stessa istruzione'] : []), ...(block && !isBlock ? outside(block.p) : [])];
+      const free = how === 'replace' && named.length === ids.length && named.length === 1;
+      for (const id of ids) {
+        const old = named.includes(id);
+        if (free && !old) d.push('il testo nuovo ha un numero di articolo diverso');
+        put(path, full, c0, how === 'replace' ? { t: 'replaceUnit', units: [{ kind: 'article', num: id }], text } : { t: 'insertUnit', kind: 'article', where: 'after', text }, d, id);
+        next.push({ ...c0, article: id });
+      }
+      // Articles that lose their text, by name or because their whole chapter is replaced.
+      for (const id of named) if (!ids.includes(id)) put(path, full, c0, undefined, [...d, 'articolo sostituito senza un testo nuovo'], id);
+      if (how === 'replace' && (isBlock || where.some(x => x.p.run))) put(path, full, c0, undefined, [...d, 'altri articoli dello stesso gruppo possono perdere il loro testo'], undefined);
+      return { used, next };
+    }
+    const groups = new Map<string, { c: Ctx; units: Step[]; d: string[] }>();
+    for (const x of where) {
+      const u = x.c.path[x.c.path.length - 1];
+      if (!u || !x.p.path.length) return undefined;
+      const c = { ...x.c, path: x.c.path.slice(0, -1) }, k = JSON.stringify([c.target, c.article, c.path, u.kind]);
+      const g = groups.get(k) ?? { c, units: [], d: [...outside(x.p), ...(x.p.run ? ['intervallo: unita\' intermedie da controllare'] : [])] };
+      g.units.push(u); groups.set(k, g); next.push(c);
+    }
+    if (groups.size > 1 && new Set([...groups.values()].map(g => g.units.map(u => u.kind + u.num).join())).size > 1) doubts.push('un solo testo per piu\' unita\'');
+    if (/capovers/i.test(loc)) doubts.push('capoverso: numero del comma da controllare');
+    for (const g of groups.values()) put(path, full, g.c, { t: 'replaceUnit', units: g.units, text: raw }, [...doubts, ...g.d]);
+    return { used, next };
+  }
+
+  /** Units, articles or whole acts repealed. `after`: what is named after the verb. */
+  function repealed(left: string, after: string, cur: Ctx[], path: string, how: 'abrogato' | 'soppresso', listed: boolean, verb = '', doubts: string[] = []): Ctx[] | undefined {
+    // "il decreto ..., recante attuazione della direttiva ...": the title of an act names no place.
+    const first = listed ? cites.all(left)[0] : undefined;
+    const bare = first && /^\s*(?:il|la|lo|l'|i|gli|le)? ?$/i.test(left.slice(0, first.at)) ? left.replace(/,? (?:recante|concernente|relativ[oa] a|in materia di)(?![\p{L}]).*$/isu, (x, i: number) => i >= first.end ? '' : x) : left;
+    const text = after ? `${left} | ${after.trim()}` : bare, full = `${left}${verb}${after}`;
+    const where = at(cur, text), told = where.filter(x => after || listed || x.p.the || x.p.path.length || x.p.article !== undefined || x.p.act);
+    if (listed && ONLY_IF.test(left)) doubts = [...doubts, 'istruzione con eccezioni o condizioni'];
+    // Prose such as "i termini sono soppressi", or an act that cannot be found.
+    const sure = told.filter(x => x.p.the || x.p.whole || x.p.held || listed);
+    const pick = sure.length ? sure : told.filter(x => x.p.path.length || x.p.article !== undefined);
+    if (!pick.length && told.some(x => x.p.act) || listed && !where.some(x => x.p.path.length || x.p.article !== undefined)) {
+      const acts = cites.all((after || left).split(/ (?:di cui|come|recante|convertit[oa]|fatt[oa] salv|ad eccezione|salvo|tranne)(?![\p{L}])/iu)[0]!).filter(a => a.urn && !a.back);
+      if (!acts.length || where.some(x => x.p.other)) { if (listed) put(path, full, { ...cur[0]!, target: undefined, article: undefined, path: [] }, undefined, [...doubts, ...where.flatMap(x => outside(x.p))]); return listed ? cur : undefined; }
+      const effective = clauseDate(text) ?? cur[0]!.effective;
+      for (const a of acts) put(path, full, { target: { urn: a.urn, annex: a.annex }, path: [], effective }, { t: 'repealAct' }, doubts);
+      return cur;
+    }
+    if (!pick.length) return undefined;
+    const groups = new Map<string, { c: Ctx; units: Step[]; d: string[] }>(), next: Ctx[] = [];
+    for (const { c, p } of pick) {
+      const own = p.path[p.path.length - 1], u = own ?? (p.article !== undefined ? { kind: 'article' as const, num: p.article } : undefined);
+      if (!u) {
+        if (p.act?.urn) put(path, full, { target: p.act, path: [], effective: c.effective }, { t: 'repealAct' }, doubts);
+        continue;
+      }
+      const host = own ? { ...c, path: c.path.slice(0, -1) } : c;
+      const k = JSON.stringify([host.target, u.kind === 'article' ? u.num : host.article, host.path, u.kind]);
+      const g = groups.get(k) ?? { c: host, units: [], d: [...outside(p), ...(p.run ? ['intervallo: unita\' intermedie da controllare'] : []), ...(p.the || listed ? [] : ['parte dell\'istruzione non letta'])] };
+      if (!g.units.some(x => x.num === u.num)) g.units.push(u);
+      groups.set(k, g); next.push(host);
+    }
+    for (const g of groups.values()) put(path, full, g.c, { t: 'repealUnit', units: g.units, how }, [...doubts, ...g.d], g.units[0]!.kind === 'article' ? g.units[0]!.num : g.c.article);
+    return next.length ? next : cur;
+  }
+
+  const flat = unglue(m.text.split('\n'));
+  for (const n of buildTree(flat.lines, flat.nested)) visit(n, { path: [] }, '');
 }
+/** Participles that describe a text, and order nothing: "come sostituito dall'articolo 3". */
+const REFERENCE = /(?:come |gia' |da ultimo |(?<!(?:e'|è|sono) ))(?:sostituit|modificat|inserit|introdott|aggiunt|abrogat|soppress|premess|eliminat)[aeio](?: e [\p{L}]+)?/giu;
+/** Quoted titles: "recante «Testo unico ...»", "di seguito «Codice»". */
+const TITLE = new RegExp(`((?:recante|concernente|intitolat[oa]|denominat[oa]|rubricat[oa]|di seguito)(?: (?:il|lo|la|l'|i|gli|le))?:?) ?${QRE.replace('(\\d+)', '\\d+')}`, 'giu');
+const REFERENCE_ONLY = /(?:se|qualora|ove|quando|finche') [^,;]*$/i;
+const NAME = new RegExp(`((?:capo|titolo|sezione|parte|libro|allegato|tabella) \\S+?),? (?:recante |denominat[oa] |rubricat[oa] )?${QRE.replace('(\\d+)', '\\d+')}`, 'gi');
+const EVERY_AFTER = /(?:ovunque|dovunque|ogni volta)/i;
