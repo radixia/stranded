@@ -1,9 +1,9 @@
 // Assemble the page: engine as plain JavaScript, page and data, into .data/page
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 const out = '.data/page'; mkdirSync(`${out}/engine`, { recursive: true });
-for (const f of ['directives', 'apply', 'structure', 'compare', 'cite', 'quotes', 'model', 'dates', 'novella'])
-  writeFileSync(`${out}/engine/${f}.js`, stripTypeScriptTypes(readFileSync(`src/${f}.ts`, 'utf8')).replace(/from '\.\/(\w+)\.ts'/g, "from './$1.js'"));
+for (const f of ['directives', 'apply', 'structure', 'compare', 'cite', 'quotes', 'model', 'dates', 'novella', 'impact/approval'])
+  writeFileSync(`${out}/engine/${f.replace('impact/', '')}.js`, stripTypeScriptTypes(readFileSync(`src/${f}.ts`, 'utf8')).replace(/from '\.\/(\w+)\.ts'/g, "from './$1.js'"));
 copyFileSync('page/index.html', `${out}/index.html`);
 const t: Record<string, number> = {}, why: Record<string, number> = {}, acts: { id: string; pack?: number }[] = [];
 for (const f of readdirSync(out)) if (/^part-\d+\.json$/.test(f)) {
@@ -26,7 +26,17 @@ page.nums = [
   [pct(t.exact, t.edits), `of ${t.edits} ordered edits give exactly the official text (goal 95%)`, 1],
   [pct(t.silent, t.edits), 'are wrong without a flag (goal under 0.5%)'],
   [pct(t.flagged, t.edits), 'are wrong or unread, and flagged for a person'],
+  [pct(t.unproven, t.edits), 'are unproven: the official text already had the change, so our date is in doubt'],
   [String(t.acts), 'real acts read, all published before 2024'],
 ];
 page.why = Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 10);
 writeFileSync(`${out}/page.json`, JSON.stringify(page));
+
+// Client alerts, from tools/impact.ts --out .data/impact.json, on invented documents only.
+if (existsSync('.data/impact.json')) {
+  type Impact = { id: string; clauseId: string; documentId: string };
+  const j = JSON.parse(readFileSync('.data/impact.json', 'utf8')) as { counts: unknown; documents: { id: string; invented: boolean }[]; alerts: unknown[]; suppressed: (Impact & { rule: string; why?: string; basis: { quote: string; actName: string; article: string } })[] };
+  if (j.documents.some(d => !d.invented)) throw new Error('real client documents must not go on this page');
+  writeFileSync(`${out}/clients.json`, JSON.stringify({ counts: j.counts, documents: j.documents.map(d => ({ ...d, clauses: undefined })), alerts: j.alerts,
+    left: j.suppressed.map(s => ({ doc: s.documentId, clause: s.clauseId.split('#')[1], rule: s.rule, quote: s.basis.quote, law: s.basis.actName, article: s.basis.article })) }));
+}

@@ -10,7 +10,7 @@ export interface Unit {
   act: string; target: string; annex: string; article: string; date: string;
   /** Edits the editors list for this article; at least one. */
   ordered: number;
-  status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
+  status: 'exact' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unproven' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
 }
 export interface ActScore { act: string; start: Start; units: Unit[] }
@@ -81,11 +81,13 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     if (before === 'later' || after === 'later') { u.status = 'unscorable'; u.reasons = ['non ancora scaricato']; continue; }
     if (after === 'missing') { u.status = 'unscorable'; u.reasons = ['testo ufficiale non disponibile']; continue; }
     if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
-    const r = applyAll(before === 'missing' ? undefined : pickArt(before, g.annex, g.id), g.edits);
+    const old = before === 'missing' ? undefined : pickArt(before, g.annex, g.id), r = applyAll(old, g.edits);
     u.reasons = [...new Set(r.edits.flatMap(x => x.doubts))];
     u.flagged = u.reasons.length > 0;
     const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
-    if (mine && mine === off) u.status = 'exact';
+    // The official text of the day before already had the edit: matching it proves nothing, and our date is in doubt.
+    if (mine && mine === off && canon(old) === off) u.status = 'unproven';
+    else if (mine && mine === off) u.status = 'exact';
     else { u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(mine, off); }
   }
   return { act: act.urn, start, units };
@@ -98,6 +100,6 @@ export function totals(scores: ActScore[]) {
   return {
     acts: scores.length, articles: us.length, articlesExact: us.filter(u => u.status === 'exact').length,
     edits: all, exact: sum(u => u.status === 'exact'), flagged: sum(u => u.status === 'wrong-flagged' || u.status === 'missed'),
-    silent: sum(u => u.status === 'wrong-silent'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
+    silent: sum(u => u.status === 'wrong-silent'), unproven: sum(u => u.status === 'unproven'), exactButFlagged: sum(u => u.status === 'exact' && u.flagged),
   };
 }
