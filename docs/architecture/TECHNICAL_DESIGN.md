@@ -257,7 +257,8 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 - A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
-- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
+- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called in a roadmap run, and there are no speed or cost figures from real use.
+- `maxCost` has stopped one real call: Claude Haiku 4.5 on Amazon Bedrock through Strands, at $0.0447 with a cap of $0.03. The run budget has only been tested with simulated agents.
 
 ## 10. Steps on AgentCore
 
