@@ -97,6 +97,9 @@ export function parseAkn(xml: string): Act {
     // Attachments often start a point or a comma on a new line with no blank line before.
     let ls = lines(main, true);
     if (num) {
+      // In a code with unnumbered commas "1. ..., 2. ..." are items of a list: only an article that opens with "1." has numbered ones.
+      const one = ls.findIndex(l => /^\W*1\.\s|\)\.? 1\. /.test(l));
+      if (one > 0 && (one > 3 || /[:;,]\s*$/.test(ls[one - 1]!)) && !/\)\.? 1\. /.test(ls[one]!)) ls = lines(main);
       ls = ls.flatMap((l, i) => /^\W*Art(?:icolo|t)?\.?$/i.test(ls[i - 1] ?? '') ? [] : /^\W*Art(?:icolo|t)?\.?$/i.test(l) ? [`${l} ${ls[i + 1] ?? ''}`] : [l]);
       // Titles of the code or annex stand above its first article; a repealed article has only its document's name.
       const own = new RegExp(`(?:^|\\s)(?=\\(*Art(?:icolo|t)?\\.? ?${num.replace(/[ -]+/g, '[ -]')}(?![\\w-]|\\.\\d|, ))`, 'i');

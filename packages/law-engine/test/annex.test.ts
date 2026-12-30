@@ -41,6 +41,11 @@ test('a code printed in an annex is found by its name', () => {
   assert.equal(findArticle(all, 'NORME', '2').article, all[2]);
   assert.equal(findArticle(all, 'allegato-1', '2').article, all[1]);
 });
+test('repealing some tables of an act leaves the rest of the act alone', () => {
+  const [e] = amend(annex('Tabella C', ['TABELLA C', '1) pane.']), ["1. Al decreto legislativo 1 marzo 2010, n. 99, le tabelle C e D sono abrogate."]).edits;
+  assert.equal(e!.article, 'tabella-c');
+});
+test('"allegato tecnico" is not an annex numbered "te"', () => assert.equal(annexKey('Allegato tecnico').includes('-te'), false));
 test('a table to be worked out from quantities is handed to a person', () => {
   const r = amend(A2, ["1. La dotazione organica di cui alla tabella A allegata al decreto legislativo 1 marzo 2010, n. 99, e' incrementata di cinque unita'."]);
   assert.equal(r.edits[0]!.article, 'tabella-a');

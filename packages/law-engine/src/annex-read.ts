@@ -52,7 +52,9 @@ export function locs(t: string): Loc[] {
     if (g.doc && g.docn && box && !box.nums[0] && /^(?:, part[ei] [^,]{1,12})?,? di cui all'$/.test(t.slice(box.end, at))) {
       box.nums = [normId(g.docn)]; box.word = single(g.doc); continue;
     }
-    if (REFERS.test(before) || skipped >= 0 && /^,? ?(?:(?:del|della|dell'|dei|al|alla|all'|e) ?)?$/.test(t.slice(skipped, at))) { skipped = end; continue; }
+    // "delle norme di attuazione, di cui all'allegato 2": the annex that holds them, not a reference.
+    const holds = !!g.doc && /(?:norme|disposizioni|codice|regolamento|testo unico|tariffa)\b[^;.]{0,60}?,? di cui all[a']? ?$/i.test(before);
+    if (!holds && REFERS.test(before) || skipped >= 0 && /^,? ?(?:(?:del|della|dell'|dei|al|alla|all'|e) ?)?$/.test(t.slice(skipped, at))) { skipped = end; continue; }
     skipped = -1;
     if (g.doc) {
       const after = t.slice(end);

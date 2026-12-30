@@ -49,7 +49,7 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
   const edits = readEdits(act);
-  for (const e of edits) if (e.op?.t === 'repealAct')
+  for (const e of edits) if (e.op?.t === 'repealAct' && !e.article)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
   for (const e of edits) if (e.target && e.article) {
     // An annex can be named more or less fully: "tabella A, parte III" for a document called "Tabella A".

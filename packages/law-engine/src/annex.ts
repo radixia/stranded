@@ -18,7 +18,7 @@ import { closed } from './quotes.ts';
 const ORDINAL: Record<string, string> = { prima: 'i', primo: 'i', seconda: 'ii', secondo: 'ii', terza: 'iii', terzo: 'iii', quarta: 'iv', quarto: 'iv', quinta: 'v', quinto: 'v', sesta: 'vi', sesto: 'vi', settima: 'vii', settimo: 'vii', ottava: 'viii', ottavo: 'viii', nona: 'ix', nono: 'ix', decima: 'x', decimo: 'x' };
 const ORD = Object.keys(ORDINAL).join('|');
 /** "II-septies", "A.1", "3A", "I.12", "B bis", "1". Roman numerals and single letters are capitals in print. */
-export const AID = `(?:[IVXLC]+|[A-Z]{1,2}|\\d+[A-Z]?)(?:\\.\\d+)*(?:[ -](?:${LATIN})(?![\\w]))?`;
+export const AID = `(?:(?:[IVXLC]+|[A-Z]{1,2}|\\d+[A-Z]?)(?![a-zA-Z]))(?:\\.\\d+)*(?:[ -](?:${LATIN})(?![\\w]))?`;
 const DOC = 'allegat[oi]|tabell[ae]|tariff[ae]|elenc[oi]|anness[oi]|appendic[ei]|prospett[oi]|quadr[oi]';
 const SINGULAR: Record<string, string> = { alle: 'allegato', tabe: 'tabella', tari: 'tariffa', elen: 'elenco', anne: 'annesso', appe: 'appendice', pros: 'prospetto', quad: 'quadro' };
 export const docWord = (w: string) => SINGULAR[w.toLowerCase().slice(0, 4)] ?? w.toLowerCase();
@@ -101,6 +101,11 @@ export function findArticle(all: Article[], annex: string, id: string): { articl
   // "Testo unico" may be only what people call an act whose articles are its own.
   const named = annex ? c.find(a => a.annex && sameBook(annex, a.annex)) : undefined;
   if (annex && !named && isAnnexKey(annex) && c.length > 1) return { doubt: `articolo ${id} non trovato in ${annex}` };
+  // "Articolo 13 della tariffa": the annex may be filed as "Allegato A" and call itself a tariff only inside.
+  if (annex && !named && isAnnexKey(annex) && !annex.includes('/')) {
+    const inside = c.filter(a => a.annex && new RegExp(`\\b${annex.replace(/-/g, ' ')}\\b`, 'i').test(a.raw.slice(0, 4).join(' ').slice(0, 300)));
+    if (inside.length === 1) return { article: inside[0]! };
+  }
   const hit = named ?? c.find(a => !a.annex);
   if (hit) return { article: hit, ...(!annex && c.length > 1 ? { doubt: `l'articolo ${id} esiste sia nell'atto sia in un suo allegato` } : {}) };
   if (c.length === 1) return { article: c[0]! };
@@ -337,6 +342,7 @@ export function applyAnnex(a: Article, places: Slot[], op: Op, name = a.id): App
         const r = unit(t, scope, anchor);
         if (typeof r === 'string') return no(r);
         const old = t.slice(r.from, r.to);
+        if (anchor.kind !== 'period' && r.to < t.trimEnd().length && !/[.;:,»\"]\s*$/.test(op.text)) doubts.push('punteggiatura finale del testo aggiunto non indicata');
         if (op.where === 'before') splice(r.from, r.from, `${line(op.text)}\n`);
         else {
           if (!r.sure) doubts.push(`fine del ${anchor.word || NAMES[anchor.kind]} ${anchor.num} non certa`);
