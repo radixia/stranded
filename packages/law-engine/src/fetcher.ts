@@ -24,11 +24,15 @@ export interface ActKey { urn: string; gu: string; code: string } // gu = ISO pu
 
 export const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** The longest acts (budget laws) take 15 seconds or more to begin answering: a short limit loses exactly the acts that matter most. */
 export function curl(args: string[]): Promise<{ ok: boolean; body: string; err: string }> {
   return new Promise(resolve =>
-    execFile('curl', ['-sS', '-L', '--connect-timeout', '8', '-m', '30', '--speed-time', '8', '--speed-limit', '100', '--compressed', '-A', UA, ...args], { maxBuffer: 1 << 29 }, (e, body, err) =>
+    execFile('curl', ['-sS', '-L', '--connect-timeout', '8', '-m', '120', '--speed-time', '45', '--speed-limit', '100', '--compressed', '-A', UA, ...args], { maxBuffer: 1 << 29 }, (e, body, err) =>
       resolve({ ok: !e, body, err: String(err || e || '') })));
 }
+
+/** The file says it is the act as first published, not a consolidated text. */
+export const isOriginal = (xml: string) => /<FRBRalias[^>]*\/ORIGINAL\b/.test(xml.slice(0, 8000));
 
 export class Normattiva {
   readonly dir: string;
@@ -76,10 +80,17 @@ export class Normattiva {
   private async open(act: ActKey, date: string, force = false) {
     const id = `${act.gu}${act.code}`;
     if (this.opened === id && !force) return;
-    await curl(['-b', this.jar, '-c', this.jar, '-o', '/dev/null',
-      `${BASE}/uri-res/N2Ls?${act.urn}!vig=${date}`]);
-    this.last = Date.now();
-    this.opened = id;
+    this.opened = '';
+    let answered = false;
+    for (let i = 0; i < 4 && !this.opened; i++) {
+      const r = await curl(['-b', this.jar, '-c', this.jar, `${BASE}/uri-res/N2Ls?${act.urn}!vig=${date}`]);
+      this.last = Date.now();
+      // Only a page that did open moves the session. After a failure it stays on another page, and the site would answer for that one.
+      if (r.ok && r.body.includes('codiceRedaz')) this.opened = id; else await sleep(300 * 2 ** i);
+      answered ||= r.ok && /Normattiva - Errore/.test(r.body);
+    }
+    // An error page is an answer: there may be no text for that day. Silence is not.
+    if (!this.opened && !answered) throw new Error(`page did not open: ${act.urn}@${date}`);
   }
 
   private async cached(name: string, make: () => Promise<string>): Promise<string> {
@@ -99,8 +110,16 @@ export class Normattiva {
     const d = (s: string) => s.replaceAll('-', '');
     return this.cached(`${act.gu}_${act.code}@${date}.xml`, async () => {
       await this.open(act, date);
-      try { return await this.get(`${BASE}/do/atto/caricaAKN?dataGU=${d(act.gu)}&codiceRedaz=${act.code}&dataVigenza=${d(date)}`,
-        b => b.includes('<akomaNtoso') && b.includes('</akomaNtoso>'), () => this.open(act, date, true)); }
+      const ask = () => this.get(`${BASE}/do/atto/caricaAKN?dataGU=${d(act.gu)}&codiceRedaz=${act.code}&dataVigenza=${d(date)}`,
+        b => b.includes('<akomaNtoso') && b.includes('</akomaNtoso>'), () => this.open(act, date, true));
+      try {
+        const first = await ask();
+        if (date <= act.gu || !isOriginal(first)) return first;
+        // The site can answer with the act as first published whatever the date. Believe it only when it says so again after opening the page anew.
+        await this.open(act, date, true);
+        if (!this.opened) throw new Error(`page did not open: ${act.urn}@${date}`);
+        return await ask();
+      }
       catch (e) { if (e instanceof MissingError) return 'missing'; throw e; }
     }).then(b => { if (b === 'missing') throw new MissingError(`${act.urn}@${date}`); return b; });
   }
@@ -121,6 +140,8 @@ export class Normattiva {
       let b: string;
       try { b = await this.get(`${BASE}/uri-res/N2Ls?${urn}@originale`, x => x.includes('codiceRedaz')); }
       catch (e) { if (e instanceof MissingError) return 'missing missing'; throw e; }
+      // This page moved the session to the act as first published: the next text must open its own page.
+      this.opened = '';
       const m = /dataPubblicazioneGazzetta=(\d{4}-\d\d-\d\d)[^"]*?codiceRedazionale=(\w+)/.exec(b);
       if (!m) throw new Error(`no key for ${urn}`);
       return `${m[1]} ${m[2]}`;

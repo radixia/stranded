@@ -69,7 +69,8 @@ function places(lines: string[], text: string, from: number, to: number): number
   const me = kind && rank(text, kind);
   if (!kind || !me) return [];
   const out: number[] = [];
-  let prev: Rank | undefined, open = false;
+  // An article left with its heading alone has lost its first paragraph.
+  let prev: Rank | undefined, open = kind === 'comma' && lines.length <= 2 && lines.slice(1).every(l => /^[(\s]*\(.*\)[\s).]*$/.test(l) && !COMMA.test(l));
   const stop = (i: number, next: Rank | undefined) => {
     // Line i ends the previous unit: the new one goes here if it fits between the two.
     if (i <= from || i > to) return;

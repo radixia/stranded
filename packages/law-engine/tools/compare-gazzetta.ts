@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { parseAkn } from '../src/akn.ts';
 import { applyAll } from '../src/apply.ts';
 import { canon, firstDiff } from '../src/compare.ts';
+import { conversionOf, convert, eve, readConversion, type DecreeEdit } from '../src/conversion.ts';
 import { addDays, entryIntoForce } from '../src/dates.ts';
 import { readEdits, type Edit } from '../src/directives.ts';
 import { CutoffError, MissingError, Normattiva, NotCachedError } from '../src/fetcher.ts';
@@ -50,6 +51,23 @@ async function outcome(a: Edit[], b: Edit[], act: Act, published: string) {
   return n;
 }
 
+/** The changes to the decree-law, read from both sources, and the text of its articles after each reading. */
+async function conversion(g: Act, m: Act, published: string) {
+  const law = conversionOf(m), other = conversionOf(g);
+  if (!law) return undefined;
+  const a = law.amended && other ? readConversion(g, other.urn) : [], b = law.amended ? readConversion(m, law.urn) : [];
+  const k = (d: DecreeEdit) => JSON.stringify([d.at, d.edit.article, d.edit.path, d.edit.op, d.edit.doubts]).replace(/(?:\\n|\s)+/g, ' ');
+  const n = { decree: law.urn, same: other?.urn === law.urn && other.amended === law.amended, gazzetta: a.length, normattiva: b.length, agree: 0, articles: 0, articlesSame: 0, onlyG: minus(a, b, k), onlyN: minus(b, a, k) };
+  n.agree = a.length - n.onlyG.length;
+  try {
+    const local = new Normattiva({ dir: '.data/build', offline: true, worker: 'gazzetta' }), d = await local.resolve(law.urn), first = parseAkn(await local.original(d));
+    let prev: Act | undefined; try { prev = parseAkn(await local.akn(d, published)); } catch (e) { if (!(e instanceof MissingError || e instanceof NotCachedError)) throw e; }
+    const text = (e: DecreeEdit[]) => new Map(convert(eve(prev, first), e).act.articles.map(x => [`${x.annex}|${x.id}`, canon(x)])), x = text(a), y = text(b);
+    for (const id of new Set([...x.keys(), ...y.keys()])) { n.articles++; if (x.get(id) === y.get(id)) n.articlesSame++; }
+  } catch (e) { if (!(e instanceof NotCachedError || e instanceof MissingError)) throw e; }
+  return n;
+}
+
 const annexText = (a: Act) => a.articles.filter(x => x.annex).map(x => x.raw.join('')).join('').replace(/\s+/g, '');
 
 const rows: { urn: string; gu: string; code: string }[] = [];
@@ -59,7 +77,7 @@ for (const a of args) {
   const all = readFileSync(`.data/build/acts-${year}.tsv`, 'utf8').split('\n').map(l => l.split('\t')).filter(c => c[3] && c[2]! <= '2023-12-31');
   all.forEach((c, i) => { if (num ? c[0] === num : i % every === from) rows.push({ urn: c[1]!, gu: c[2]!, code: c[3]! }); });
 }
-const res = [];
+const res = [], conv: NonNullable<Awaited<ReturnType<typeof conversion>>>[] = [];
 for (const r of rows) {
   try {
     const official = parseAkn(await nm.original(r));
@@ -73,6 +91,12 @@ for (const r of rows) {
       agree: a.length - onlyG.length, sameWords, ...applied, onlyG: onlyG.length, onlyN: onlyN.length, articles: tb.size, articlesG: ta.size, sameText: same, annex: annexText(official) ? 1 : 0, annexSame: annexText(official) && annexText(act) === annexText(official) ? 1 : 0, doubts };
     res.push(x);
     console.log(`${x.urn}\turn ${x.urnRight ? 'ok' : `WRONG ${entry.urn}`}\tedits G${x.gazzetta} N${x.normattiva} agree ${x.agree} words ${x.sameWords}\tapplied ${x.appliedSame}/${x.applied}\tarticles G${ta.size} N${tb.size} same text ${same}${x.annex ? ` annex ${x.annexSame ? 'same' : 'differs'}` : ''}\t${doubts.join('; ')}`);
+    const c = await conversion(act, official, r.gu);
+    if (c) {
+      conv.push(c);
+      console.log(`   converts ${c.decree} ${c.same ? 'same' : 'DIFFERS'}\tedits G${c.gazzetta} N${c.normattiva} agree ${c.agree}\tarticles the same ${c.articlesSame}/${c.articles}`);
+      for (const [tag, xs] of [['G', c.onlyG], ['N', c.onlyN]] as const) for (const e of xs) if (show-- > 0) console.log(`   only ${tag} ${e.edit.article} ${JSON.stringify(e.at)}\n      ${JSON.stringify(e.edit.op)?.slice(0, 400)} ${e.edit.doubts}\n      ${e.edit.clause.slice(0, 200)}`);
+    }
     const print = (tag: string, e: Edit) => { if (show-- > 0) console.log(`   ${tag} ${e.from.article} ${e.from.path} ${where(e)}\n      ${JSON.stringify(e.op)?.slice(0, 600)} ${e.effective ?? ''} ${e.doubts}\n      ${e.clause.slice(0, 300)}`); };
     for (const e of onlyG) {
       const j = onlyN.findIndex(o => where(o) === where(e) && o.op?.t === e.op?.t), o = j < 0 ? undefined : onlyN.splice(j, 1)[0];
@@ -90,4 +114,6 @@ console.log(JSON.stringify({ acts: done.length, actsWithEdits: done.filter(x => 
   actsIdentical: done.filter(x => !x.onlyG && !x.onlyN).length, edits: sum(x => x.normattiva), agree: sum(x => x.agree), sameWords: sum(x => x.sameWords), appliedArticles: sum(x => x.applied), appliedSame: sum(x => x.appliedSame),
   exactFromGazzetta: sum(x => x.exactG), exactFromNormattiva: sum(x => x.exactN), onlyGazzetta: sum(x => x.onlyG), onlyNormattiva: sum(x => x.onlyN),
   articles: sum(x => x.articles), sameText: sum(x => x.sameText), actsWithAnnex: sum(x => x.annex), annexSame: sum(x => x.annexSame) }));
+if (conv.length) { const t = (k: 'gazzetta' | 'normattiva' | 'agree' | 'articles' | 'articlesSame') => conv.reduce((s, c) => s + c[k], 0);
+  console.log(JSON.stringify({ conversions: conv.length, sameDecree: conv.filter(c => c.same).length, edits: t('normattiva'), editsGazzetta: t('gazzetta'), agree: t('agree'), articles: t('articles'), articlesSame: t('articlesSame') })); }
 if (out) writeFileSync(out, JSON.stringify(res, null, 1));
