@@ -88,7 +88,7 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
     const code = await new Promise((resolve) => child.once('close', resolve))
     const id = output.match(/^Run (\S+) on branch/m)?.[1]
     if (id) after(() => discard(join(dir, '.runs', id)))
-    assert.equal(answered, features.length)
+    assert.equal(answered, features.length, name + '\n' + output)
     assert.equal(code, 0, name + '\n' + output)
     const file = join(dir, '.runs', id!, 'journal.jsonl')
     const { events } = readJournal(file)
