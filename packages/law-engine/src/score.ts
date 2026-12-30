@@ -27,6 +27,8 @@ export interface Group {
   urn: string; annex: string; id: string; ordered: number; edits: Edit[];
   /** First day any of these edits applies, and the first day all do. */
   first: string; last: string;
+  /** The code or annex the instruction itself names, whatever the editors say. */
+  book: string;
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
 export function plan(xml: string, published: string): { act: Act; start: Start; groups: Group[] } {
@@ -36,7 +38,7 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
     const k = `${urn}|${id}`;
-    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base });
+    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base, book: '' });
     g.annex ||= annex;
     return g;
   };
@@ -52,7 +54,8 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   for (const e of edits) if (e.target && e.article) {
     // An annex can be named more or less fully: "tabella A, parte III" for a document called "Tabella A".
     const id = e.place ? looseKey(e.article, e.place, [...groups.values()].filter(g => g.urn === e.target!.urn).map(g => g.id)) : e.article;
-    at(e.target.urn, e.target.annex, id).edits.push(e);
+    const g = at(e.target.urn, e.target.annex, id);
+    g.edits.push(e); g.book ||= e.target.annex;
   }
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
@@ -85,8 +88,10 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     if (before === 'later' || after === 'later') { u.status = 'unscorable'; u.reasons = ['non ancora scaricato']; continue; }
     if (after === 'missing') { u.status = 'unscorable'; u.reasons = ['testo ufficiale non disponibile']; continue; }
     if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
-    const r = applyAll(before === 'missing' ? undefined : pickArt(before, g.annex, g.id), g.edits);
-    u.reasons = [...new Set(r.edits.flatMap(x => x.doubts))];
+    // The text to change is chosen from the instruction alone; the editors' list only says what to compare it with.
+    const from = before === 'missing' ? {} : isAnnexKey(g.id) ? findAnnex(before.articles, g.id) : findArticle(before.articles, g.book, g.id);
+    const r = applyAll(from.article, g.edits);
+    u.reasons = [...new Set([...(from.doubt?.startsWith('allegato non trovato') ? [] : [from.doubt ?? ''].filter(Boolean)), ...r.edits.flatMap(x => x.doubts)])];
     u.flagged = u.reasons.length > 0;
     const mine = canon(r.article), off = canon(pickArt(after, g.annex, g.id));
     if (mine && mine === off) u.status = 'exact';

@@ -71,6 +71,8 @@ export function findAnnex(all: Article[], key: string, inner: Slot[] = [], alone
     s => doc.length > 0 && has(s, doc[0]!) && s.filter(x => !isDoc(x)).every(x => has(want, x)) && want.filter(x => !isDoc(x)).every(x => has(s, x)),
     s => want.length === 1 && has(s, want[0]!),
     s => want.length === s.length && want.every((w, i) => arabic(w) === arabic(s[i]!)),
+    // "tabella A" of an act whose tables are filed together, without a letter.
+    s => s.length === 1 && doc.length > 0 && s[0] === doc[0]!.split('-')[0],
   ];
   for (const t of tests) {
     const hit = segs.filter(({ s }) => t(s));
@@ -94,7 +96,10 @@ export function sameBook(want: string, name: string): boolean {
  */
 export function findArticle(all: Article[], annex: string, id: string): { article?: Article; doubt?: string } {
   const c = all.filter(a => a.id === id);
-  const hit = annex ? c.find(a => a.annex && sameBook(annex, a.annex)) : c.find(a => !a.annex);
+  // "Testo unico" may be only what people call an act whose articles are its own.
+  const named = annex ? c.find(a => a.annex && sameBook(annex, a.annex)) : undefined;
+  if (annex && !named && isAnnexKey(annex) && c.length > 1) return { doubt: `articolo ${id} non trovato in ${annex}` };
+  const hit = named ?? c.find(a => !a.annex);
   if (hit) return { article: hit, ...(!annex && c.length > 1 ? { doubt: `l'articolo ${id} esiste sia nell'atto sia in un suo allegato` } : {}) };
   if (c.length === 1) return { article: c[0]! };
   return c.length ? { doubt: `piu' allegati hanno un articolo ${id}` } : {};
@@ -133,9 +138,9 @@ function unit(t: string, r: Range, p: Slot): Range | string {
   const starts = (re: string, flags = 'g') => [...s.matchAll(new RegExp(`(?<=^|\\n)[ "(«]*${re}`, flags))].map(m => m.index);
   const heads = (above: number) => Object.entries(HEAD_WORD).filter(([k]) => RANK[k as Slot['kind']] <= above).map(([, w]) => `${w}\\b`).join('|');
   if (HEAD_WORD[p.kind]) {
-    const w = HEAD_WORD[p.kind]!, id = [lab(p.num), ...ordOf(p.num)].join('|');
+    const w = p.kind === 'table' ? p.word.toUpperCase() : HEAD_WORD[p.kind]!, id = [lab(p.num), ...ordOf(p.num)].join('|');
     let at = starts(`${w}\\s+(?:n\\.\\s*)?(?:${id})(?![\\w.]\\w|\\w|[ -](?:${LATIN})\\b)`, 'gi');
-    let next = `(?:${heads(RANK[p.kind])})\\s+(?:${AID}|${ORD.toUpperCase()}|${ORD})(?!\\w)`;
+    let next = `(?:${heads(RANK[p.kind])}${p.kind === 'table' ? `|${w}` : ''})\\s+(?:${AID}|${ORD.toUpperCase()}|${ORD})(?!\\w)`;
     // "A. Istruzioni", "B. Modulo": parts printed with the letter alone.
     if (!at.length && /^[a-z]$|^[ivx]+$/.test(p.num)) {
       at = [...s.matchAll(new RegExp(`(?:^|\\n|\\s)(?=${p.num.toUpperCase()}\\. ?[A-Z])`, 'g'))].map(m => m.index + m[0].length);
@@ -210,7 +215,7 @@ function hits(t: string, what: string): [number, number][] {
   return out;
 }
 
-export function applyAnnex(a: Article, places: Slot[], op: Op): Applied {
+export function applyAnnex(a: Article, places: Slot[], op: Op, name = a.id): Applied {
   let t = a.nodes.map(n => n.text).join('\n');
   const doubts: string[] = [], no = (why: string): Applied => ({ ok: false, doubts: [why] });
   const done = (): Applied => { a.nodes = annexNodes(t.split('\n').map(squash).filter(Boolean)); return { ok: true, doubts: [...new Set(doubts)] }; };
@@ -219,6 +224,19 @@ export function applyAnnex(a: Article, places: Slot[], op: Op): Applied {
     const f = t.lastIndexOf('\n', r.from - 1) + 1, e = t.indexOf('\n', r.to);
     return TABLE.test(t.slice(f, e < 0 ? t.length : e));
   };
+  // Tables filed together: the one named is a part of this text.
+  const seg = name.split('/').find(s => isDoc(s) && s.includes('-')), box = seg && !a.id.includes('-') && isDoc(a.id) && a.nodes.length ? seg.split('-') : undefined;
+  if (box) {
+    const word = box[0]!, slot: Slot = { kind: 'table', num: box.slice(1).join('-'), word };
+    if (op.t === 'setAnnex' || op.t === 'repealAct') {
+      const r = unit(t, { from: 0, to: t.length, sure: true }, slot);
+      if (typeof r === 'string') return no(r);
+      splice(r.from, r.to, op.t === 'setAnnex' ? op.raw.join('\n') : GONE('PROVVEDIMENTO'));
+      doubts.push(`${word} ${slot.num} dentro un documento con piu' tabelle: controllare i confini`);
+      return done();
+    }
+    if (typeof unit(t, { from: 0, to: t.length, sure: true }, slot) !== 'string') places = [slot, ...places];
+  }
   if (op.t === 'setAnnex') { t = op.raw.join('\n'); return done(); }
 
   let scope: Range = { from: 0, to: t.length, sure: true };

@@ -3,7 +3,7 @@ import { Citations, type ActRef } from './cite.ts';
 import { clauseDate } from './dates.ts';
 import { REFERS, RULES, UNIT, UNREAD, type Edit, type Op, type Step } from './directives.ts';
 import { LATIN, type Act, type Article, type Node } from './model.ts';
-import { mask, QRE } from './quotes.ts';
+import { closed, mask, QRE } from './quotes.ts';
 import { buildTree } from './structure.ts';
 
 /**
@@ -155,7 +155,7 @@ const IMAGE = /^\W*(?:Parte di provvedimento in formato grafico|Parte del provve
  * Above it stand the title of the amending act's annex and, at times, a line
  * saying what it replaces; when the new text is in quotes, only that counts.
  */
-export function ownAnnex(act: Act, names: string): { raw?: string[]; doubts: string[] } {
+export function ownAnnex(act: Act, names: string, wanted = ''): { raw?: string[]; doubts: string[] } {
   const refs = locsOwn(names).map(l => `${l.word}-${l.nums[0]}`), docs = act.articles.filter(a => a.annex && !/^\d/.test(a.id));
   const box = [...refs].reverse().map(r => findAnnex(act.articles, r, [], false).article).find(a => a) ?? (docs.length === 1 ? docs[0] : undefined);
   const head = (l: string, r: string) => new RegExp(`^\\W*(?:${DOCS})`).test(l) && segments(HEADING.exec(l)?.[0] ?? '').includes(r);
@@ -167,14 +167,20 @@ export function ownAnnex(act: Act, names: string): { raw?: string[]; doubts: str
   if (open) {
     const inside = body.slice(open.index + open[0].length), end = Math.max(inside.lastIndexOf('»'), inside.lastIndexOf('”'), open[0][0] === '"' ? inside.lastIndexOf('"') : -1);
     if (end < 0) doubts.push('virgolette del nuovo allegato non chiuse');
-    raw = (end < 0 ? inside : inside.slice(0, end)).split('\n');
+    // Text after the last closing mark belongs to the annex too: the mark closes something else, or is out of place.
+    const out = end >= 0 && inside.slice(end + 1).replace(/[\s.;»”"]/g, '').length > 3;
+    if (out) doubts.push('virgolette del nuovo allegato chiuse prima della fine');
+    raw = (end < 0 || out ? inside : inside.slice(0, end)).split('\n');
   } else {
+    // "Allegato 2 (articolo 23, comma 8) Allegato 1 (articolo 1, comma 1)": the title of the annex replaced follows the act's own.
+    const [w = '', ...n] = wanted.split('-'), twin = wanted && wanted !== holder.id ? new RegExp(`(?<=\\)|\\n|[.]) ?${w[0]?.toUpperCase()}${w.slice(1)} ${n.join('[ -]')}(?![\\w-])`, 'i').exec(body.slice(0, 400)) : null;
+    if (twin && twin.index > 0) raw = body.slice(twin.index).trim().split('\n');
     // "tabella A di cui all'allegato 3": the table wanted is inside the annex named last.
-    const from = refs.map(r => raw.findIndex((l, i) => (i > 0 || holder.id !== r) && head(l, r))).find(i => i >= 0);
+    const from = twin ? undefined : refs.map(r => raw.findIndex((l, i) => (i > 0 || holder.id !== r) && head(l, r))).find(i => i >= 0);
     if (from !== undefined && from >= 0) {
       const kind = /^\W*([\p{L}]+)/u.exec(raw[from]!)![1]!, next = raw.findIndex((l, i) => i > from && new RegExp(`^\\W*${kind} (?:${AID})\\b`).test(l));
       raw = raw.slice(from, next < 0 ? undefined : next);
-    } else if (refs[0] !== holder.id || /^\W*(?:sostituisce|aggiunge|modifica)/i.test(raw[1] ?? '')) doubts.push('intestazione del nuovo allegato da controllare');
+    } else if (!twin && refs[0] !== holder.id || /^\W*(?:sostituisce|aggiunge|modifica)/i.test(raw[1] ?? '')) doubts.push('intestazione del nuovo allegato da controllare');
     if (/^\W*[»"]\W*$/.test(raw[raw.length - 1]!)) raw = raw.slice(0, -1);
   }
   raw = raw.map(l => l.trim()).filter(Boolean);
@@ -188,7 +194,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
   const show = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${m.quotes[+i]}»`);
   const q = (i?: string) => m.quotes[+i!] ?? '';
   /** Text of an annex of this act, from the names an instruction gives it ("dalla tabella A di cui all'allegato 3"). */
-  const own = (names: string): { raw?: string[]; doubts: string[] } => ownAnnex(act, names);
+  const own = (names: string, wanted?: string): { raw?: string[]; doubts: string[] } => ownAnnex(act, names, wanted);
   const push = (path: string, clause: string, c: Ctx, op: Op | undefined, extra: string[] = [], spot = c.spot) => {
     const key = [...spot.outer, spot.doc].filter(Boolean).join('/');
     const doubts = [...(m.broken ? ['virgolette non bilanciate'] : []), ...extra, ...(c.target ? [] : ['atto da modificare non identificato'])];
@@ -236,7 +242,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
       // One new text for each old one, in the same order.
       const nums = many?.nums ?? [undefined];
       nums.forEach((d, i) => {
-        const g = nums.length === 1 ? own(x![2]!) : names[0]?.nums.length === nums.length ? own(`${names[0].word} ${names[0].nums[i]}${x![2]!.slice(names[0].end)}`) : { doubts: ['piu\' allegati sostituiti da un solo testo: associazione non certa'] };
+        const g = nums.length === 1 ? own(x![2]!, c.spot.doc) : names[0]?.nums.length === nums.length ? own(`${names[0].word} ${names[0].nums[i]}${x![2]!.slice(names[0].end)}`) : { doubts: ['piu\' allegati sostituiti da un solo testo: associazione non certa'] };
         const spot: Spot = d ? many!.kind === 'doc' ? { ...c.spot, doc: `${many!.word}-${d}` } : { ...c.spot, inner: c.spot.inner.map(p => p.kind === many!.kind ? { ...p, num: d } : p) } : c.spot;
         const op: Op | undefined = !g.raw ? undefined : last ? { t: 'replaceUnit', units: [{ kind: 'number', num: last.num, place: spot.inner[spot.inner.length - 1]! }], text: g.raw.join('\n') } : { t: 'setAnnex', raw: g.raw };
         push(path, said(), c, op, g.doubts, last ? { ...spot, inner: spot.inner.slice(0, -1) } : spot);
@@ -251,7 +257,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
       return true;
     }
     if ((x = exec(NEWQ))) {
-      const c = at(/(?:e'|è|sono) (?:aggiunt|inserit)/i), raw = q(x[3]).split('\n'), name = segments(raw[0]!.slice(0, 60));
+      const c = at(/(?:e'|è|sono) (?:aggiunt|inserit)/i), raw = closed(q(x[3])).split('\n'), name = segments(raw[0]!.slice(0, 60));
       if (c.spot.inner.length || !name.length || !isAnnexKey(name[0]!) || !new RegExp(`^\\W*(?:${DOCS})`).test(raw[0]!)) return false;
       push(path, said(), c, { t: 'setAnnex', raw }, [], { outer: c.spot.outer, doc: name[name.length - 1]!, inner: [] });
       return true;
@@ -264,7 +270,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
         if (kind === 'drop') out.claimed.push({ article: art.id, text: show(t.trim()) });
         continue;
       }
-      for (const d of c.spot.many?.nums ?? [undefined]) push(path, said(), c, kind === 'set' ? { t: 'setAnnex', raw: q(x[2]).split('\n') } : { t: 'repealAct' }, [], d ? { ...c.spot, doc: `${c.spot.many!.word}-${d}` } : c.spot);
+      for (const d of c.spot.many?.nums ?? [undefined]) push(path, said(), c, kind === 'set' ? { t: 'setAnnex', raw: closed(q(x[2])).split('\n') } : { t: 'repealAct' }, [], d ? { ...c.spot, doc: `${c.spot.many!.word}-${d}` } : c.spot);
       return true;
     }
     return false;
@@ -301,7 +307,7 @@ function readOne(act: Act, art: Article, cites: Citations, out: AnnexReading) {
         if (l.length) spot = { ...spot, inner: spot.inner.filter(p => RANK[p.kind] < low) };
       }
       const clauseText = best.pre + best.m[0];
-      if (spot.doc && spot.article) out.books.push({ clause: show(clauseText.trim()), doc: [...spot.outer, spot.doc].join('/'), note: spot.inner.some(p => p.kind === 'note') });
+      if (spot.doc && spot.article) out.books.push({ clause: show(clauseText.trim()), doc: [...spot.outer, ...spot.inner.filter(p => p.kind === 'part').map(p => `parte-${p.num}`), spot.doc].join('/'), note: spot.inner.some(p => p.kind === 'note') });
       else if (spot.doc && next.target) {
         if (op.t === 'append' && /^\W*(?:\d+(?:\.\d+)*(?:-\w+)?|[a-z]{1,2}(?:-\w+)?)\)\s|^\d+(?:-\w+)?\.\s/.test(op.text)) op = { t: 'insertUnit', kind: 'number', where: 'end', text: op.text };
         const doubts = UNREAD.test(best.pre) ? ['parte dell\'istruzione non letta'] : [];

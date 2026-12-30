@@ -19,7 +19,7 @@ function lines(e: El, points = false): string[] {
         // A blank line separates commas; a single newline is only wrapping,
         // unless the next line opens with a label.
         const parts = text(k).replace(/\r/g, '')
-          .replace(points ? /\n(?=[ \t\u00a0]*(?:\d+(?:\.\d+)+(?:-\w+)?\.?|\d+(?:-\w+)?\.)[ \t\u00a0]+\S)/g : /$^/, '\n\n')
+          .replace(points ? /(?<!\bArt(?:icolo|t)?\.?[ \t\u00a0]*)\n(?=[ \t\u00a0]*(?:\d+(?:\.\d+)+(?:-\w+)?\.?|\d+(?:-\w+)?\.)[ \t\u00a0]+\S)/g : /$^/, '\n\n')
           .split(/\n[ \t\u00a0]*\n+|\n(?=\s*(?:\d+(?:-\w+)?(?:\.\d+)*\)|[a-z]{1,2}(?:-\w+)?\)|-{5,}|AGGIORNAMENTO))/);
         for (const p of parts) {
           if (!squash(p) && !pending) continue;
@@ -62,6 +62,9 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   if (!m) return undefined;
   const first = clean[0]!.slice(m[0].length);
   const body = [first, ...clean.slice(1)].filter(l => squash(l));
+  // Older codes print "(Heading). 1. Text" on one line.
+  const run = annex ? /^\((?:[^()]|\([^()]*\))*\)\.?(?= 1\. )/.exec(body[0] ?? '') : null;
+  if (run) body.splice(0, 1, run[0], body[0]!.slice(run[0].length).trim());
   const h = stripEditorial([heading]).lines.join(' ');
   const nodes = buildTree(body);
   if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
@@ -91,12 +94,14 @@ export function parseAkn(xml: string): Act {
     if (!main) continue;
     const annex = squash(d.attrs.name ?? '').replace(/-art\..*$/i, '');
     const name = squash(d.attrs.name ?? 'allegato'), num = /-art\. ?(.+)$/i.exec(name)?.[1];
-    // The points of an annex often start on a new line with no blank line before.
-    let ls = lines(main, !num);
+    // Attachments often start a point or a comma on a new line with no blank line before.
+    let ls = lines(main, true);
     if (num) {
+      ls = ls.flatMap((l, i) => /^\W*Art(?:icolo|t)?\.?$/i.test(ls[i - 1] ?? '') ? [] : /^\W*Art(?:icolo|t)?\.?$/i.test(l) ? [`${l} ${ls[i + 1] ?? ''}`] : [l]);
       // Titles of the code or annex stand above its first article; a repealed article has only its document's name.
-      const first = ls.slice(0, 8).findIndex(l => /(?:^|\s)\(*Art(?:icolo)?\.? ?\d/i.test(l));
-      if (first >= 0) ls = [ls[first]!.replace(/^.*?(?=\(*Art(?:icolo)?\.? ?\d)/i, ''), ...ls.slice(first + 1)];
+      const own = new RegExp(`(?:^|\\s)(?=\\(*Art(?:icolo|t)?\\.? ?${num.replace(/[ -]+/g, '[ -]')}(?![\\w-]|\\.\\d|, ))`, 'i');
+      const first = ls.slice(0, 8).findIndex(l => own.test(l));
+      if (first >= 0) ls = [ls[first]!.slice(own.exec(ls[first]!)!.index).trim(), ...ls.slice(first + 1)];
       else if (squash(ls[0] ?? '') === name) ls = ls.slice(1);
     }
     const art = article(annex, ls);
