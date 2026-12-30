@@ -22,6 +22,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `places.ts`, `directives.ts` | Amending text to a list of edits: acts named, quotations, where each instruction acts, what it orders. `node tools/reading.ts --show miss 2023` lists what is not read |
 | `src/conversion.ts` | Laws converting a decree-law: annex to edits on the decree, converted text, which edits to other laws changed |
+| `src/merge.ts` | Two changes to one text, kept both, word by word. Where they meet, a doubt |
 | `src/editor.ts` | Tells an editor's comma or space from a wrong edit (counted apart, still wrong) |
 | `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
 | `src/coverage.ts` | A second look at what the reader left unread, with its own simpler rules: each finding is a doubt that sends a person to an act and article, never an edit. Also follows an edit to an amending act on to the act that one amended |
@@ -33,7 +34,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
 | `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
-| `src/intake.ts` | A day's issue to a summary of edits, targets, start dates and doubts |
+| `src/intake.ts` | A day's issue to a summary of edits, targets, start dates and doubts. The annex of a conversion law is read into edits to its decree-law; what the decree-law then does to other laws is left to a person, with a doubt |
 
 ## Working on it
 
@@ -61,11 +62,16 @@ Each was checked against later versions of the same law, not assumed. The repair
 - **Headings.** "(Titolo)." of an article marked as new is printed "(Titolo)" once the mark goes: 122 of 135 times, in 57 laws; 6 times the stop stayed. In 5 the opening bracket went with the mark, and it is put back. A heading that lost both brackets is left as a difference.
 - **`&` escaped over and over.** In 7 laws `&` is printed as `&amp;amp;...`, with a count that rises and falls (2 to 7) while nothing amends the text. It is read as `&`.
 - **Forgotten units.** A new letter or comma may stand only in the file's list of insertions. It is put back when its label fits one place only (about 40 confirmed by a later version, none refuted). When several places fit, every edit to that article carries a doubt.
-- **Glued labels.** "10.1.", "a-ter)" or a whole run of commas may sit inside the line of the unit before. They become units of their own; the words do not change.
+- **Glued labels.** "10.1.", "a-ter)" or a whole run of commas may sit inside the line of the unit before. They become units of their own; the words do not change. Commas that follow a list are often left inside its last letter: one is cut off only when its number is the next one, opens no other line, follows a full stop that closes no abbreviation, and stands outside quotation marks (1,109 more units in 467 acts).
 - **Quoted units.** Commas quoted inside an amending law are its words, not its own commas.
 - **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
+
+## Conversion laws
+
+- **Conversion and other changes.** A law amended by a decree-law may be amended by others before the conversion. The converted edits are made on the text before the decree-law, and the difference is carried into the text in force the day before, paragraph by paragraph and word by word. If both changed the same words, the conversion's stay and a doubt names the others.
+- **Marks in the annex.** Between «...» the annex prints the decree-law's own « and » as straight marks. One left without its fellow in the new text is written as the decree-law writes it, with a doubt.
 
 ## From a change of law to a client's clause
 

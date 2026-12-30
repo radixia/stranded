@@ -27,6 +27,11 @@ test('a letter that stands only in the list of insertions is put back where its 
   assert.match(flat(a), /b\) la data; b-bis\) l'ora; c\) il solo luogo\./);
   assert.equal(a.lost, undefined);
 });
+test('an article left with its heading alone gets its first paragraph back', () => {
+  const x = akn('<article eId="art_1"><num>Art. 1-bis.</num><heading><ins eId="ins_1">((Boe))</ins></heading><paragraph eId="c0"><content><p></p></content></paragraph></article>', ['((Boe))', '((1. Le boe sono rosse.))']);
+  const a = parseAkn(x).articles[0]!;
+  assert.match(flat(a), /1\. Le boe sono rosse\./); assert.equal(a.lost, undefined);
+});
 test('sentences: abbreviations, named units and doubtful stops', () => {
   assert.equal(periods("Si applica l'art. 5 del d.lgs. n. 3. Il resto e' fermo.").length, 2);
   assert.equal(periods("Come nell'allegato I. Il resto e' fermo.").length, 2);
@@ -41,6 +46,7 @@ test('headings of new articles, as drafters print them', () => {
   assert.equal(canon(readArticles('Art. 5-bis. (Registro. - 1. Testo.', '')[0]), '(Registro 1. Testo.');
 });
 test('quotes of different kinds do not swallow each other', () => {
+  assert.deepEqual(mask('il comma e\' sostituito: ‹‹uno››; la parola: «due»').quotes, ['uno', 'due']);
   assert.deepEqual(mask('le parole: "uno" sono sostituite da: \u00abdue "tre"\u00bb').quotes, ['uno', 'due "tre"']);
 });
 test('an item of a list keeps the mark of the item it replaces', () => {
@@ -72,6 +78,10 @@ test('labels glued to the line before them become units of their own', () => {
   assert.deepEqual(splitLabels(['10. Testo. 10.1. Altro testo.', '10-bis. Fine.']), ['10. Testo.', '10.1. Altro testo.', '10-bis. Fine.']);
   assert.deepEqual(splitLabels(['3. Contiene: a) uno;', 'b) due.']), ['3. Contiene:', 'a) uno;', 'b) due.']);
   assert.deepEqual(splitLabels(['3. Vedi il punto: a) e basta.']), ['3. Vedi il punto: a) e basta.']);
+  assert.deepEqual(splitLabels(['7. Le boe:', 'a) uno;', 'b) quelle del comma 9. 8. Le reti. 9. le navi.', '10. Fine.']), ['7. Le boe:', 'a) uno;', 'b) quelle del comma 9.', '8. Le reti.', '9. le navi.', '10. Fine.']);
+  assert.deepEqual(splitLabels(['1. Le boe:', 'a) dopo l\'articolo 5 e\' inserito:', '«Art. 5-bis. 1. Uno.', '4. Quattro.', '5. Cinque.»;', 'b) la fine. 2. Le reti.']).slice(-2), ['b) la fine.', '2. Le reti.']);
+  for (const l of ["7. Vedi l'art. 8. Resta fermo.", '7. Contiene: a) i dati: 1. uno. 8. due.', '8. 8. Due.', '7. Dopo il comma: «7. Uno. 8. Due.» resta.']) assert.deepEqual(splitLabels([l, '9. Altro.']), [l, '9. Altro.']);
+  assert.deepEqual(splitLabels(['7. Uno. 8. Due.', '8. Tre.']), ['7. Uno. 8. Due.', '8. Tre.']);
 });
 test('units quoted by an amending law are its words, not its commas', () => {
   const law = ['1. Alla legge 3 marzo 2001, n. 7, sono apportate le seguenti modificazioni:', "a) l'articolo 2 e' sostituito dal seguente: «Art. 2. - 1. Uno.", '2. Due.»;', "b) l'articolo 3 e' abrogato.", '2. Nulla cambia.'];
