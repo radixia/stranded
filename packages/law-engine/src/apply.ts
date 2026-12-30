@@ -214,7 +214,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
   if (typeof spot === 'string') return fail(spot);
   const doubts: string[] = spot.unsure ? [spot.unsure] : [];
 
-  const edit = (find: string, change: (t: string, i: number) => string, every: boolean, replace?: (l: string, was: string, r: string) => string): Applied => {
+  const edit = (find: string, change: (t: string, i: number) => string, every: boolean, replace?: (l: string, was: string, r: string) => string, done = (_t: string, _i: number) => false): Applied => {
     const want = squash(find);
     let ps = pieces(spot.nodes, spot.alinea);
     for (const fold of [(s: string) => s, marks, loose]) {
@@ -228,6 +228,11 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
           at = r ? at.filter(i => i >= r[0] && i < r[1]) : [];
         }
         if (at.length) found.push({ p, at });
+      }
+      // "dopo le parole: «legge X,» e' inserito «n. 5,»": not where the law already says it.
+      if (!every && found.reduce((s, f) => s + f.at.length, 0) > 1) {
+        const open = found.map(f => ({ p: f.p, at: f.at.filter(i => !done(f.p.get(), i)) })).filter(f => f.at.length);
+        if (open.length) found.splice(0, found.length, ...open);
       }
       const n = found.reduce((s, f) => s + f.at.length, 0);
       if (!n) continue;
@@ -290,7 +295,8 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       const anchor = squash(op.anchor), text = hideBreaks(squash(op.text));
       return edit(anchor, (t, i) => op.where === 'after'
         ? `${t.slice(0, i + anchor.length)} ${text}${/^[\s,;.:)]/.test(t.slice(i + anchor.length)) || !t.slice(i + anchor.length) ? '' : ' '}${t.slice(i + anchor.length)}`
-        : `${t.slice(0, i)}${text} ${t.slice(i)}`, op.every, (l, was, r) => op.where === 'after' ? `${l}${was} ${text}${/^[\s,;.:)]/.test(r) || !r ? '' : ' '}${r}` : `${l}${text} ${was}${r}`);
+        : `${t.slice(0, i)}${text} ${t.slice(i)}`, op.every, (l, was, r) => op.where === 'after' ? `${l}${was} ${text}${/^[\s,;.:)]/.test(r) || !r ? '' : ' '}${r}` : `${l}${text} ${was}${r}`,
+      (t, i) => op.where === 'after' ? t.slice(i + anchor.length).trimStart().startsWith(text) : t.slice(0, i).trimEnd().endsWith(text));
     }
     case 'append': case 'prepend': {
       const ns = spot.nodes;

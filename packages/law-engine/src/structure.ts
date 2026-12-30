@@ -7,7 +7,10 @@ const NUMBER = new RegExp(`^(\\d+(?:[ -]?(?:${LATIN}))?)\\)\\s*`, 'i');
 const SUB = /^(\d+(?:\.\d+)+(?:-\w+)?)\)\s*/;
 const RANK = { rubric: 0, comma: 1, letter: 2, number: 3, sub: 4 } as const;
 
-export const normNum = (s: string) => s.toLowerCase().replace(/\s+/g, '-');
+/** Two names of one number, "quinquiesdecies" and "quindecies", and "septies-decies" for "septiesdecies". */
+const ONE_NAME: Record<string, string> = { quinquies: 'quin', sex: 'sexies', sept: 'septies', octo: 'octies', novo: 'novies' };
+export const normNum = (s: string) => s.toLowerCase().replace(/\s+/g, '-').replace(/-(\w+ies)-decies\b/, '-$1decies')
+  .replace(/-(quinquies|sex|sept|octo|novo)decies\b/, (_, x: string) => `-${ONE_NAME[x]}decies`);
 
 export function labelOf(line: string): { kind: 'comma' | 'letter' | 'number' | 'sub'; num: string; label: string; rest: string } | undefined {
   for (const [kind, re] of [['sub', SUB], ['number', NUMBER], ['letter', LETTER], ['comma', COMMA]] as const) {

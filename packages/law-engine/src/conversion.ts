@@ -3,7 +3,7 @@ import { Citations } from './cite.ts';
 import { readEdits, type Edit, type Op, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
 import { closed, Q, QRE } from './quotes.ts';
-import { buildTree, labelOf, normNum } from './structure.ts';
+import { ABBR, buildTree, labelOf, normNum } from './structure.ts';
 
 /**
  * Decree-laws converted into law.
@@ -187,6 +187,13 @@ const PART = '(?:titolo|capo|parte|sezione)', HEADING = new RegExp(`(?:(?:TITOLO
 function byArticle(piece: string, quotes: string[]): string {
   let p = piece.replace(new RegExp(`^\\s*(?:nel(?:la)?|al(?:la)?) ${PART} [\\w-]+(?:,? del(?:la)? ${PART} [\\w-]+)*,\\s*`, 'i'), '');
   // "e' soppresso il seguente segno d'interpunzione: «,»", "il segno d'interpunzione: «,» e' soppresso"
+  // "dopo le parole: «X» e' soppressa la virgola", "... il segno di interpunzione «,» e' soppresso": that mark, not the first one.
+  p = p.replace(new RegExp(`dopo (?:le parole|la parola):? ?${QRE},? (?:(?:e'|sono) soppress[ae] l[ae] virgol[ae]|l[ae] virgol[ae] (?:e'|sono) soppress[ae]|il segno d(?:i |')interpunzione:? ?${QRE} e' soppresso|e' soppresso il (?:seguente )?segno d(?:i |')interpunzione:? ?${QRE})`, 'i'), (all, i: string, x?: string, y?: string) => {
+    const w = quotes[+i]!, mark = x ?? y; if (mark && !/^[,;:.]$/.test(quotes[+mark]!)) return all;
+    quotes.push(`${w}${mark ? quotes[+mark]! : ','}`, w);
+    return `le parole: ${Q(quotes.length - 2)} sono sostituite dalle seguenti: ${Q(quotes.length - 1)}`;
+  });
+  p = p.replace(/la numerazione del capoverso:? ?(?=\u27e6)/i, 'le parole: ').replace(/\bpunt([oi]) (\d+(?:\.\d+)*)\)?((?:(?:, | e )\d+(?:\.\d+)*\)?)*)(?![\w-])/gi, (_, x: string, a: string, more: string) => `numer${x} ${a})${more.replace(/(\d)\)?(?=$|,| )/g, '$1)')}`);
   p = p.replace(new RegExp(`,? e' soppresso il seguente segno d(?:i |')interpunzione:? ?(${QRE})`, 'i'), " il segno di interpunzione $1 e' soppresso")
     .replace(/(?<!seguente )\bsegno d(?:i |')interpunzione:? ?(?=\u27e6)/gi, 'segno di interpunzione ');
   const q = new RegExp(QRE).exec(p), text = q && quotes[+q[1]!]!;
@@ -222,6 +229,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
     let article: string | undefined, spots: DecreeEdit['at'] = [{ path: [] }], annexed = '';
     for (const clause of sentence.split(/;\s*/)) for (let piece of pieces(clause)) {
       if (!piece.trim()) continue;
+      const said = piece;
       piece = byArticle(piece, m.quotes);
       const h = head(piece);
       if (h.article) { article = h.article; spots = [{ path: [] }]; }
@@ -250,19 +258,21 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
         const up = (p: Step[]) => p.filter(s => s.kind !== 'rubric' && RANK[s.kind] < r && !(r < 5 && s.kind === 'alinea'));
         if (r === 0) at = spots = [{ path: [] }];
         else at = at.map(w => w.inner ? { path: w.path, inner: up(w.inner) } : { path: up(w.path) });
+        // Drafters call "capoverso" a comma of quoted law: "dopo il comma 3" is the decree-law's, unless a whole article is quoted.
+        if (r === 1 && !cap && !h.quoted) at = [...at.filter(w => !w.inner || w.inner[0]?.kind === 'article'), ...at.map(w => ({ path: up(w.path) })), ...at.filter(w => w.inner)];
         // After a quoted comma, "la lettera b)" may be the decree-law's own.
         if (at.length === 1 && at[0]!.inner && !h.quoted && !cap) at.push({ path: up(at[0]!.path) });
         at = at.filter((w, i) => at.findIndex(x => JSON.stringify(x) === JSON.stringify(w)) === i);
       }
       const from = { article: 'Allegato', path: article ? `art. ${article}` : '' };
       const moved = [...piece.matchAll(new RegExp(QRE, 'g'))].some(x => m.fixed.has(+x[1]!)) ? ['virgolette chiuse nel posto sbagliato'] : [];
-      const bad = (why: string) => out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article, path: at[0]!.path, doubts: [why] } });
+      const bad = (why: string) => out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(said)), target, article, path: at[0]!.path, doubts: [why] } });
       if (annexed) { article = undefined; bad(`modifica fuori dagli articoli (${annexed.slice(0, 60)})`); continue; }
       if (!VERB.test(rest)) { if (rest.trim()) bad('istruzione non compresa'); continue; }
       // "l'alinea e' sostituito dal seguente": the words before the list or the quoted law, which stay.
       const intro = new RegExp(`^\\s*l'alinea (?:e'|è) sostituito dal seguente:? ?${QRE}\\s*$`, 'i').exec(rest);
       if (intro) {
-        out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article, path: at[0]!.path, doubts: [], op: { t: 'replaceUnit', units: [{ kind: 'alinea', num: '' }], text: m.quotes[+intro[1]!]! } } });
+        out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(said)), target, article, path: at[0]!.path, doubts: [], op: { t: 'replaceUnit', units: [{ kind: 'alinea', num: '' }], text: m.quotes[+intro[1]!]! } } });
         continue;
       }
       let got = false;
@@ -274,7 +284,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
         got = true;
         const ways = at.flatMap((w, k) => reads[k]!.length !== main.length ? [] : [w.inner ? { path: w.path, inner: reads[k]![i]!.path } : { path: reads[k]![i]!.path }]);
         const same = ways.length > 1 && ways.every(w => !w.inner) && new Set(ways.map(w => JSON.stringify(w))).size === 1;
-        out.push({ at: same ? [ways[0]!] : ways, edit: { ...e, id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article: e.article ?? article, path: ways[0]!.path,
+        out.push({ at: same ? [ways[0]!] : ways, edit: { ...e, id: `conv:${out.length + 1}`, from, clause: show(squash(said)), target, article: e.article ?? article, path: ways[0]!.path,
           doubts: [...e.doubts, ...(m.broken ? ['virgolette non bilanciate'] : []), ...moved] } });
       });
       if (!got) bad('istruzione non compresa');
@@ -283,9 +293,32 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
 }
 
 const SPLIT = /(?<=[;:.»"])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/;
+/** Quoted law printed as one run of text, unit by unit. "1994, n. 383. Il progetto" names no unit 383. */
+function units(l: string): string[] {
+  const out: string[] = []; let from = 0;
+  for (const m of l.matchAll(new RegExp(SPLIT, 'g'))) {
+    const t = l.slice(from, m.index); if (ABBR.test(t) && !/\)\.$/.test(t)) continue;
+    out.push(t); from = m.index + m[0].length;
+  }
+  return [...out, l.slice(from)];
+}
 const unmask = (s: string, m: Masked) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `${m.marks[+i]![0]}${m.quotes[+i]}${m.marks[+i]![1]}`);
 const linesOf = (ns: Node[]): string[] => ns.flatMap(n => [squash(`${n.label} ${n.text}`), ...linesOf(n.kids), ...(n.tail ? [n.tail] : [])]);
 
+const POINT = '\u2061';
+/** "a) ...: 1. ...; 2. ...": below a letter "1." counts points, not paragraphs. The mark tells which labels to print back with a full stop. */
+function points(src: string): string {
+  const m = mask(src); if (m.broken) return src;
+  let comma = 0, letter = false, run = 0;
+  const lines = m.text.split('\n').map(l => {
+    const c = /^(\d+)(-\w+)?\. ?(?=\D)/.exec(l);
+    if (!c) { if (/^[a-z]{1,2}(?:-\w+)?\)/.test(l)) { letter = true; run = 0; } return l; }
+    const k = +c[1]!;
+    if (letter && (k === 1 && comma >= 1 && !c[2] || run && k === run + 1 && !c[2])) { run = k; return `${k}) ${POINT} ${l.slice(c[0].length)}`; }
+    comma = k; letter = false; run = 0; return l;
+  });
+  return unmask(lines.join('\n'), m);
+}
 /**
  * The article with quoted law kept inside the unit that quotes it. In the
  * official layout a quoted "b-bis)" stands on its own line and looks like a
@@ -296,13 +329,14 @@ export function nested(a: Article): Article {
   let body = rub && a.raw[0] === rub.text ? a.raw.slice(1) : a.raw;
   // Heading and text printed on one line.
   const cut = rub && !body.length ? /^(.*?[^\s:]) (?=1\. ["«A-ZÈ])/.exec(rub.text) : undefined;
-  if (rub && cut) { rub.text = cut[1]!; body = a.raw[0]!.slice(cut[0].length).split(/(?<=[.;:»])\s+(?=(?:\d+(?:-\w+)?\.|[a-z](?:-\w+)?\)) )/); }
+  if (rub && cut) { rub.text = cut[1]!; body = units(a.raw[0]!.slice(cut[0].length)); }
   const plain = !rub && !a.nodes.some(n => n.num) ? /^([A-ZÈ][^.;:«»]{4,300}) (?=1\. ["«A-ZÈ])/.exec(body[0] ?? '') : null;
-  if (plain) { rub = node('rubric', '', '', plain[1]!); body = [...body[0]!.slice(plain[0].length).split(/(?<=[.;:»])\s+(?=(?:\d+(?:-\w+)?\.|[a-z](?:-\w+)?\)) )/), ...body.slice(1)]; }
-  const src = body.join('\n'), m = mask(src);
+  if (plain) { rub = node('rubric', '', '', plain[1]!); body = [...units(body[0]!.slice(plain[0].length)), ...body.slice(1)]; }
+  // "di cui all'articolo 2, lett." and "a) della legge" are one line cut in two.
+  const src = points(body.join('\n').replace(/(?<=\b(?:lett|lettera|lettere|numero|n)\.?)\n(?=[a-z\d]{1,3}\))/g, ' ')), m = mask(src);
   if (m.broken) return clone(a);
   const back = (s: string) => unmask(s, m);
-  const walk = (n: Node) => { n.text = back(n.text); n.tail = back(n.tail); n.kids.forEach(walk); };
+  const walk = (n: Node) => { if (n.text[0] === POINT) { n.text = n.text.slice(1).trim(); n.label = n.label.replace(')', '.'); } n.text = back(n.text); n.tail = back(n.tail); n.kids.forEach(walk); };
   const nodes = buildTree(m.text.split('\n'));
   nodes.forEach(walk);
   return { ...a, nodes: rub ? [rub, ...nodes.filter(n => n.kind !== 'rubric')] : nodes, raw: a.raw };
@@ -354,7 +388,7 @@ function applyInside(a: Article, path: Step[], inner: Step[], op: NonNullable<Ed
         const h = new RegExp(`^\\s*Art(?:icolo|\\.) ?(${NUM})\\s*\\.?\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\)\\.?)?\\s*[-–.]*\\s*`, 'i').exec(q);
         if (want) { if (!h || normNum(h[1]!) !== want.num) return; }
         if (h) { lead = q.slice(0, h[0].length); body = q.slice(h[0].length); }
-        const nodes = buildTree(body.replace(new RegExp(`(?<=(?:^|[.;:] )\\d+)- (?=(?:${LATIN})\\. )`, 'g'), '-').split('\n').flatMap(l => l.split(SPLIT)));
+        const nodes = buildTree(body.replace(new RegExp(`(?<=(?:^|[.;:] )\\d+)- (?=(?:${LATIN})\\. )`, 'g'), '-').split('\n').flatMap(units));
         const has = (ns: Node[]): boolean => ns.some(x => x.num === named!.num && (x.kind === named!.kind || x.kind === 'sub') || has(x.kids));
         if (named && named.num[0] !== '#' && RANK[named.kind] >= 1 && RANK[named.kind] <= 3 && named.kind !== 'alinea' && !has(nodes)) return;
         if (!named && !steps.length && 'old' in op && !squash(q).includes(squash(op.old))) return;
@@ -394,14 +428,14 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
       const fresh = readArticles(closed(op.text), '').find(a => a.id === id);
       if (!fresh) { put({ ok: false, doubts: ['articolo non leggibile nel testo nuovo'] }); continue; }
-      if (op.t === 'insertUnit' && cur) { put({ ok: false, doubts: ['articolo gia\' presente'] }); continue; }
+      const there = op.t === 'insertUnit' && !!cur;
       const m = /(dopo|prima del)\s?l'articolo (\S+)/i.exec(edit.clause.split('«')[0]!);
       const anchor = m && normNum(m[2]!), i = act.articles.findIndex(a => !a.annex && a.id === (get(last)?.id && log[log.length - 1]?.edit.clause === edit.clause ? last : anchor));
       if (cur) act.articles[act.articles.indexOf(cur)] = fresh;
       else if (i < 0) act.articles.push(fresh);
       else act.articles.splice(/^dopo/i.test(m?.[1] ?? 'dopo') ? i + 1 : i, 0, fresh);
       touched.add(id); last = id;
-      put({ ok: true, doubts: !cur && i < 0 ? ['posizione del nuovo articolo non trovata'] : [] });
+      put({ ok: true, doubts: there ? ['articolo gia\' presente, sostituito'] : !cur && i < 0 ? ['posizione del nuovo articolo non trovata'] : [] });
       continue;
     }
     if (!cur) { put({ ok: false, doubts: ['articolo da modificare non trovato'] }); continue; }
@@ -412,16 +446,19 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     if (!touched.has(id)) {
       const n = nested(cur), [r, one] = n.nodes;
       // Some decree-laws print the heading as a first line without brackets.
-      if (r?.kind === 'comma' && !r.num && !r.kids.length && one?.kind === 'comma' && one.num && r.text.length < 300 && !/[.:;]$/.test(r.text)) r.kind = 'rubric';
+      if (r?.kind === 'comma' && !r.num && !r.kids.length && one?.kind === 'comma' && one.num && r.text.length < 300 && !/[:;]$/.test(r.text) && (one.num === '1' || !/\.$/.test(r.text))) r.kind = 'rubric';
       act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
     const a = get(id)!;
     // Try each reading of the place on a copy. Two that both work are a doubt.
     const tries = at.map(p => { const { op: o, w } = placed(op, p), c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, o) : alinea(o) ? newAlinea(c, w.path, o.text) : applyOp(c, w.path, o) }; });
     const good = tries.filter(x => x.r.ok);
-    // Words that occur once in the whole unit need no finer place.
-    if (!good.length && at[0]!.inner && (op.t === 'replaceWords' || op.t === 'insertWords')) {
-      const c = clone(a), r = applyOp(c, at[0]!.path.filter(s => s.kind !== 'alinea' && s.kind !== 'period'), op);
-      if (r.ok) good.push({ c, r });
+    // Words that occur once need no finer place: look in the units around the one named.
+    if (!good.length && op && (op.t === 'replaceWords' || op.t === 'insertWords')) {
+      for (let up = at[0]!.path.filter(s => s.kind !== 'alinea' && s.kind !== 'period'), first = at[0]!.inner; ; up = up.slice(0, -1), first = undefined) {
+        const c = clone(a), r = applyOp(c, up, op), sure = r.ok && !r.doubts.some(d => /ricorrono/.test(d));
+        if (r.ok && first || sure) { good.push({ c, r: first ? r : { ok: true, doubts: [...r.doubts, 'posizione non trovata: parole uniche nel testo'] } }); break; }
+        if (!up.length) break;
+      }
     }
     const best = good.find(x => !x.r.doubts.length) ?? good[0];
     if (best) act.articles[act.articles.indexOf(a)] = best.c;
@@ -433,6 +470,21 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
   for (const id of touched) if (before.has(id) && open(get(id)) && !open(before.get(id))) log.push({ edit: { id: 'conv:marks', from: { article: 'Allegato', path: '' }, clause: '', article: id, path: [], doubts: [] }, ok: true, doubts: ['virgolette non bilanciate nel testo convertito'] });
   for (const id of touched) { const a = get(id); if (a) { settle(a.nodes); a.raw = linesOf(a.nodes).filter(l => !/^(?:\S+ )?\[\w+ ABROGATO\]$/.test(l)); } }
   return { act, log, before };
+}
+
+/**
+ * The decree-law on the eve of its conversion. The export of a later day can lack
+ * the decree-law, one of its articles or some commas that the first text has.
+ */
+export function eve(prev: Act | undefined, first: Act): Act {
+  if (!prev) return first;
+  const whole = (n: Node) => linesOf([n]).join(' ');
+  const articles = prev.articles.map(a => {
+    const o = a.annex ? undefined : first.articles.find(x => !x.annex && x.id === a.id); if (!o) return a;
+    const has = new Set(o.nodes.map(whole)), more = o.nodes.filter(n => n.num && !a.nodes.some(x => x.num === n.num));
+    return more.length && a.nodes.every(n => has.has(whole(n))) ? o : a;
+  });
+  return { ...prev, articles };
 }
 
 /** What changes for one article of a third law when the decree-law is converted. */

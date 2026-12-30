@@ -2,7 +2,7 @@ import { findAnnex, findArticle, isAnnexKey, looseKey } from './annex.ts';
 import { asPrinted, officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { conversionOf, convert, readConversion, replay, sameAct, turns, type Conversion, type Turn } from './conversion.ts';
+import { conversionOf, convert, eve, readConversion, replay, sameAct, turns, type Conversion, type Turn } from './conversion.ts';
 import { carried, readAll } from './coverage.ts';
 import { addDays, dayAt, lapseDay, type EditDate, type Start, type Turned } from './dates.ts';
 import type { Edit } from './directives.ts';
@@ -311,10 +311,10 @@ const effect = (e: Edit, base: string) => e.effective && e.effective > base ? e.
 async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: Start, load: Load) {
   const day = start.date, dlKey = await n.resolve(law.urn), dlXml = await n.original(dlKey), dl = parseAkn(dlXml);
   dl.published ||= dlKey.gu;
-  const prev = await load(law.urn, addDays(day, -1)), next = await load(law.urn, day);
+  const served = await load(law.urn, addDays(day, -1)), prev = served === 'later' ? served : eve(served === 'missing' ? undefined : served, dl), next = await load(law.urn, day);
   // The conversion law is now published: what waited for it has a day.
   const turned: Turned = { published: act.published, inForce: day }, was = dayed(dl, [], turned), base = was.base;
-  const done = prev === 'later' || prev === 'missing' ? undefined : convert(prev, law.amended ? readConversion(act, law.urn) : []);
+  const done = prev === 'later' ? undefined : convert(prev, law.amended ? readConversion(act, law.urn) : []);
   const map = new Map<string, Turn & { undo: { e: Edit; day: string }[] }>();
   let now: ReturnType<typeof dayed> | undefined;
   if (done) {
