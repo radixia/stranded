@@ -45,7 +45,8 @@ export function mask(src: string): Masked {
       text = text.slice(0, printed); i = ended = i + 1; continue;
     }
     if (c !== '«' && c !== '“' && c !== '"' || c === '"' && /[^\s(:'«]/.test(src[i - 1] ?? ' ') && /[\s;,.]/.test(src[i + 1] ?? ' ')) { text += c; i++; continue; }
-    let e = end(src, i); if (e.at < 0) e = end(src, i, true);
+    let e = end(src, i);
+    if (e.at < 0) { const lax = end(src, i, true); if (lax.at >= 0 && !NEXT_ORDER.test(src.slice(i, lax.at))) e = lax; }
     if (e.at >= 0) { take(i + 1, e.at, e.ok); i = ended = e.at + 1; continue; }
     const rest = src.slice(i + 1), m = NEXT_ORDER.exec(rest);
     const near = NEXT_ITEM.exec(rest.slice(0, m?.index)), stop = i + 1 + (near ? near.index : m ? m.index : rest.length);

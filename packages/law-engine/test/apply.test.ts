@@ -27,6 +27,14 @@ test('a letter that stands only in the list of insertions is put back where its 
   assert.match(flat(a), /b\) la data; b-bis\) l'ora; c\) il solo luogo\./);
   assert.equal(a.lost, undefined);
 });
+test('an article of which only the heading is left gets its paragraphs back', () => {
+  const art = (n: string, h: string, body = '') => `<article eId="art_${n}"><num>Art. ${n}.</num><heading>${h}</heading>${body}</article>`;
+  const x = akn(art('1', '<ins eId="ins_1">(( (Registro) ))</ins>') + art('2', 'Altro', '<paragraph eId="p1"><num>1.</num><content><p>Resta <ins eId="ins_3">((fermo))</ins>.</p></content></paragraph>'),
+    ['(( (Registro) ))', "((1. Il registro contiene: \n a) il nome; \n b) la data. \n 2. E' pubblico.))", '((fermo))']);
+  const a = parseAkn(x).articles[0]!;
+  assert.match(flat(a), /1\. Il registro contiene: a\) il nome; b\) la data\. 2\. E' pubblico\./);
+  assert.equal(a.lost, undefined);
+});
 test('sentences: abbreviations, named units and doubtful stops', () => {
   assert.equal(periods("Si applica l'art. 5 del d.lgs. n. 3. Il resto e' fermo.").length, 2);
   assert.equal(periods("Come nell'allegato I. Il resto e' fermo.").length, 2);
@@ -102,4 +110,23 @@ test('places and joins: opening words of a letter, sentences called words, headi
   const old = ['Primo comma.', 'COMMA ABROGATO DAL D.L. 3 MAGGIO 2011, N. 9.', 'Terzo comma.', 'Quarto comma.'];
   assert.match(amend(old, [`1. ${ON} il terzo comma e' sostituito dal seguente: «Nuovo.».`]).doubts.join(), /conteggio dei commi incerto/);
   assert.deepEqual(amend(old, [`1. ${ON} il primo comma e' sostituito dal seguente: «Nuovo.».`]).doubts, []);
+});
+test('a range takes in the units nobody names, and passes over those long gone', () => {
+  const law = ['1. Uno.', '2. Due.', '2-bis. Due bis.', '4. Quattro.', '5. Cinque.'];
+  assert.equal(amend(law, ["1. I commi da 2 a 4 dell'articolo 5 della legge 1 marzo 2010, n. 99, sono abrogati."]).text.match(/ABROGATO/g)?.length, 3);
+});
+test('words changed throughout: the longer first, headings too', () => {
+  const r = amend(['(Lista della sede)', '1. La lista della sede. La lista.'], [`1. ${ON} sono apportate le seguenti modificazioni:`,
+    "a) la parola: «lista», ovunque ricorra, e' sostituita dalla seguente: «tavola»;", "b) le parole: «lista della sede», ovunque ricorrano, sono sostituite dalle seguenti: «elenco»."]);
+  assert.equal(r.text, '(Lista della sede) 1. La elenco. La tavola.');
+});
+test('a word misquoted by a letter is found, with a doubt; another figure is not', () => {
+  const law = ['1. Il gestore versa la somma annua di € 87 alla tesoreria provinciale.'];
+  const r = amend(law, [`1. ${ON} comma 1, le parole: «la somma annue di euro 87 alla tesoreria provincial» sono soppresse.`]);
+  assert.match(r.text, /^1\. Il gestore versa\.$/); assert.match(r.doubts.join(), /qualche differenza/);
+  assert.match(amend(law, [`1. ${ON} comma 1, le parole: «la somma annua di euro 88 alla tesoreria provinciale» sono soppresse.`]).doubts.join(), /non trovate/);
+});
+test('the last sentence of a paragraph with a list stands after the list', () => {
+  const law = ['1. Il registro contiene:', 'a) il nome;', 'b) la data.', "Il registro e' pubblico. La copia e' libera."];
+  assert.match(amend(law, [`1. ${ON} comma 1, l'ultimo periodo e' sostituito dal seguente: «La copia si paga.».`]).text, /pubblico\. La copia si paga\.$/);
 });

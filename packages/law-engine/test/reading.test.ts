@@ -51,7 +51,8 @@ reads('"l\'articolo 5 e il comma 3 dell\'articolo 6" are two', [`1. L'articolo 5
 reads('bare numbers go back to the articles', [`1. Sono abrogati gli articoli 1, commi 2 e 3, 4, 5, commi 1 e 2, 11, commi 1, 3, lettera a), 4 e 5, 12, e 14, ${L}.`],
   ['99 art. 1: via comma 2+comma 3', '99 art. 4: via article 4', '99 art. 5: via comma 1+comma 2', '99 art. 11: via comma 1+comma 4+comma 5', '99 art. 11 comma 3: via letter a', '99 art. 12: via article 12', '99 art. 14: via article 14']);
 reads('a list of labels broken by a line end', [`1. All'articolo 5, comma 1, ${L}, le lettere a),`, 'b) ed e) sono abrogate.'], ['99 art. 5 comma 1: via letter a+letter b+letter e']);
-doubts('a range of units is read and flagged', [`1. I commi da 7 a 9 dell'articolo 5 ${L} sono abrogati.`], /intervallo/, '5');
+reads('a range of units', [`1. I commi da 7 a 9 dell'articolo 5 ${L} sono abrogati.`], ['99 art. 5: via comma 7+comma 8+comma 9']);
+doubts('a range of articles is flagged: 7-bis may stand in it', [`1. Gli articoli da 7 a 9 ${L} sono abrogati.`], /intervallo/, '7');
 
 // Words
 reads('words from A to B, and to the end', [
@@ -133,4 +134,28 @@ reads('a list printed without a space', [`1. Gli articoli 4, 5,6-bis, commi 2 e 
 test('a full stop printed for a bracket does not end the list', () => {
   const t = buildTree(['Il ricorso contiene:', '1) le parti;', '2) i motivi;', '3. le prove.', 'Il ricorso si deposita.']);
   assert.deepEqual(t.map(n => n.kids.length), [3, 0]);
+});
+
+// Whole acts
+test('a whole act repealed save some places, or only as far as some places', () => {
+  const keep = (t: string) => { const e = edits(`1. E' abrogata la legge 1 marzo 2010, n. 99, ${t}.`); return e.map(x => [short(x), x.op?.t === 'repealAct' && x.op.keep?.map(k => k.article + k.path.map(s => ` ${s.kind} ${s.num}`).join('')), x.doubts.length]); };
+  assert.deepEqual(keep("ad eccezione dell'articolo 5, commi 1 e 2, e dell'articolo 7"), [['99: repealAct', ['5 comma 1', '5 comma 2', '7'], 0]]);
+  assert.deepEqual(edits('1. Sono abrogati:', "a) la legge 1 marzo 2010, n. 99, recante norme sul registro, limitatamente all'articolo 5;").map(short), ['99 art. 5: via article 5']);
+  assert.equal(keep("fatte salve le disposizioni piu' favorevoli")[0]![2], 1);
+});
+test('a decree without its minister is one of the same ministry', () => {
+  const act = { urn: 'urn:nir:ministero.prova:decreto:2021-06-01;50', type: '', title: '', published: '2021-06-02', closing: '',
+    articles: [{ annex: '', id: '1', label: '', nodes: buildTree(["1. All'articolo 2 del decreto 3 marzo 2010, n. 33, il comma 1 e' abrogato."]), raw: ["1. All'articolo 2 del decreto 3 marzo 2010, n. 33, il comma 1 e' abrogato."], notes: [] }] };
+  assert.equal(readEdits(act)[0]!.target?.urn, 'urn:nir:ministero.prova:decreto:2010-03-03;33');
+});
+reads('the new words named first', [`1. Alla legge 1 marzo 2010, n. 99, all'articolo 5, le denominazioni «A» e «B» sostituiscono, ovunque ricorrano, le seguenti: «C» e «D».`],
+  ['99 art. 5: C > A (sempre)', '99 art. 5: D > B (sempre)']);
+test('"wherever they stand" said above the list, and of several places', () => {
+  const es = edits(`1. Alla legge 1 marzo 2010, n. 99, ovunque ricorrano negli articoli 5 e 6:`, "a) la parola: «A» e' sostituita dalla seguente: «B»;");
+  assert.deepEqual(es.map(short), ['99 art. 5: A > B (sempre)', '99 art. 6: A > B (sempre)']);
+});
+reads('new units each in its own quotation', [`1. All'articolo 5 ${L}, dopo il comma 1 sono aggiunti i seguenti: «1-bis. A.». «1-ter. B.».`], ['99 art. 5: after comma 1 + comma']);
+test('a quotation never closed ends where an item of the act goes on', () => {
+  const m = mask("l'articolo 5 e' sostituito dal seguente: «Art. 5. 1. Dura dieci anni; aaa) gli articoli 13 e 14 sono abrogati;");
+  assert.match(m.text, /aaa\) gli articoli 13 e 14 sono abrogati/); assert.deepEqual([...m.bad], [0]);
 });

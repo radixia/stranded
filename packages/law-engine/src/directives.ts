@@ -16,9 +16,9 @@ export type Op =
   | { t: 'insertWords'; anchor: string; where: 'after' | 'before'; text: string; every: boolean }
   | { t: 'append'; what: 'words' | 'period'; text: string }
   | { t: 'prepend'; what: 'words' | 'period'; text: string }
-  | { t: 'replaceUnit'; units: Step[]; text: string }
+  | { t: 'replaceUnit'; units: Step[]; run?: boolean; text: string }
   | { t: 'insertUnit'; kind: UnitKind; anchor?: Step; where: 'after' | 'before' | 'end' | 'start'; text: string }
-  | { t: 'repealUnit'; units: Step[]; how: 'abrogato' | 'soppresso' }
+  | { t: 'repealUnit'; units: Step[]; run?: boolean; how: 'abrogato' | 'soppresso' }
   /** The whole act is repealed: the edit holds for each of its articles, save those of `keep` or the commas of them named there. */
   | { t: 'repealAct'; keep?: { article: string; path: Step[] }[] }
   /** A whole annex, new or replaced, line by line. */
@@ -531,17 +531,18 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       if (how === 'replace' && (isBlock || where.some(x => x.p.run))) put(path, full, c0, undefined, [...d, 'altri articoli dello stesso gruppo possono perdere il loro testo'], undefined);
       return { used, next };
     }
-    const groups = new Map<string, { c: Ctx; units: Step[]; d: string[] }>();
+    const groups = new Map<string, { c: Ctx; units: Step[]; run?: boolean; d: string[] }>();
     for (const x of where) {
       const u = x.c.path[x.c.path.length - 1];
       if (!u || !x.p.path.length) return undefined;
       const c = { ...x.c, path: x.c.path.slice(0, -1) }, k = JSON.stringify([c.target, c.article, c.path, u.kind]);
-      const g = groups.get(k) ?? { c, units: [], d: [...outside(x.p), ...(x.p.run ? ['intervallo: unita\' intermedie da controllare'] : [])] };
+      const g = groups.get(k) ?? { c, units: [], d: outside(x.p) };
+      if (x.p.run) g.run = true;
       g.units.push(u); groups.set(k, g); next.push(c);
     }
     if (groups.size > 1 && new Set([...groups.values()].map(g => g.units.map(u => u.kind + u.num).join())).size > 1) doubts.push('un solo testo per piu\' unita\'');
     if (/capovers/i.test(loc)) doubts.push('capoverso: numero del comma da controllare');
-    for (const g of groups.values()) put(path, full, g.c, { t: 'replaceUnit', units: g.units, text: raw }, [...doubts, ...g.d]);
+    for (const g of groups.values()) put(path, full, g.c, { t: 'replaceUnit', units: g.units, ...(g.run ? { run: true } : {}), text: raw }, [...doubts, ...g.d]);
     return { used, next };
   }
 
@@ -585,7 +586,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       return cur;
     }
     if (!pick.length) return undefined;
-    const groups = new Map<string, { c: Ctx; units: Step[]; d: string[] }>(), next: Ctx[] = [];
+    const groups = new Map<string, { c: Ctx; units: Step[]; run?: boolean; d: string[] }>(), next: Ctx[] = [];
     for (const { c, p } of pick) {
       const own = p.path[p.path.length - 1], u = own ?? (p.article !== undefined ? { kind: 'article' as const, num: p.article } : undefined);
       if (!u) {
@@ -594,11 +595,12 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       }
       const host = own ? { ...c, path: c.path.slice(0, -1) } : c;
       const k = JSON.stringify([host.target, u.kind === 'article' ? u.num : host.article, host.path, u.kind]);
-      const g = groups.get(k) ?? { c: host, units: [], d: [...outside(p), ...(p.run ? ['intervallo: unita\' intermedie da controllare'] : []), ...(p.the || listed ? [] : ['parte dell\'istruzione non letta'])] };
+      const g = groups.get(k) ?? { c: host, units: [], d: [...outside(p), ...(p.run && u.kind === 'article' ? ['intervallo: unita\' intermedie da controllare'] : []), ...(p.the || listed ? [] : ['parte dell\'istruzione non letta'])] };
       if (!g.units.some(x => x.num === u.num)) g.units.push(u);
+      if (p.run) g.run = true;
       groups.set(k, g); next.push(host);
     }
-    for (const g of groups.values()) put(path, full, g.c, { t: 'repealUnit', units: g.units, how }, [...doubts, ...g.d], g.units[0]!.kind === 'article' ? g.units[0]!.num : g.c.article);
+    for (const g of groups.values()) put(path, full, g.c, { t: 'repealUnit', units: g.units, ...(g.run && g.units[0]!.kind !== 'article' ? { run: true } : {}), how }, [...doubts, ...g.d], g.units[0]!.kind === 'article' ? g.units[0]!.num : g.c.article);
     return next.length ? next : cur;
   }
 

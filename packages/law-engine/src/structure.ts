@@ -1,7 +1,7 @@
 import { LATIN, TRIPLE, node, type Node } from './model.ts';
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
-const COMMA = new RegExp(`^(\\d+(?:[ -]?(?:${LATIN}))?(?:\\.\\d+)*)\\s*\\.\\s*(?=\\D|$)`, 'i');
+const COMMA = new RegExp(`^(\\d+(?:[ .-]?(?:${LATIN}))?(?:\\.\\d+)*)\\s*\\.\\s*(?=\\D|$)`, 'i');
 const LETTER = new RegExp(`^((?:[a-z]{1,2}|${TRIPLE})(?:[ -]?(?:${LATIN}))?(?:\\.\\d+)*)\\)\\s*`, 'i');
 const NUMBER = new RegExp(`^(\\d+(?:[ -]?(?:${LATIN}))?)\\)\\s*`, 'i');
 const SUB = /^(\d+(?:\.\d+)+(?:-\w+)?)\)\s*/;
