@@ -100,11 +100,12 @@ export function findArticle(all: Article[], annex: string, id: string): { articl
   const c = all.filter(a => a.id === id);
   // "Testo unico" may be only what people call an act whose articles are its own.
   const named = annex ? c.find(a => a.annex && sameBook(annex, a.annex)) : undefined;
-  if (annex && !named && isAnnexKey(annex) && c.length > 1) return { doubt: `articolo ${id} non trovato in ${annex}` };
   // "Articolo 13 della tariffa": the annex may be filed as "Allegato A" and call itself a tariff only inside.
-  if (annex && !named && isAnnexKey(annex) && !annex.includes('/')) {
-    const inside = c.filter(a => a.annex && new RegExp(`\\b${annex.replace(/-/g, ' ')}\\b`, 'i').test(a.raw.slice(0, 4).join(' ').slice(0, 300)));
+  const word = annex.split('/').find(isDoc);
+  if (word && !named && isAnnexKey(annex)) {
+    const inside = c.filter(a => a.annex && new RegExp(`\\b${word.replace(/-/g, ' ')}\\b`, 'i').test(a.raw.slice(0, 4).join(' ').slice(0, 300)));
     if (inside.length === 1) return { article: inside[0]! };
+    if (c.length > 1) return { doubt: `articolo ${id} non trovato in ${annex}` };
   }
   const hit = named ?? c.find(a => !a.annex);
   if (hit) return { article: hit, ...(!annex && c.length > 1 ? { doubt: `l'articolo ${id} esiste sia nell'atto sia in un suo allegato` } : {}) };
@@ -222,7 +223,7 @@ function hits(t: string, what: string): [number, number][] {
   return out;
 }
 
-export function applyAnnex(a: Article, places: Slot[], op: Op, name = a.id): Applied {
+export function applyAnnex(a: Article, places: Slot[], op: Op, name = a.id, withAct = false): Applied {
   let t = a.nodes.map(n => n.text).join('\n');
   const doubts: string[] = [], no = (why: string): Applied => ({ ok: false, doubts: [why] });
   const done = (): Applied => { a.nodes = annexNodes(t.split('\n').map(squash).filter(Boolean)); return { ok: true, doubts: [...new Set(doubts)] }; };
@@ -359,8 +360,8 @@ export function applyAnnex(a: Article, places: Slot[], op: Op, name = a.id): App
       return done();
     }
     case 'repealAct': {
-      // Normattiva keeps the title it files the annex under.
-      t = `${HEADING.exec(a.annex.split(/ - |-(?=[A-Z])/).pop()!)?.[0] ?? ''}\n${GONE('PROVVEDIMENTO')}`;
+      // Repealed with its act, an annex keeps the title Normattiva files it under; repealed alone, its printed one.
+      t = `${(withAct ? undefined : HEADING.exec(t)?.[0]) ?? HEADING.exec(a.annex.split(/ - |-(?=[A-Z])/).pop()!)?.[0] ?? ''}\n${GONE('PROVVEDIMENTO')}`;
       return done();
     }
   }

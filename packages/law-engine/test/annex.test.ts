@@ -51,6 +51,11 @@ test('an article of rules printed in an annex, named with the annex after it', (
   assert.equal(r.edits[0]!.article, '1'); assert.equal(r.edits[0]!.target?.annex, 'allegato-2');
   assert.match(r.text, /Norma nuova/);
 });
+test('a tariff filed as "Allegato A" is found by what it calls itself', () => {
+  const all = [article('3', ['1. Norma.']), article('3', ['Articolo della tariffa 3', 'Pane: euro 1.'], 'Allegato A'), article('3', ['Atti esenti.'], 'Allegato B')];
+  assert.equal(findArticle(all, 'tariffa', '3').article, all[1]);
+  assert.match(findArticle(all, 'prospetto', '3').doubt!, /non trovato/);
+});
 test('a table to be worked out from quantities is handed to a person', () => {
   const r = amend(A2, ["1. La dotazione organica di cui alla tabella A allegata al decreto legislativo 1 marzo 2010, n. 99, e' incrementata di cinque unita'."]);
   assert.equal(r.edits[0]!.article, 'tabella-a');

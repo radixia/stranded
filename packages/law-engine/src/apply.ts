@@ -313,7 +313,7 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     if (!op) r = fail(e.doubts[0] ?? 'istruzione non compresa');
     else if (e.place || op.t === 'repealAct' && cur && isAnnexKey(cur.id)) {
       if (!cur && op.t === 'setAnnex' && op.raw.length) cur = { annex: e.article!, id: e.article!, label: '', nodes: [], raw: op.raw, notes: [] };
-      r = cur ? applyAnnex(cur, e.place ?? [], op, e.article) : fail(`allegato da modificare non trovato: ${e.article}`);
+      r = cur ? applyAnnex(cur, e.place ?? [], op, e.article, !e.place) : fail(`allegato da modificare non trovato: ${e.article}`);
     }
     else if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
       const arts = readArticles(closed(op.text), e.target?.annex ?? '');
