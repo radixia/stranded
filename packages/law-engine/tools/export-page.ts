@@ -20,7 +20,7 @@ const name = (urn: string) => {
 };
 const cache = new Map<string, Act>();
 const text = async (urn: string, d: string) => {
-  const k = `${urn}@${d}`; if (!cache.has(k)) cache.set(k, parseAkn(await n.akn(await n.resolve(urn), d))); return cache.get(k)!;
+  const k = `${urn}@${d}`; if (!cache.has(k) && cache.size >= 6) cache.delete(cache.keys().next().value!); if (!cache.has(k)) cache.set(k, parseAkn(await n.akn(await n.resolve(urn), d))); return cache.get(k)!;
 };
 /** Drop the long stretches all the texts share at the start and at the end; the page shows only what is near a change. */
 const clip = (ts: string[]): string[] => {
