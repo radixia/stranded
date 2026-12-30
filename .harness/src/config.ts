@@ -82,6 +82,16 @@ export const roadmap = z.strictObject({
     mockups: folder.optional(),
     tokens: folder.optional(),
   }).optional(),
+  // For a product made of agents. Each combined commit runs scenarios many times, with models behind a relay.
+  evaluations: z.strictObject({
+    folder,
+    // The only models that the product and the judge can use. USD per million tokens.
+    models: z.record(z.string().min(1), z.strictObject({
+      provider: z.enum(['anthropic', 'openai']),
+      price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }),
+    })),
+    parallel: z.number().int().min(1).max(256).default(4),
+  }).optional(),
   // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
   // Git keeps the lines of both sides there, and the combined commit is checked like any other.
   additive: z.array(z.string().regex(/^[^\s#!"][^\s"]*$/)).default([]),
@@ -254,9 +264,9 @@ export function roadmapSettings(config: Config) {
   const settings = config.roadmap ?? roadmap.parse({})
   const found = loadRoles(config.roleFolders, route)
   const { testCheck } = settings
-  const { browser } = settings
-  const roles = Object.fromEntries(Object.entries(found).filter(([, r]) => r.steps[0] !== 'test' || (testCheck !== false && (!r.browser || browser)))
-    .map(([id, r]) => [id, r.steps[0] === 'test' ? { ...r, check: r.check ?? (r.browser ? browser!.check : testCheck || undefined) } : r])) as typeof found
+  const { browser, evaluations } = settings
+  const roles = Object.fromEntries(Object.entries(found).filter(([, r]) => r.steps[0] !== 'test' || (testCheck !== false && (!r.browser || browser) && (!r.scenarios || evaluations)))
+    .map(([id, r]) => [id, r.scenarios ? { ...r, writes: [evaluations!.folder + '/**'] } : r.steps[0] === 'test' ? { ...r, check: r.check ?? (r.browser ? browser!.check : testCheck || undefined) } : r])) as typeof found
   for (const id of Object.keys(settings.routes)) if (!roles[id]) throw Error('routes: ' + id + ' is not a role that is turned on')
   // The settings file decides, then the role's own file, then the role that usually takes this step.
   const routes = (role: string, fallback: Role): Route[] => {
@@ -278,7 +288,7 @@ export function roadmapSettings(config: Config) {
   const checked = {
     ...settings,
     // Approved like a specification.
-    protect: [...settings.protect, ...(browser?.mockups ? [browser.mockups + '/**'] : []), ...(browser?.tokens ? [browser.tokens] : [])],
+    protect: [...settings.protect, ...(browser?.mockups ? [browser.mockups + '/**'] : []), ...(browser?.tokens ? [browser.tokens] : []), ...(evaluations ? [evaluations.folder + '/**'] : [])],
     roles,
     routes: {
       architect: routes('architect', 'architect'),

@@ -70,6 +70,8 @@ export function render(s: Summary) {
     ...(s.idleForDependenciesMs ? ['Free agents while features waited for others to land: ' + time(s.idleForDependenciesMs) + ' of agent time'] : []),
     chainLine(s.longestChain, s.total),
     ...(Object.keys(s.testFiles).length ? ['Test files written by separate agents: ' + Object.entries(s.testFiles).map(([role, n]) => role + ' ' + n).join(', ')] : []),
+    ...s.evaluations.map((e) => 'Evaluation ' + e.name + ': ' + plain(e.detail).split('\n')[0]),
+    ...(s.evaluationRuns ? [s.evaluationRuns + ' runs of the product with its models' + (s.refusedVersions ? '. ' + s.refusedVersions + ' versions were not good enough' : '')] : []),
     ...(s.records ? [s.records.length ? 'Approved records: ' + s.records.map((path) => path.match(/(?:PRD|ADR)-\d+/)?.[0] ?? path).join(', ')
       : 'Built without approved PRDs or ADRs, because planning was skipped'] : []),
     'Branch ' + s.branch + ' at ' + s.tip.slice(0, 12) + (s.merged ? ', merged' : ''),
@@ -127,6 +129,8 @@ function progress(log: (text: string) => void) {
     if (event.type === 'run.started') log('Run ' + event.run + ' on branch ' + event.branch)
     if (event.type === 'base.checked') log('Checks pass on the starting commit (' + time(event.ms) + ')')
     if (event.type === 'tests.sealed') log('· ' + event.feature + ': ' + event.role + ' wrote ' + Object.keys(event.files).length + ' files that its developer does not see')
+    if (event.type === 'evaluation.decided') log((event.pass ? '· ' : '↻ ') + 'evaluation ' + event.evaluation + ': ' + plain(event.detail).split('\n')[0])
+    if (event.type === 'judge.measured') log('· the judge ' + event.judge + ' agrees with ' + event.agreed + ' of ' + event.total + ' verdicts of a person')
     if (event.type === 'work.failed') log('↻ ' + event.feature + ': ' + event.kind + ' failed on ' + event.route)
     if (event.type === 'feature.queued') log('· ' + event.feature + ' is ready to land')
     if (event.type === 'landing.split') log('÷ ' + event.features.length + ' features fail together (' + event.kind + '). Trying them in halves')

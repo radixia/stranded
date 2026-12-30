@@ -3,10 +3,16 @@ import type { Feature } from './model.js'
 export type Usage = { inputTokens: number; outputTokens: number; costUsd?: number }
 // Where the cost of a call comes from: its runner, its tokens and a price, or only the `cost` in the settings.
 export type Source = 'reported' | 'computed' | 'estimated'
-export type Kind = 'checks' | 'review' | 'guard' | 'conflict'
+export type Kind = 'checks' | 'evaluation' | 'review' | 'guard' | 'conflict'
 export type StepRole = string
 // The version of the journal format. Raise it when an older reader would misunderstand a new journal.
-export const format = 2
+export const format = 3
+// The role of runs of the product and of questions to its judge. They cost money and are no agents of this run.
+export const evaluation = 'evaluation'
+// One run of a scenario on one version, or the price of a question. Without `pass` it does not count.
+export type Sample = { key: string; scenario?: string; critical?: boolean; pass?: boolean; reason?: string; observed?: string }
+export type Tried = { evaluation: string; place: number; spent: number; scenarios: Record<string, { good: number; runs: number; critical: boolean }>; bad: { scenario: string; reason: string; observed?: string }[] }
+export type Verdict = { evaluation: string; key: string; pass: boolean; good: number; runs: number; low: number; high: number; detail: string }
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 // All places for agents, those only a developer can take if each role has its own, and the most open features.
 type Capacity = { agents?: number; developers?: number; openFeatures?: number }
@@ -17,7 +23,7 @@ export type Event =
   | { type: 'run.resumed'; cut: number; unpriced?: number } & Capacity & Roles
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
-  | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string }
+  | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string; sample?: Sample }
   | { type: 'spec.proposed'; feature: string; text: string; sha: string }
   | { type: 'spec.asked'; feature: string }
   | { type: 'spec.decided'; feature: string; sha: string; approved: boolean }
@@ -30,6 +36,10 @@ export type Event =
   | { type: 'tests.written'; feature: string; revision: string; files: Record<string, number> }
   // Pairs of page and mockup, by the hash of both pictures, that a reviewer accepted or left to the owner.
   | { type: 'screens.reviewed'; commit: string; pairs: string[]; unclear?: string; names?: string[] }
+  // Whether one version of the product is good enough. It holds for every commit with the same files.
+  | ({ type: 'evaluation.decided'; commit: string } & Verdict)
+  // How often the judge agreed with a person, on examples that pass and on those that do not.
+  | { type: 'judge.measured'; judge: string; agreed: number; total: number; ok: boolean }
   | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string; patch?: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
   // One run of setup and the landing checks on one commit. Without a command, everything passed.
@@ -98,6 +108,17 @@ export type State = {
   features: Map<string, FeatureState>
   screens: Set<string>
   unclear: { commit: string; text: string; names: string[] }[]
+  // By version: everything it did so far, and what was decided. More runs add up, and none replaces another.
+  tried: Record<string, Tried>
+  verdicts: Record<string, Verdict>
+  // Versions tried since the last one that landed, by evaluation.
+  places: Record<string, number>
+  evaluated: Map<string, Record<string, string>>
+  // The version that is in place, by evaluation.
+  current: Record<string, string>
+  judges: Record<string, boolean>
+  // Steps that were no agents of this run.
+  runs: number
   queue: string[]
   prepared?: { candidate: string; onto: string; features: string[] }
   steps: number
@@ -154,17 +175,35 @@ const leave = (f: FeatureState, at: number) => {
   f.queuedMs += at - (f.queuedAt ?? at)
   delete f.queuedAt
 }
+const agentsOf = (state: State) => [...state.active.values()].filter((s) => s.role !== evaluation)
 // Account for the time since the previous event, while nothing changed.
 function pass(state: State, ms: number) {
   if (state.queue.length) state.queueMs += ms
   const { agents = 0, developers, openFeatures = Infinity } = state.capacity
-  const busy = [...state.active.values()].filter((s) => developers === undefined || s.role === 'developer').length
+  const busy = agentsOf(state).filter((s) => developers === undefined || s.role === 'developer').length
   const free = Math.min((developers ?? agents) - busy, openFeatures - state.open.size)
   if (!ms || free <= 0) return
   let held = 0
   for (const f of state.features.values())
     if (f.status === 'approved' && !lost(state, f) && f.dependsOn.some((d) => state.features.get(d)!.status !== 'landed')) held++
   state.idleMs += ms * Math.min(free, held)
+}
+
+function sampled(state: State, name: string, { key, scenario, critical = false, pass, reason, observed }: Sample, cost: number) {
+  const tried = (state.tried[key] ??= { evaluation: name, place: (state.places[name] = (state.places[name] ?? 0) + 1) - 1, spent: 0, scenarios: {}, bad: [] })
+  tried.spent += cost
+  if (scenario === undefined || pass === undefined) return
+  const tally = (tried.scenarios[scenario] ??= { good: 0, runs: 0, critical })
+  tally.runs++
+  if (pass) tally.good++
+  else tried.bad.push({ scenario, reason: reason ?? '', observed })
+}
+// What landed is what later versions are compared with.
+function settle(state: State, commit: string) {
+  for (const [name, key] of Object.entries(state.evaluated.get(commit) ?? {})) {
+    state.current[name] = key
+    state.places[name] = 0
+  }
 }
 
 export function apply(state: State, event: Recorded) {
@@ -185,7 +224,7 @@ export function apply(state: State, event: Recorded) {
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
         passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0,
         capacity: { agents: event.agents, developers: event.developers, openFeatures: event.openFeatures },
-        screens: new Set(), unclear: [],
+        screens: new Set(), unclear: [], tried: {}, verdicts: {}, places: {}, evaluated: new Map(), current: {}, judges: {}, runs: 0,
         features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0, queuedMs: 0 }])),
       })
       break
@@ -205,11 +244,16 @@ export function apply(state: State, event: Recorded) {
       break
     case 'base.checked':
       state.baseChecked = true
+      settle(state, state.base)
       break
     case 'step.started':
       state.steps = event.step
       state.active.set(event.step, event)
-      state.peak = Math.max(state.peak, state.active.size)
+      if (event.role === evaluation) {
+        state.runs++
+        break
+      }
+      state.peak = Math.max(state.peak, agentsOf(state).length)
       state.peaks[event.role] = Math.max(state.peaks[event.role] ?? 0, [...state.active.values()].filter((s) => s.role === event.role).length)
       if (event.role === 'developer') for (const name of event.features) state.open.add(name)
       state.peakOpen = Math.max(state.peakOpen, state.open.size)
@@ -219,6 +263,7 @@ export function apply(state: State, event: Recorded) {
       state.active.delete(event.step)
       state.spent += event.cost ?? 0
       if (event.cost === undefined) state.unpriced++
+      if (event.sample && step) sampled(state, step.route, event.sample, event.cost ?? 0)
       if (step && event.cost !== undefined) {
         const s = score(state, step.role + ':' + step.route)
         s.most = Math.max(s.most, event.cost)
@@ -260,6 +305,13 @@ export function apply(state: State, event: Recorded) {
     case 'screens.reviewed':
       for (const sha of event.pairs) state.screens.add(sha)
       if (event.unclear) state.unclear.push({ commit: event.commit, text: event.unclear, names: event.names ?? [] })
+      break
+    case 'evaluation.decided':
+      state.verdicts[event.key] = event
+      state.evaluated.set(event.commit, { ...state.evaluated.get(event.commit), [event.evaluation]: event.key })
+      break
+    case 'judge.measured':
+      state.judges[event.judge] = event.ok
       break
     case 'tests.sealed': {
       const f = feature(event.feature)
@@ -334,6 +386,7 @@ export function apply(state: State, event: Recorded) {
       }
       state.queue = state.queue.filter((name) => !event.features.includes(name))
       state.tip = event.candidate
+      settle(state, event.candidate)
       state.landings++
       delete state.prepared
       break
@@ -442,7 +495,11 @@ export function summary(state: State) {
     blocked: count((f) => !['failed', 'rejected'].includes(f.status) && lost(state, f)),
     elapsedMs,
     humanMs: state.humanMs,
-    agentSteps: state.steps,
+    agentSteps: state.steps - state.runs,
+    // Runs of the product with its models, and what is known of the version in place.
+    evaluationRuns: Object.values(state.tried).flatMap((t) => Object.values(t.scenarios)).reduce((sum, t) => sum + t.runs, 0),
+    evaluations: Object.entries(state.current).map(([name, key]) => ({ name, ...state.verdicts[key], spentUsd: state.tried[key]?.spent ?? 0 })),
+    refusedVersions: Object.values(state.verdicts).filter((v) => !v.pass).length,
     peakAgents: state.peak,
     peakByRole: state.peaks,
     peakOpenFeatures: state.peakOpen,

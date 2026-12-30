@@ -19,7 +19,7 @@ const file = (head: string, body = 'Do it.') => '---\npurpose: P\n' + head + '\n
 
 test('the roles that come with the harness are valid, and the optional ones start turned off', () => {
   for (const name of readdirSync(own)) readRole(name.slice(0, -3), readFileSync(join(own, name), 'utf8'), anything)
-  assert.deepEqual(Object.keys(loadRoles([own], anything)).sort(), ['acceptance-tester', 'architect', 'browser-tester', 'developer', 'integration-tester', 'reviewer', 'unit-tester'])
+  assert.deepEqual(Object.keys(loadRoles([own], anything)).sort(), ['acceptance-tester', 'architect', 'browser-tester', 'developer', 'integration-tester', 'reviewer', 'scenario-writer', 'unit-tester'])
 })
 
 test('a wrong role file is refused with its name and the reason', () => {
@@ -29,6 +29,8 @@ test('a wrong role file is refused with its name and the reason', () => {
     ['analyst', file('steps: [advise]', 'a\u200bb'), /visible characters/],
     ['analyst', file('steps: [develop]'), /can only advise and review/],
     ['analyst', file('steps: [advise]\nwrites: ["src/**"]'), /only the developer writes/],
+    ['tester', file('steps: [test]\nscenarios: true'), /a role with scenarios needs sealed/],
+    ['evaluation', file('steps: [advise]'), /choose another name/],
     ['tester', file('steps: [test]'), /say with writes where its tests go/],
     ['tester', file('steps: [test, review]\nwrites: ["t/**"]'), /only write tests/],
     ['tester', file('steps: [test]\nwrites: ["t/**"]\ncheck: [node, --test]'), /once after the command/],

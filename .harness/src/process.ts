@@ -334,7 +334,10 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
     const inside = (list: string[], path: string) => list.some((entry) => path === entry || path.startsWith(entry + '/'))
     for (const path of files)
       if (!inside(covered, path) || inside(shown, path)) args.push('--ro-bind', '/dev/null', path)
-    for (const path of hide) if (!covered.includes(path)) args.push('--tmpfs', path)
+    for (const path of hide) {
+      if (statSync(path).isDirectory()) { if (!covered.includes(path)) args.push('--tmpfs', path) }
+      else if (!inside(covered, path) || inside(shown, path)) args.push('--ro-bind', '/dev/null', path)
+    }
     if (inside(hide, cwd)) args.push('--ro-bind', cwd, cwd)
     args.push('--bind', scratch, scratch)
     if (writable) {
@@ -345,6 +348,10 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
   }
   throw Error('A write sandbox is required. Use macOS sandbox-exec or Linux bubblewrap.')
 }
+
+// Where this machine keeps logins and keys. Code under test has no business there.
+export const logins = () =>
+  ['.aws', '.claude', '.claude.json', '.codex', '.gemini', '.config/anthropic', '.config/gcloud', '.config/gh', '.netrc', '.ssh'].map((path) => join(homedir(), path))
 
 export async function isolated(cwd: string, argv: string[], writable = true, hide: string[] = []) {
   const scratch = temp()

@@ -1,22 +1,25 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { placesOf, type Config, type Route, type Settings } from '../config.js'
+import { dir, placesOf, type Config, type Route, type Settings } from '../config.js'
 import { filled, isCore, type Kind as StepKind } from '../roles.js'
 import { baseline, clean, head, locked, promote } from '../git.js'
-import { StepError, clip, discard, isolated, redact } from '../process.js'
+import { StepError, clip, discard, isolated, logins, redact } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
 import { Checkouts, Conflict, Limit, beyond, conflicts, forbidden, g, isAncestor, keepLanded, keepPartial, matching, merge, record, some, undo, unresolved } from './checkout.js'
 import { Journal } from './journal.js'
 import { named, odd, Sealed, withoutLines, type Files } from './sealed.js'
 import { browse, readMockups, type Mockup } from './mockups.js'
+import { keyOf, readEvaluations, readMore, type Evaluation, type Scenario } from './evaluations.js'
+import { ask, attempt, conclude, explain, type Paid } from './evaluate.js'
+import { keys, Relay, type Provider } from './relay.js'
 import { hidden, plain, sha256, specFile, type Feature } from './model.js'
 import {
-  apply, choose, fold, format, lost, settled, summary,
-  type Event, type FeatureState, type Kind, type Recorded, type Source, type State, type StepRole, type Usage,
+  apply, choose, evaluation, fold, format, lost, settled, summary,
+  type Event, type FeatureState, type Kind, type Recorded, type Sample, type Source, type State, type StepRole, type Usage,
 } from './state.js'
 
 export type Worker = (
@@ -34,6 +37,8 @@ export type Deps = {
   // Called at every point where a crash could lose or repeat work. Tests kill the process here.
   crash?: (point: string) => void
   backoffMs?: number
+  // Where the models of an evaluated product are. Tests put a stand-in here.
+  services?: Record<Provider, string>
 }
 
 // Stops new work and keeps everything recorded so far. The run can be resumed.
@@ -48,6 +53,12 @@ class Failure extends Rejection {
   // `raw` is for those who may see the tests, and is only set if the message leaves something out.
   constructor(readonly command: string, message: string, readonly raw?: string) {
     super('checks', message)
+  }
+}
+// The product is not good enough. `raw` is for the authors of the scenarios of these features, who may see them.
+class Unfit extends Rejection {
+  constructor(message: string, readonly raw: string, readonly unseen: string[]) {
+    super('evaluation', message)
   }
 }
 // A combined commit on its way to the integration branch, built on the tip or on the lane before it.
@@ -101,7 +112,12 @@ export class Engine {
   // What nobody may read, and what the authors of hidden tests may not read either.
   private hide: string[] = []
   private hideCode: string[] = []
+  // Commands of the product may not read logins and keys of this machine either, once it uses models itself.
+  private hideRun: string[] = []
   private mockups: Mockup[] = []
+  private evaluations: Evaluation[] = []
+  private relay?: Relay
+  private readonly tries: Limit
   private readonly builds: Limit
   private readonly agents: Record<StepRole, Limit>
   private readonly proposals: Limit
@@ -126,8 +142,8 @@ export class Engine {
       for (const [role, routes] of Object.entries(settings.routes))
         for (const r of routes)
           if (r.cost === undefined) throw Error('A spending limit needs an estimated cost per call for ' + role + ' route ' + r.name)
-    for (const { id, check } of this.testers())
-      if (!check)
+    for (const { id, check, scenarios } of this.testers())
+      if (!check && !scenarios)
         throw Error('Say how ' + id + " runs the tests it writes: testCheck: [node, --test, '{files}'] in the roadmap section of harness.yaml. With testCheck: false, developers write the tests of their own features")
     this.checkouts = new Checkouts(config.repo, state.run)
     this.sealed = new Sealed(config.repo, state.run, dirname(journal.file))
@@ -144,6 +160,7 @@ export class Engine {
     this.open = new Limit(settings.openFeatures ?? Infinity)
     this.checks = new Limit(settings.checks)
     this.slots = new Limit(settings.lanes)
+    this.tries = new Limit(settings.evaluations?.parallel ?? 1)
     const attributes = join(dirname(journal.file), 'attributes')
     writeFileSync(attributes, settings.additive.map((pattern) => pattern + ' merge=union\n').join(''))
     this.options = settings.additive.length ? ['-c', 'core.attributesFile=' + attributes] : []
@@ -221,9 +238,10 @@ export class Engine {
     try {
       if (state.merged) return summary(state)
       await this.checkouts.clear()
-      const { browser } = this.settings
+      const { browser, evaluations } = this.settings
       if (browser?.mockups) this.mockups = await readMockups(this.config.repo, state.base, browser.mockups)
-      if (this.mockups.length || this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
+      if (evaluations) await this.prepareEvaluations(evaluations)
+      if (this.mockups.length || this.evaluations.length || this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
         this.sealed.clear()
         // Other steps keep the messages of their agents in temporary folders.
         this.hide = [...this.sealed.hidden(), tmpdir()]
@@ -231,6 +249,7 @@ export class Engine {
           ...this.hide, this.checkouts.root, await g(this.config.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
         ]
       }
+      this.hideRun = [...this.hide, ...(this.evaluations.length ? this.secrets() : [])]
       await this.reconcile()
       await this.checkBase()
       const work = [...state.features.values()].map((f) => () => this.live(f))
@@ -272,6 +291,7 @@ export class Engine {
       return summary(state)
     } finally {
       await this.checkouts.clear().catch((error) => console.warn('Check temporary worktrees:', excerpt(error)))
+      await this.relay?.close()
       if (this.hide.length) this.sealed.clear()
       const kept = new Set(state.unclear.map((u) => this.screens(u.commit)))
       if (existsSync(this.screens(''))) for (const name of readdirSync(this.screens(''))) if (!kept.has(this.screens(name))) discard(this.screens(name))
@@ -310,7 +330,11 @@ export class Engine {
         await clean(cwd, this.state.base)
         const { browser } = this.settings
         if (browser) await this.commands(cwd, [browse(browser, [], { mockups: this.due(new Set()) })])
+        for (const e of this.evaluations) await this.trust(e)
+        const unfit = await this.assess(this.state.base, [])
+        if (unfit) throw unfit
       } catch (error) {
+        if (error instanceof Halt) throw error
         throw Error('The checks fail before any change, so nothing was started.\n' + excerpt(error))
       }
     })
@@ -341,7 +365,7 @@ export class Engine {
   private async commands(cwd: string, commands: string[][]) {
     for (const argv of commands) {
       if (this.halted) throw this.halted
-      await isolated(cwd, argv, true, this.hide)
+      await isolated(cwd, argv, true, this.hideRun)
     }
   }
 
@@ -421,7 +445,7 @@ export class Engine {
   }
   // Whether a step fits under the limit together with everything in flight. Steps usually cost less
   // than what is reserved for them, so it may fit later. Stops the run if it never can.
-  private fits(role: StepRole, route: Route) {
+  private fits(role: StepRole, route: Pick<Route, 'name'>) {
     if (this.halted) throw this.halted
     const { state, settings: { budgetUsd } } = this
     if (budgetUsd === undefined) return true
@@ -449,7 +473,7 @@ export class Engine {
   // it reserved: ten calls that reserved $1 and cost $3 can end $20 above it. With maxCost, a runner stops
   // a call there, so each can only exceed it by the turn it was in.
   private price(role: StepRole, name: string) {
-    const route = this.settings.routes[role].find((r) => r.name === name)
+    const route = role === evaluation ? this.evaluations.find((e) => e.name === name) as Partial<Route> | undefined : this.settings.routes[role].find((r) => r.name === name)
     const cost = route?.maxCost ?? route?.cost
     const most = this.state.scores[role + ':' + name]?.most
     return cost === undefined && !most ? undefined : Math.max(cost ?? 0, most ?? 0)
@@ -688,15 +712,16 @@ export class Engine {
   }
   // One author of tests at work in its own checkout, until what it leaves can be used. `judge` says what is wrong.
   private async author(id: string, cwd: string, f: FeatureState, task: string, note: string | undefined, judge: (revision: string, answer: string) => Promise<string | undefined>) {
-    const { writes, tests = writes!, sealed } = this.settings.roles[id]
+    const { writes, tests = writes!, sealed, scenarios } = this.settings.roles[id]
     for (let round = 1; ; round++) {
       const before = await head(cwd)
       const answer = await this.step(
         'test', id, this.settings.routes[id][0], cwd,
         [
-          task, 'You may only write ' + some(writes!) + '. The files with tests are ' + some(tests) + '.',
-          sealed ? 'Only add files, with the name ' + f.id + ' as a folder or in front of the first dot, such as ' + f.id + '.test.ts.' : '',
-          'Test each acceptance criterion and name it in the title of its test. Every new file has to fail without the feature.',
+          task, 'You may only write ' + some(writes!) + '.' + (scenarios ? '' : ' The files with tests are ' + some(tests) + '.'),
+          sealed ? 'Only add files, with the name ' + f.id + ' as a folder or in front of the first dot, such as ' + f.id + (scenarios ? '.yaml.' : '.test.ts.') : '',
+          scenarios ? 'Cover each acceptance criterion that depends on what the agents do.'
+            : 'Test each acceptance criterion and name it in the title of its test. Every new file has to fail without the feature.',
           'Leave Git operations to the controller.',
           this.follow('Follow these approved decisions: ', '.project/adrs/'),
           note ? 'This came back. Correct your tests where they are wrong. Keep them where they follow the specification. ' + data + note : '',
@@ -724,7 +749,7 @@ export class Engine {
       // One start of the product for all of them.
       if (id && this.settings.roles[id].browser && browser) {
         if (this.halted) throw this.halted
-        const output = await isolated(cwd, browse(browser, files, { each: true }), true, this.hide)
+        const output = await isolated(cwd, browse(browser, files, { each: true }), true, this.hideRun)
         passing.push(...(JSON.parse(output.split('\n').at(-1)!) as string[]))
       } else
       for (const file of files)
@@ -773,20 +798,22 @@ export class Engine {
   }
 
   // Tests by agents that see the specification and not the code. Says whether anything is new.
-  private async seal(f: FeatureState, note?: string) {
-    const roles = this.testers(true).filter((r) => note || !f.sealed?.[r.id])
-    const changed = await every(roles.map(({ id, writes, tests = writes!, check, browser }) =>
+  private async seal(f: FeatureState, note?: string, again = false) {
+    const roles = this.testers(true).filter((r) => (note ? !!r.scenarios === again : !f.sealed?.[r.id]))
+    const changed = await every(roles.map(({ id, writes, tests = writes!, check, browser, scenarios }) =>
       this.sealed.use(f.id, this.state.tip, async (cwd) => {
         await isolated(cwd, [fsTool, 'write', specFile(f.id), f.text + '\n'], true, this.hide)
         const start = await record(cwd, 'docs: record approved specification ' + f.id)
-        await this.checks.run(() => this.install(cwd), Rank.setup)
+        if (!scenarios) await this.checks.run(() => this.install(cwd), Rank.setup)
         const old = f.sealed?.[id]?.files
         if (old) await this.sealed.place(cwd, old, 'Earlier tests')
         let files: Files = {}
         await this.author(
           id, cwd, f,
-          'Write tests for the feature in ' + specFile(f.id) + '. It is not in this checkout, because someone else builds it at the same time and will not see your tests. ' +
+          (scenarios ? 'Write scenarios for the evaluations in ' + this.settings.evaluations!.folder + ' that cover the feature in ' : 'Write tests for the feature in ') +
+            specFile(f.id) + '. It is not in this checkout, because someone else builds it at the same time and will not see what you write. ' +
             'Test only what the specification promises to its users, never how it could be built.' +
+            (scenarios ? ' If no evaluation is about this feature, write nothing and answer with "No tests:" and the reason.' : '') +
             (browser ? ' If the feature has no user interface, write nothing and answer with "No tests:" and the reason.' : '') + this.drawn(f),
           note,
           async (sha, answer) => {
@@ -797,8 +824,13 @@ export class Engine {
             const strange = added.filter((file) => odd(cwd, file))
             if (strange.length) return some(strange) + ': ' + odd(cwd, strange[0])
             const runnable = await matching(cwd, start, sha, tests, 'A')
-            if (!runnable.length && !added.length && browser && /^\W*No tests:/i.test(answer)) return
+            if (!runnable.length && !added.length && (browser || scenarios) && /^\W*No tests:/i.test(answer)) return
             if (!runnable.length) return 'You wrote no tests'
+            if (scenarios) {
+              for (const path of added) readMore(path, readFileSync(join(cwd, path), 'utf8'), this.evaluations, f.id)
+              files = this.sealed.keep(cwd, added)
+              return
+            }
             const problem = await this.empty(cwd, check!, runnable, id)
             await g(cwd, 'reset', '--quiet', '--hard', sha)
             await g(cwd, 'clean', '-ffdq')
@@ -807,15 +839,166 @@ export class Engine {
           },
         )
         const same = !!old && JSON.stringify(Object.entries(old).sort()) === JSON.stringify(Object.entries(files).sort())
-        if (!same) this.emit({ type: 'tests.sealed', feature: f.id, role: id, check: check!, files })
+        if (!same) this.emit({ type: 'tests.sealed', feature: f.id, role: id, check: check ?? [], files })
         return !same
       }),
     ))
     return changed.includes(true)
   }
   // Mockups whose features are all in this commit. Those that the roadmap does not build were there before.
-  private due(inside: Set<string>) {
-    return this.mockups.filter((m) => m.features.every((id) => { const f = this.state.features.get(id); return !f || (!!f.revision && inside.has(f.revision)) }))
+  private due = (inside: Set<string>) => this.mockups.filter((m) => this.ready(m, inside))
+  private ready = ({ features }: { features: string[] }, inside: Set<string>) =>
+    features.every((id) => { const f = this.state.features.get(id); return !f || (!!f.revision && inside.has(f.revision)) })
+  private inside = async (commit: string) => new Set((await g(this.config.repo, 'rev-list', this.state.base + '..' + commit)).split('\n'))
+
+  // Products made of agents. See evaluations.ts for what makes one good enough, and relay.ts for its way to the models.
+  private async prepareEvaluations({ folder, models }: NonNullable<Settings['evaluations']>) {
+    this.evaluations = await readEvaluations(this.config.repo, this.state.base, folder, models)
+    if (!this.evaluations.length) throw Error('There is no evaluation in ' + folder + ' yet')
+    for (const provider of new Set(Object.values(models).map((m) => m.provider)))
+      if (!process.env[keys[provider]]) throw Error('The evaluations use models of ' + provider + ', so put ' + keys[provider] + ' in .env')
+    this.relay = await Relay.open(models, this.deps.services)
+  }
+  // Where this machine keeps logins and keys, as far as Stranded knows.
+  private secrets() {
+    const { accounts, repo } = this.config
+    const given = [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME, process.env.AWS_SHARED_CREDENTIALS_FILE, ...Object.values(accounts),
+      ...Object.entries(process.env).filter(([name]) => /^CLAUDE_\w+_DIR$/.test(name)).map(([, path]) => path)]
+    return [...logins(), join(dir, '.env'), join(repo, '.env'), join(repo, '.harness', '.env'), ...given.filter((path) => path !== undefined && path !== '').map((path) => resolve(path!.replace(/^~(?=\/|$)/, homedir())))]
+  }
+  // Pays for one run of the product or one question to a judge, within the limits of the roadmap.
+  private paid<T>(e: Evaluation, action: () => Promise<Paid<T>>, sample?: (result: Paid<T>) => Sample) {
+    return this.tries.run(async () => {
+      // Nothing may be awaited between the last look and the start.
+      while (!this.fits(evaluation, e)) await this.until(() => this.fits(evaluation, e))
+      const step = this.state.steps + 1
+      this.emit({ type: 'step.started', step, role: evaluation, route: e.name, features: [], cost: this.price(evaluation, e.name) })
+      const begin = Date.now()
+      const result = await action()
+      // A stop also reaches the product, and that is no result.
+      await this.pause()
+      this.emit({
+        type: 'step.finished', step, ms: Date.now() - begin, cost: result.cost, source: result.guessed ? 'estimated' : 'computed',
+        ...(result.value === undefined ? { error: excerpt(result.why ?? 'No answer') } : {}), ...(sample ? { sample: sample(result) } : {}),
+      })
+      return result
+    })
+  }
+  private async retry(e: Evaluation, fault: number, why?: string) {
+    if (fault >= this.settings.faults) throw new Halt('The models of evaluation ' + e.name + ' keep failing. ' + excerpt(why ?? ''))
+    await this.wait(fault)
+    if (this.halted) throw this.halted
+  }
+  // The verdicts of a judge count only if it agrees with a person, on what passes and on what does not.
+  private async trust(e: Evaluation) {
+    const { judge } = e
+    if (!judge) return
+    const id = sha256(JSON.stringify(judge)).slice(0, 24)
+    if (this.state.judges[id] === undefined) {
+      const answers = await every(judge.examples.map(async (x) => {
+        for (let fault = 0; ; fault++) {
+          const { value, why } = await this.paid(e, () => ask(this.relay!, judge.model, e.maxCost, x.question, x.input, x.output))
+          if (value !== undefined) return { pass: x.pass, right: value === x.pass }
+          await this.retry(e, fault, why)
+        }
+      }))
+      const ok = [true, false].every((pass) => {
+        const group = answers.filter((a) => a.pass === pass)
+        return group.filter((a) => a.right).length >= judge.agreement * group.length - 1e-9
+      })
+      this.emit({ type: 'judge.measured', judge: id, agreed: answers.filter((a) => a.right).length, total: answers.length, ok })
+    }
+    if (!this.state.judges[id])
+      throw fatal('The judge ' + judge.model + ' of evaluation ' + e.name + ' does not agree with the examples of a person often enough (' + judge.agreement * 100 + '% is needed, both for those that pass and for those that do not). Improve its questions or choose another model')
+  }
+  // The author of a hidden scenario looks at it once more before a feature goes back because of it.
+  private readonly doubted = new Set<FeatureState>()
+  private async assess(commit: string, group: FeatureState[], wanted = always) {
+    const unfit = await this.evaluate(commit, wanted)
+    const [f] = group
+    if (!unfit || group.length !== 1 || !unfit.unseen.includes(f.id) || this.doubted.has(f) || !wanted()) return unfit
+    this.doubted.add(f)
+    return (await this.seal(f, unfit.raw, true)) ? this.evaluate(commit, wanted) : unfit
+  }
+  private async evaluate(commit: string, wanted: () => boolean): Promise<Unfit | undefined> {
+    if (!this.evaluations.length) return
+    const { repo } = this.config
+    const { state, settings: { evaluations, roles } } = this
+    const { models } = evaluations!
+    const inside = await this.inside(commit)
+    const extra: ReturnType<typeof readMore>[] = []
+    for (const f of state.features.values())
+      if (f.revision && inside.has(f.revision))
+        for (const [id, { files }] of Object.entries(f.sealed ?? {}))
+          if (roles[id]?.scenarios) for (const [path, sha] of Object.entries(files)) extra.push(readMore(path, this.sealed.read(sha), this.evaluations, f.id))
+    const tree = await g(repo, 'rev-parse', commit + '^{tree}')
+    const list = this.evaluations.filter((e) => this.ready(e, inside)).map((base) => {
+      const e = { ...base, scenarios: [...base.scenarios, ...extra.filter((x) => x.evaluation === base.name).flatMap((x) => x.scenarios)] }
+      return { e, key: keyOf(e, models, tree) }
+    })
+    const unfit = ({ e, key }: typeof list[number]) => {
+      const bad = new Set(state.tried[key]?.bad.map((b) => b.scenario))
+      return new Unfit('Evaluation ' + e.name + ' is not good enough. ' + data + state.verdicts[key].detail, explain(e, state, key, false, true).detail,
+        e.scenarios.filter((s) => s.hidden && bad.has(s.id)).map((s) => s.hidden!))
+    }
+    // The same version was refused before. Asking again would only give luck another chance.
+    const known = list.find(({ key }) => state.verdicts[key]?.pass === false)
+    if (known) return unfit(known)
+    if (list.every(({ key }) => state.verdicts[key])) {
+      for (const { key } of list) this.emit({ ...state.verdicts[key], type: 'evaluation.decided', commit })
+      return
+    }
+    return this.sealed.use('evaluate', commit, async (cwd) => {
+      await this.checks.run(() => this.install(cwd), Rank.landing)
+      for (const one of list) {
+        const { e, key } = one
+        await this.trust(e)
+        if (!state.verdicts[key]) {
+          if (e.build)
+            try {
+              await this.checks.run(() => this.commands(cwd, [e.build!]), Rank.landing)
+            } catch (error) {
+              await this.pause()
+              this.outOfDisk(error, cwd)
+              return new Unfit('The build for evaluation ' + e.name + ' fails. ' + data + excerpt(error), '', [])
+            }
+          await this.measure(cwd, commit, e, key, wanted)
+        } else this.emit({ ...state.verdicts[key], type: 'evaluation.decided', commit })
+        if (!state.verdicts[key].pass) return unfit(one)
+      }
+    })
+  }
+  // Runs scenarios until it is clear whether this version is good enough. Results come in rounds, and nothing is
+  // decided before a round is complete, or quick runs would count more often than slow ones.
+  private async measure(cwd: string, commit: string, e: Evaluation, key: string, wanted: () => boolean) {
+    const { state } = this
+    const folder = join(dirname(this.journal.file), 'evaluations', key)
+    mkdirSync(folder, { recursive: true })
+    for (let fault = 0; ; ) {
+      if (this.halted) throw this.halted
+      if (!wanted()) throw new Rejection('evaluation', 'Nobody needs this result any more')
+      const known = conclude(e, state, key)
+      const left = Math.floor((e.budgetUsd - (state.tried[key]?.spent ?? 0)) / e.maxCost + 1e-9)
+      if ('pass' in known || left < 1) {
+        const pass = 'pass' in known && known.pass
+        const { detail, ...numbers } = explain(e, state, key, pass)
+        this.emit({ type: 'evaluation.decided', commit, evaluation: e.name, key, pass, ...numbers,
+          detail: detail + ('pass' in known ? '' : '\nThe $' + e.budgetUsd + ' of budgetUsd for one version were used up before it was clear.') })
+        return
+      }
+      const round = known.next().slice(0, Math.min(left, this.settings.evaluations!.parallel))
+      const results = await every(round.map((scenario: Scenario) => this.paid(e, async () => {
+        const { record, ...result } = await attempt(cwd, e, scenario, this.relay!, this.hideRun)
+        // Everything that was asked and answered, for people. No agent can read this folder.
+        writeFileSync(join(folder, randomBytes(6).toString('hex') + '.json'), redact(JSON.stringify(record, null, 2)))
+        return result
+      }, ({ value }) => ({
+        key, scenario: scenario.id, critical: scenario.critical, pass: value?.pass,
+        ...(value?.reason ? { reason: excerpt(value.reason) } : {}), ...(value?.observed ? { observed: excerpt(value.observed) } : {}),
+      }))))
+      if (results.some((r) => r.value !== undefined)) fault = 0
+      else await this.retry(e, fault++, results[0].why)
+    }
   }
   // The hidden tests and the mockups for what this commit contains, away from the developers' checkouts. Nobody
   // but the authors of the tests learns more than what was observed.
@@ -823,8 +1006,9 @@ export class Engine {
     const { browser, roles } = this.settings
     const kept = [...this.state.features.values()].filter((f) => f.sealed && f.revision)
     if (!kept.length && !this.mockups.length) return
-    const inside = new Set((await g(this.config.repo, 'rev-list', this.state.base + '..' + commit)).split('\n'))
-    const sets = kept.filter((f) => inside.has(f.revision!)).flatMap((f) => Object.entries(f.sealed!))
+    const inside = await this.inside(commit)
+    // Scenarios have no check. They belong to an evaluation.
+    const sets = kept.filter((f) => inside.has(f.revision!)).flatMap((f) => Object.entries(f.sealed!)).filter(([, set]) => set.check.length)
     const mockups = this.due(inside)
     if (!sets.length && !mockups.length) return
     const files: Files = Object.assign({}, ...sets.map(([, set]) => set.files))
@@ -1146,6 +1330,8 @@ export class Engine {
         lane.checked = true
         this.wake()
         await turn()
+        const unfit = wanted() ? await this.assess(candidate, features, wanted) : undefined
+        if (unfit) throw unfit
         await this.review(cwd, candidate, features, 'combined change', lane, failure)
         lane.outcome = 'passed'
       })
@@ -1233,8 +1419,8 @@ export class Engine {
       return []
     }
     this.emit({ type: 'landing.split', onto, features: features.map((f) => f.id), kind, detail: message })
-    // The reviewer refuses the combination, so ask about smaller ones.
-    if (kind === 'review') {
+    // The combination is refused as a whole, so ask about smaller ones.
+    if (kind === 'review' || kind === 'evaluation') {
       const half = Math.ceil(features.length / 2)
       return [features.slice(0, half), features.slice(half)]
     }
@@ -1315,6 +1501,8 @@ export class Engine {
           const candidate = await head(cwd)
           const failure = await this.inspect(cwd, candidate, onto, [])
           if (failure) throw failure
+          const unfit = await this.assess(candidate, [])
+          if (unfit) throw unfit
           await this.review(cwd, candidate, [...this.state.features.values()], 'combined change')
           await this.advance(candidate, onto, [])
         })

@@ -345,7 +345,7 @@ test('a journal without a version opens, and one from a newer version is refused
     Journal.open(write('current', format)).journal.close()
     for (const v of [format + 1, 'x']) {
       const file = write('new' + v, v)
-      assert.throws(() => Journal.open(file), /newer Stranded, in journal format .*reads up to 2/)
+      assert.throws(() => Journal.open(file), /newer Stranded, in journal format .*reads up to 3/)
       // The refusal releases the lock, and leaves the file as it was.
       assert.throws(() => readJournal(file), /newer Stranded/)
       assert.throws(() => Journal.open(file), /newer Stranded/)

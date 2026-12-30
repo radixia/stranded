@@ -66,6 +66,11 @@ export class Sealed {
     if (await g(cwd, 'diff', '--cached', '--name-only')) await g(cwd, 'commit', '--no-verify', '--quiet', '-m', message)
     return head(cwd)
   }
+  read(sha: string) {
+    const text = readFileSync(join(this.store, sha))
+    if (createHash('sha256').update(text).digest('hex') !== sha) throw Error('A file kept from the developers was changed: ' + join(this.store, sha))
+    return text.toString('utf8')
+  }
   // The lines of these files, to keep them out of messages.
   lines = (files: Files) => Object.values(files).flatMap((sha) => readFileSync(join(this.store, sha), 'utf8').split('\n'))
 }

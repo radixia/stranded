@@ -20,6 +20,8 @@ export type RoleFile<R> = {
   browser?: boolean
   // It also compares pictures of the pages with their mockups. Without such a role, the reviewer does.
   screens?: boolean
+  // It writes scenarios for the evaluations of a product made of agents, and only takes part if there are any.
+  scenarios?: boolean
 }
 // The command that runs some test files, with {files} where their paths go.
 export const testCommand = z.array(z.string().min(1)).min(2)
@@ -38,6 +40,7 @@ export function readRole<S extends z.ZodType>(id: string, text: string, route: S
     sealed: z.boolean().optional(),
     browser: z.boolean().optional(),
     screens: z.boolean().optional(),
+    scenarios: z.boolean().optional(),
     routes: z.array(route).min(1).optional(),
   })
   try {
@@ -47,6 +50,8 @@ export function readRole<S extends z.ZodType>(id: string, text: string, route: S
     const fields = schema.parse(parse(head))
     const instructions = text.slice(whole.length).replaceAll('\r\n', '\n').trim()
     if (!instructions || instructions.length > 20_000 || hidden(instructions)) throw Error('write instructions of up to 20,000 visible characters')
+    // Their runs are on record under this name.
+    if (id === 'evaluation') throw Error('choose another name')
     if (isCore(id)) {
       if (fields.steps.join() !== core[id]) throw Error('this role always has steps: [' + core[id] + ']')
       if (!fields.enabled) throw Error('this role cannot be turned off')
@@ -54,11 +59,13 @@ export function readRole<S extends z.ZodType>(id: string, text: string, route: S
       throw Error('an added role can only advise and review, or only write tests')
     if (fields.screens && !fields.steps.includes('review')) throw Error('screens is for roles that review')
     if (fields.steps[0] === 'test') {
-      if (!fields.writes) throw Error('say with writes where its tests go')
+      if (fields.scenarios) {
+        if (!fields.sealed || fields.writes || fields.tests || fields.check || fields.browser) throw Error('a role with scenarios needs sealed: true, and writes in the folder of the evaluations')
+      } else if (!fields.writes) throw Error('say with writes where its tests go')
       if (fields.browser && (!fields.sealed || fields.check)) throw Error('a role with browser needs sealed: true, and its check is in the browser settings')
     } else {
       if (fields.writes && id !== 'developer') throw Error('only the developer writes files, and roles that write tests')
-      if (fields.tests || fields.check || fields.sealed || fields.browser) throw Error('tests, check, sealed and browser are for roles that write tests')
+      if (fields.tests || fields.check || fields.sealed || fields.browser || fields.scenarios) throw Error('tests, check, sealed, browser and scenarios are for roles that write tests')
     }
     return { id, ...fields, routes: fields.routes as z.infer<S>[] | undefined, instructions, sha: sha256(text) }
   } catch (error) {

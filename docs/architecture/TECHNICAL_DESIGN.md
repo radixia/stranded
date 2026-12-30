@@ -223,6 +223,18 @@ The comparison takes elements by role and name from the accessibility tree, and 
 
 Pictures go to `.harness/.runs/<run>/screens/<commit>`. The controller copies only regular PNG files there, because the product ran in the folder they come from. `screens.reviewed` records the hash of each pair that a reviewer accepted, so an unchanged page costs no second call. It also records what a reviewer left to the owner, which stops the merge into `main`. Pictures reach `strands` and `agentcore` as image blocks, Codex through `--image`, and other command line agents as files in the step's scratch folder.
 
+### Products made of agents
+
+`measure` in the engine runs scenarios in rounds until `conclude` in [evaluate.ts](../../.harness/src/roadmap/evaluate.ts) knows the answer. It never decides within a round, because quick runs would then count more often than slow ones. Each run works in a checkout from [sealed.ts](../../.harness/src/roadmap/sealed.ts), read-only.
+
+The rule in [evaluations.ts](../../.harness/src/roadmap/evaluations.ts) is a mixture likelihood ratio against the threshold. By Ville's inequality its error holds however often it is checked and whenever it stops, provided that scenarios are drawn independently. The version tried k-th since the last landing gets the share 1/(k(k+1)) of the allowed error, and these shares add up to one. The comparison with the version in place uses observed rates of the scenarios both had, after at least half of `runs`, and has no such guarantee.
+
+A version is the hash of the Git tree, the evaluation with its hidden scenarios, and the names of the allowed models. `step.finished` carries the result of a run together with its cost, so a crash cannot keep one and lose the other. `evaluation.decided` is final for that version. Runs use the role `evaluation`, which is no agent: they count as cost, and not as agents at work. The journal format is 3 since then.
+
+[relay.ts](../../.harness/src/roadmap/relay.ts) listens on 127.0.0.1 in the controller. Each run gets its own random path, which also serves as its key and ends with it. The relay reserves the longest possible answer before it forwards a call, and only lets through request fields with a known price. A call without usage in its answer is booked at its reservation. Cached input counts at Anthropic's usual factors, and at the full price for OpenAI. A run whose last call failed at the service is not counted, unless it had already made a forbidden call.
+
+Known limits. The product can reach the network, so nothing but the owner's `run` command keeps it from real tools. The size of a request is estimated from its characters, so one call with a large document can cross `maxCost`. On macOS the sandbox does not hide the environment of other processes of the same user, and the controller holds the keys there. No real model has been evaluated yet.
+
 [plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
 
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
