@@ -391,7 +391,7 @@ const sig = (e: Edit) => JSON.stringify([e.path, e.op, e.effective ?? '']);
 /** Acts are known by type, year and number: a decree-law may cite a wrong day that the conversion corrects. */
 export const sameAct = (urn: string) => urn.replace(/(\d{4})-\d\d-\d\d(?=;)/, '$1');
 /** Articles of other laws that the decree-law edits, before and after conversion. Only those with `altered` change. */
-export function turns(decree: Act, c: Converted): Turn[] {
+export function turns(decree: Act, c: Converted, read: { was: Edit[]; now: Edit[] } = { was: readEdits(decree), now: readEdits(c.act) }): Turn[] {
   const map = new Map<string, Turn>();
   const put = (es: Edit[], k: 'was' | 'now') => {
     for (const e of es) if (e.target && (e.article || e.op?.t === 'repealAct' || e.everywhere)) {
@@ -400,7 +400,7 @@ export function turns(decree: Act, c: Converted): Turn[] {
       t[k].push(e);
     }
   };
-  put(readEdits(decree), 'was'); put(readEdits(c.act), 'now');
+  put(read.was, 'was'); put(read.now, 'now');
   const unsure = new Map<string, string[]>();
   // A change to the decree-law that could not be made may concern an edit that now looks untouched.
   const failed = c.log.filter(l => !l.ok && (l.edit.article || l.doubts.some(d => /^istruzione/.test(d)))), top = (e: Edit) => e.path.find(s => s.kind === 'comma')?.num, own = (e: Edit) => /^(?:comma )?(\d+(?:-[a-z]+)?(?:\.\d+)*)\b/.exec(e.from.path)?.[1];

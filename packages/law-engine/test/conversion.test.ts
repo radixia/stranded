@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { canon } from '../src/compare.ts';
 import { conversionOf, convert, readConversion, replay, turns } from '../src/conversion.ts';
 import { entryIntoForce, lapseDay } from '../src/dates.ts';
+import { readEdits } from '../src/directives.ts';
 import { editorOnly } from '../src/editor.ts';
+import { datesOf } from '../src/later.ts';
 import type { Act, Article } from '../src/model.ts';
 import { readNote, totals, type Unit } from '../src/score.ts';
 import { buildTree } from '../src/structure.ts';
@@ -98,4 +100,20 @@ test('an editor\'s comma is told apart only where no edit was made', () => {
   assert.equal(editorOnly('La nave, parte. Il molo chiude.', 'La nave, parte. Il molo apre.', 'La nave parte. Il molo apre.'), true);
   assert.equal(editorOnly('La nave parte. Il molo chiude.', 'La nave parte. Il molo apre.', 'La nave parte. Il molo, apre.'), false);
   assert.equal(editorOnly('La nave parte.', 'La nave parte.', 'La nave arriva.'), false);
+});
+
+const decree = act('decreto.legge', [art('4', ['1. Le lampade sono verdi.', '2. I fari sono bianchi.'])]);
+test('an edit from a comma that only the conversion added is told apart', () => {
+  const n = readNote("ha disposto (con l'art. 4, comma 1) la modifica dell'art. 9; (con l'art. 4, comma 2-bis) la modifica dell'art. 9; (con l'art. 4-ter, comma 1) la modifica dell'art. 9; (con l'art. 4, comma 3) la modifica dell'art. 9.", decree);
+  assert.deepEqual([n.edits, n.added], [4, 3]);
+  assert.equal(readNote("ha disposto (con l'art. 4, comma 2-bis) la modifica dell'art. 9.").added, 0);
+});
+test('an edit that waits for the conversion law gets its day once that law is published', () => {
+  const dl: Act = { ...act('decreto.legge', [
+    art('1', ["1. A decorrere dalla data di entrata in vigore della legge di conversione del presente decreto, all'articolo 3 della legge 7 marzo 1987, n. 900, le parole: «lampade verdi» sono sostituite dalle seguenti: «lampade rosse»."]),
+    art('2', ['1. Il presente decreto entra in vigore il giorno successivo a quello della sua pubblicazione nella Gazzetta Ufficiale.'])]), published: '2019-03-01' };
+  const es = readEdits(dl).filter(e => e.op), before = datesOf(dl, es).dates[0]!, after = datesOf(dl, es, [], undefined, { published: '2019-04-20', inForce: '2019-04-21' }).dates[0]!;
+  assert.equal(es.length, 1);
+  assert.ok(before.pending); assert.equal(before.date, '2019-03-02');
+  assert.equal(after.pending, undefined); assert.deepEqual([after.date, after.applies], ['2019-04-21', undefined]);
 });

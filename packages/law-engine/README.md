@@ -24,10 +24,12 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/conversion.ts` | Laws converting a decree-law: annex to edits on the decree, converted text, which edits to other laws changed |
 | `src/editor.ts` | Tells an editor's comma or space from a wrong edit (counted apart, still wrong) |
 | `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
+| `src/coverage.ts` | A second look at what the reader left unread, with its own simpler rules: each finding is a doubt that sends a person to an act and article, never an edit. Also follows an edit to an amending act on to the act that one amended |
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/annex.ts`, `annex-read.ts`, `annex-rules.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
-| `src/dates.ts` | When an act, or one edit, takes effect |
+| `src/dates.ts`, `refs.ts` | When an act, or one edit, takes effect, and the words it rests on |
+| `src/later.ts` | Dates moved by acts published later |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
 | `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
@@ -106,12 +108,14 @@ Each "(con l'art. ...)" of an editors' note is one edit, counted once:
 | --- | --- |
 | Ordinary change | The act that has it, on the day the change applies |
 | Decree-law, "convertito con modificazioni" | The conversion law, on the day after its publication |
+| Decree-law, whose source comma is not in the decree-law as published | The conversion law, which added that comma |
+| Decree-law, an edit that waits for the conversion | The conversion law, dated once that law is published |
 | Conversion law, "la conversione" | Not counted: it repeats the note above. Counted once if the decree-law's list lacks it |
 | Conversion law, "di conversione ... la modifica" | The conversion law, as an edit to the decree-law's own text |
 | Repeal of a whole act | One edit, exact only if every article is |
 | "che «...»", with no change ordered | Not counted; the number is in `left` |
 
-`left` gives the number of notes not counted, by reason. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. `unseen` are edits not read about which the engine raised no doubt. Edits that only the engine reads are counted once (`unlisted`).
+`left` gives the number of notes not counted, by reason. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. `unseen` are edits not read, with no doubt naming that article, or the act without an article. Edits that only the engine reads are counted once (`unlisted`).
 Decree-laws never converted are checked on the day they lapse (`lapse`), without weight, since no list orders that change.
 
 ## Hold-out log
@@ -123,3 +127,13 @@ What builders saw from after 31 December 2023, recorded so that the final check 
 | 30 December 2026 | While exploring the Gazzetta site, a builder opened two pages for D.L. 215/2023 that are updated after publication. They showed the number of its 2024 conversion law and the numbers of the articles that law added, not read further. The files were deleted. | Report D.L. 215/2023 and its conversion law separately in the final check. |
 | 30 December 2026 | Normattiva's front matter for a decree-law names its conversion law even in texts dated earlier, so cached files for late 2023 may name 2024 laws. | `parseAkn` drops the note. |
 | 30 December 2026 | The editors' lists in cached files of late-2023 decree-laws say that an early-2024 law converted them. The builder of the counting saw that these notes exist and read no text from 2024. | Those notes are not scored (`left`, "convertito dopo la data limite"). |
+
+## Dates
+
+Each edit has a `date`, the day the official text shows it, and `applies` when it applies on another day. A change of words shows from the act's entry into force, with a note. A repeal, and what "enters into force" later, shows on its own day. An edit that waits for an event has `pending`, with the condition quoted.
+
+```bash
+node tools/dates.ts 2021 2022 2023
+```
+
+This compares entry into force with the date Normattiva prints, which the engine never reads. `tools/deferred.ts` counts how the official texts treat later dates.

@@ -1,7 +1,7 @@
 {
  "updated": "30 December 2026, evening",
  "first": "23G00003",
- "scope": "Two corrections. Matches that proved nothing, because the official text already had the change the day before, no longer count as exact. Changes the engine never read now count as unflagged unless it raised a doubt itself, because on publication day nobody else would reveal them. Practice scores on acts published in 2021 to 2023, a set that is still growing, so the numbers are not comparable with the first version's 13 acts. The engine is far from the goal. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
+ "scope": "Practice scores on acts published in 2021 to 2023. They were computed just before annexes and codes were added, and before changes made by laws converting decree-laws are read, which are the largest group of missed edits. Scores are not comparable with earlier versions of this page: matches that proved nothing no longer count as exact, and changes the engine never read count as unflagged. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
  "asks": [
   [
    "Two lawyers, a few hours a week",
