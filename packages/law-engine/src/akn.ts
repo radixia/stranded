@@ -54,7 +54,8 @@ export function stripEditorial(ls: string[]): { lines: string[]; notes: string[]
 
 const ART = new RegExp(`^\\(*Art(?:icolo|t?)\\.?\\s*(${NUM}|unico)\\s*\\.?\\s*`, 'i');
 
-function article(annex: string, ls: string[], heading = ''): Article | undefined {
+/** One article from its lines, the first of which opens with "Art. N". */
+export function article(annex: string, ls: string[], heading = ''): Article | undefined {
   const { lines: clean, notes } = stripEditorial(ls);
   const m = ART.exec(clean[0] ?? '');
   if (!m) return undefined;
@@ -104,7 +105,9 @@ export function parseAkn(xml: string): Act {
   const pm = /eli\/id\/(\d{4})\/(\d\d)\/(\d\d)/.exec(eli);
   return {
     urn, type: /urn:nir:[^:]*:([^:]*)/.exec(urn)?.[1] ?? '',
-    title: squash([...all(act, 'p')].slice(0, 2).map(text).join(' ')),
+    title: squash([...all(act, 'p')].slice(0, 2).map(text).join(' '))
+      // The front matter goes on to name later laws, even in a text dated before them.
+      .replace(/(Entrata in vigore[^:]*:\s*\d+\/\d+\/\d{4}).*$/, '$1').replace(/\s*Decreto-Legge (?:convertito|decaduto|non convertito)\b.*$/i, ''),
     published: pub?.attrs.date ?? (pm ? `${pm[1]}-${pm[2]}-${pm[3]}` : ''),
     articles, closing: concl ? squash(text(concl)) : '',
   };
