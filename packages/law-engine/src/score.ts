@@ -46,7 +46,10 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
     if (seen.has(k)) continue; seen.add(k);
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
-  for (const e of readEdits(act)) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  const edits = readEdits(act);
+  for (const e of edits) if (e.op?.t === 'repealAct')
+    for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
+  for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
     g.first = days[0]!; g.last = days[days.length - 1]!;

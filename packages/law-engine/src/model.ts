@@ -11,6 +11,8 @@ export interface Node {
   kids: Node[];
   /** Closing text after the children, if any. */
   tail: string;
+  /** Added by the act being applied, so ordinals skip it. */
+  fresh?: boolean;
 }
 export interface Article {
   /** "" for the body of the act, else the annex or code name. */

@@ -118,7 +118,10 @@ export function officialEdits(xml: string): OfficialEdit[] {
     const src = kid(m, 'source')?.attrs.href ?? '', dst = kid(m, 'destination')?.attrs.href ?? '';
     const [urn = '', frag = ''] = dst.split('#');
     const cut = /^(.*?)-?art\. ?(.*)$/i.exec(frag);
+    const note = squash(text(kid(m, 'new') ?? m));
+    // Budget laws: the article is only named in the note.
+    const named = /dell'art\.? ?([\d]+(?:-\w+)?)/.exec(note)?.[1] ?? '';
     return { fromArticle: src.split('#')[1] ?? '', toUrn: urn, toAnnex: (cut?.[1] ?? '').trim(),
-      toArticle: normNum((cut?.[2] ?? frag).trim()), note: squash(text(kid(m, 'new') ?? m)) };
+      toArticle: normNum((cut?.[2] ?? frag).trim()) || named, note };
   });
 }
