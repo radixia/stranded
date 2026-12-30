@@ -43,6 +43,8 @@ interface Ctx {
   effective?: string;
   /** The text around gives a start that no date could be read from. */
   later?: boolean;
+  /** The act is taken from the comma before, which this one does not say. */
+  guess?: boolean;
 }
 
 /** Put what a text names on top of what already holds. */
@@ -50,7 +52,7 @@ function over(c: Ctx, p: Place): Ctx {
   const out: Ctx = { ...c, path: [...c.path] };
   if (p.act && !(p.back && c.target)) {
     if (p.act.urn !== c.target?.urn) { out.article = undefined; out.path = []; }
-    out.target = p.act.urn ? p.act : undefined;
+    out.target = p.act.urn ? p.act : undefined; out.guess = undefined;
   }
   if (p.article !== undefined) { out.article = p.article; out.path = []; }
   const own = p.anchor && p.anchor.step.kind !== 'article' ? [...p.path, p.anchor.step] : p.path;
@@ -222,6 +224,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
   const put = (path: string, clause: string, c: Ctx, op: Op | undefined, doubts: string[], article = c.article) => {
     const d = [...doubts, ...quotesIn(clause).some(i => m.bad.has(+i)) ? ['virgolette non bilanciate'] : []];
     if (c.later && !c.effective) d.push('decorrenza non determinata');
+    if (c.guess && c.target) d.push('atto dedotto dal comma precedente');
     if (!c.target) d.push('atto da modificare non identificato');
     if (!article && op?.t !== 'repealAct') d.push('articolo da modificare non identificato');
     // "ovunque ricorrano" in a whole act.
@@ -267,6 +270,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       }
       const c = over(base, p);
       if (!c.target && !p.act && p.article && titled) c.target = titled;
+      else if (!c.target && !p.act && p.article && before.target) { c.target = before.target; c.guess = true; }
       if (effective) c.effective = effective;
       if (!res.some(x => JSON.stringify([x.c, x.p.the, x.p.anchor]) === JSON.stringify([c, p.the, p.anchor]))) res.push({ c, p });
     }
@@ -321,7 +325,11 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
     doubts.push(...unsure(left));
 
     // The words before the verb, if it is about words.
-    const w = WORDS.exec(left), g = w?.groups;
+    left = left.replace(TITLE, '$1');
+    let w = WORDS.exec(left);
+    // "l'articolo 5 «Congedi», le parole: «A»": the first quotation is a name, not words to look for.
+    if (w && !w.groups!.par && !w.groups!.pos && !w.groups!.da) w = WORDS.exec(left.slice(0, w.index) + left.slice(w.index).replace(new RegExp(`${QRE}(?=,? (?:e )?${THE}${PAR}:? ?${QRE})`), '')) ?? w;
+    const g = w?.groups;
     // "al capo IV, «Congedo»": a quotation that only gives a name.
     const name = !!g && !g.par && !g.pos && !g.da;
     let words: Words[] = [], loc = left;
@@ -532,5 +540,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 }
 /** Participles that describe a text, and order nothing: "come sostituito dall'articolo 3". */
 const REFERENCE = /(?:come |gia' |da ultimo |(?<!(?:e'|è|sono) ))(?:sostituit|modificat|inserit|introdott|aggiunt|abrogat|soppress|premess|eliminat)[aeio](?: e [\p{L}]+)?/giu;
+/** Quoted titles: "recante «Testo unico ...»", "di seguito «Codice»". */
+const TITLE = new RegExp(`((?:recante|concernente|intitolat[oa]|denominat[oa]|rubricat[oa]|di seguito)(?: (?:il|lo|la|l'|i|gli|le))?:?) ?${QRE.replace('(\\d+)', '\\d+')}`, 'giu');
 const NAME = new RegExp(`((?:capo|titolo|sezione|parte|libro|allegato|tabella) \\S+?),? (?:recante |denominat[oa] |rubricat[oa] )?${QRE.replace('(\\d+)', '\\d+')}`, 'gi');
 const EVERY_AFTER = /(?:ovunque|dovunque|ogni volta)/i;
