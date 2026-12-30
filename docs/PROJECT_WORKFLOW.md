@@ -12,7 +12,7 @@ Store project records in [`.project/`](../.project/). Keep explanations, archite
 
 A small bug can start with one issue. Add a PRD for a feature with multiple requirements or stakeholders. Add an ADR when alternatives have lasting consequences. A single PRD can lead to several ADRs and issues.
 
-`stranded run` and `stranded roadmap run` refuse to build without an approved PRD and its accepted ADRs, unless you pass `--skip-planning`. See [the quickstart](../QUICKSTART.md#approve-the-plan-first).
+`stranded plan` writes these records with you, from an idea to a roadmap file. `stranded run` and `stranded roadmap run` refuse to build without an approved PRD and its accepted ADRs, unless you pass `--skip-planning`. See [the quickstart](../QUICKSTART.md#approve-the-plan-first).
 
 ## Create and move records
 

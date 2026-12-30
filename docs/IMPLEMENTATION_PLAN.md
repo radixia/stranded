@@ -121,7 +121,9 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 - [ ] Limit what each role can see and which tools it has.
 - [ ] Get the owner's decision on [ADR-0009](../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md), which proposes sharing installed packages between checkouts.
 - [x] Get the owner's decision on [PRD-0005](../.project/prds/PRD-0005-plan-with-guardrails-and-test-with-separate-agents.md).
-- [ ] Build `stranded plan`: from a brief, a PRD, ADRs or a list of features to an approved roadmap file, with guardrails.
+- [x] Build `stranded plan`: from a brief, a PRD, ADRs or a list of features to an approved roadmap file, with guardrails. Tested with scripted agents only.
+- [ ] Plan one practice product with real models and check a sample of the ADRs that the guardrails accepted.
+- [ ] Write tests with separate agents that cannot see each other's work.
 - [ ] Finish one roadmap with local workers and again with AgentCore workers, changing only the settings file.
 - [ ] Deploy the worker to a separate AWS account with a budget alarm. Run one step, then ten.
 - [ ] Agree on a budget, then run a small roadmap with paid models on a practice repository. Record time, cost and results.

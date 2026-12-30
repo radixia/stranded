@@ -50,6 +50,8 @@ The owner can start at any of the first four steps with what they already have: 
 
 ### Planning
 
+A first version works, tested with scripted agents. API contracts and mockups are not part of the feature list yet.
+
 - R1 — `stranded plan` runs this path in the terminal. It can be left and resumed at each step, and can start from a brief, a PRD, ADRs or a list of features. If an earlier record is missing, an agent drafts a short one from what is there, marks what it assumed, and the owner approves it. `--skip-planning` leaves it out. It writes only records and the roadmap file, never product code.
 - R2 — Guardrails are the owner's design principles. They live in one document, `.project/guardrails.md`, or in a skill: a folder with a `SKILL.md` and the files it refers to. A project chooses one, and both are treated the same. Each rule has an ID and says what is required, preferred or forbidden, or that the owner must be asked. The approval covers the exact text, for a skill that of every file in it.
 - R3 — Agents first list the decisions and which of them depend on another. Independent ADRs are written in parallel and the others in order. The owner can ask for any of them to be written one at a time. Each ADR names the rules it applies.

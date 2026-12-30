@@ -78,7 +78,7 @@ test('records are written from the templates, and only an explicit yes approves 
   }
   const prd = await run(['new', 'prd', 'Order', 'export'])
   assert.equal(prd, '.project/prds/PRD-0001-order-export.md')
-  await assert.rejects(run(['new', 'adr', 'Queue', '--for', 'PRD-0002']), /no single file for PRD-0002/)
+  await assert.rejects(run(['new', 'adr', 'Queue', '--for', 'PRD-0002']), /one file for PRD-0002, found 0/)
   await assert.rejects(run(['new', 'adr', 'Queue', '--for']), /stranded record/)
   const adr = await run(['new', 'adr', 'Queue', '--for', 'PRD-0001'])
   assert.match(readFileSync(join(repo, adr), 'utf8'), /^related: \[PRD-0001\]$/m)

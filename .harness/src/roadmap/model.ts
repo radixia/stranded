@@ -18,6 +18,8 @@ const feature = z
     spec: path.optional(),
     requirement: visible(20_000).optional(),
     dependsOn: z.array(id).default([]),
+    // The requirements and decisions it comes from, such as R3 and ADR-0002.
+    from: z.array(z.string().regex(/^(?:R\d+|ADR-\d{4,})$/)).optional(),
   })
   .refine((f) => !!f.spec !== !!f.requirement, 'give either a committed spec file or a requirement')
 export type Feature = z.infer<typeof feature>

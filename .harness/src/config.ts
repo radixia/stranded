@@ -73,7 +73,7 @@ export const roadmap = z.strictObject({
   // Globs from the repository root that workers must leave alone.
   protect: z
     .array(z.string().min(1))
-    .default(['docs/architecture/specs/**', '.project/prds/**', '.project/adrs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
+    .default(['docs/architecture/specs/**', '.project/prds/**', '.project/adrs/**', '.project/roadmaps/**', '.project/guardrails*', '.project/guardrails/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
       // Instructions that the reviewing agent would load from the checkout.
       '**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md', '**/AGENTS.override.md', '**/GEMINI.md',
       // The folders, and a link that takes the place of one.

@@ -207,6 +207,8 @@ With `--merge`, a complete run then moves `mainBranch` under the same lock as `s
 
 Each role takes its places from one shared limit, or from its own if `agents` or the role's file gives it a number. [Role files](../../.harness/src/roles.ts) are validated when a run starts, and the journal records the hash of each. Advisers run side by side before the architect. Reviewers run side by side on the same commit, and one refusal is enough to send it back. A review of something about to land goes before the review of a single feature. `openFeatures` is a separate limit. A feature takes its place when its build starts and keeps it until it lands or fails, so this also bounds the landing queue. After a restart, features that were open take their places first, even above a lowered limit: a new one could otherwise wait for a conflict that only an old one can resolve.
 
+[plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
+
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
 
 ### Routes, faults and cost

@@ -25,6 +25,7 @@ For the default hybrid profile, start `./.harness/start-herdr.sh` in another ter
 A build needs an approved PRD and the accepted ADRs it links to, both committed in `.project/`:
 
 ```sh
+stranded plan "idea"       # agents write them with you, up to a roadmap file
 stranded record new prd "Title"
 stranded record new adr "Title" --for PRD-0001
 stranded record approve PRD-0001
@@ -83,7 +84,7 @@ roadmap:
 
 Who each agent is comes from the files in `roles/`: instructions, steps, models and number of agents. A file of the same name in a `roles` folder next to your settings replaces the one that comes with Stranded, and a new name adds a role. Product owner, functional analyst and UX designer are included but turned off.
 
-`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs and ADRs, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
+`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs, ADRs, guardrails and roadmap files, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 
 The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap, set `routes`.
 

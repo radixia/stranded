@@ -90,7 +90,32 @@ In the Stranded checkout, use `npm run harness -- --record` in place of `strande
 
 To build without records, for example for a small fix, pass `--skip-planning`. The report of a roadmap run says so.
 
-There is no interactive session yet that writes these records with you. [PRD-0005](.project/prds/PRD-0005-plan-with-guardrails-and-test-with-separate-agents.md) proposes it.
+### Plan with agents
+
+`stranded plan` writes the records with you, up to a roadmap file:
+
+```sh
+stranded plan "Let shops export their orders"
+```
+
+It can also start from what you have: `--brief FILE`, `--prd PRD-0001`, `--adr ADR-0001` or `--features FILE`. From ADRs or features, an agent first drafts the PRD that is missing.
+
+1. **PRD.** The architect asks one question at a time, with a recommendation, and drafts the PRD. You approve it.
+2. **Guardrails.** Your design rules. Describe your principles and an agent drafts them, or bring your own. You approve them once for all later plans.
+3. **Decisions.** Agents list the ADRs that are needed and write them, at the same time where none depends on another. You can pick those you want to see in any case.
+4. **Features.** You approve the list, with the requirements and ADRs each feature comes from. Requirements that no feature covers are named.
+
+At each question, `y` approves, Enter or `/stop` leaves, and any other text is a change request. During the first questions, Enter accepts the recommendation. `stranded plan resume` goes on from the last answer. At the end, commit `.project` and run the roadmap. The commands need a terminal, a spending limit in `budgetUsd` and a `cost` for each route.
+
+**Guardrails** are a document, by default `.project/guardrails.md`, or a skill: a folder with a `SKILL.md`, passed as `--guardrails .claude/skills/design`. Each rule has a heading:
+
+```markdown
+### G-001 (required) — Services talk through events
+```
+
+The level is `required`, `preferred`, `forbidden` or `ask me`. An ADR is accepted without you only if its author and a separate reviewer name a rule that covers it, neither finds a broken rule or a rule that says to ask you, it contradicts no other decision, and it does not touch security, data migration, public interfaces or new paid services. This rests on the judgement of two agents, so read a sample of those listed at the end. `stranded record reopen ADR-0001` takes one back.
+
+After changing a rule, run `stranded plan guardrails`. ADRs that rest on it become `proposed` again, and builds that need them stop.
 
 ## Run a feature
 
