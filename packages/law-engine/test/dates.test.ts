@@ -89,3 +89,11 @@ test('a rule about another matter that only cites a comma does not date the act'
   const [a] = when(act('2021-03-10', [art('1', SWAP(5)), art('2', "1. Per i gruppi che superano la soglia, il periodo di cinque anni di cui all'articolo 1, comma 1, decorre dal 31 dicembre 2021.")]));
   assert.equal(a!.applies, undefined);
 });
+test('the thirtieth day from publication', () => {
+  const s = entryIntoForce(act('2021-03-10', [art('1', SWAP(5)), art('2', '1. La presente legge entra in vigore a decorrere dal trentesimo giorno dalla sua pubblicazione nella Gazzetta Ufficiale.')]));
+  assert.equal(s.date, '2021-04-09');
+});
+test('a date fixed by another act is quoted, not guessed', () => {
+  const s = entryIntoForce(act('2021-03-10', [art('1', SWAP(5)), art('2', "1. Il presente decreto entra in vigore alla data prevista dall'articolo 8, comma 1, della legge 1 marzo 2010, n. 99.")]));
+  assert.match(s.doubts.join(), /data prevista dall'articolo 8/);
+});

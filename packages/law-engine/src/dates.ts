@@ -62,7 +62,7 @@ export function readWhen(s0: string, b: Base): Moment | undefined {
     const e = event(rest, b);
     return e?.date ? done(f(e.date), off + e.end, more) : wait();
   };
-  let m = new RegExp(`^(?:dal|dall'|il|l'|al|(?:d|a)?alla data del(?:l')?|(?:dal|il) giorno|entro il) ?${D}`, 'i').exec(s);
+  let m = new RegExp(`^(?:dal|dall'|il|l'|al|d?alla data del(?:l')?|(?:dal|il) giorno|entro il) ?${D}`, 'i').exec(s);
   if (m) return done(readDate(m[0])!, m[0].length);
   m = new RegExp(`^dal(?: mese di|la mensilita' di)? (${MONTHS.join('|')}) (\\d{4})`, 'i').exec(s);
   if (m) return done(`${m[2]}-${pad(MONTHS.indexOf(m[1]!.toLowerCase()) + 1)}-01`, m[0].length);
@@ -91,7 +91,7 @@ export function readWhen(s0: string, b: Base): Moment | undefined {
       return fromPublication && !/^g/i.test(m![3]!) ? addDays(x, 1) : x;
     }, gone ? { doubts: ['termine «decorsi»: il primo giorno utile puo\' variare di uno'] } : {});
   }
-  m = /^(?:dal|il|al) (?:([a-z]+|\d+[°º]) )?giorno (?:successivo|dopo|seguente)/i.exec(s);
+  m = /^(?:dal|il|al) (?:([a-z]+|\d+[°º]) )?giorno (?:successivo|dopo|seguente|(?=(?:dalla|da|dall') ?(?:sua |data |pubblicazione|entrata)))/i.exec(s);
   if (m) {
     const n = m[1] ? ordinal(m[1]) : 1;
     return n === undefined ? wait() : after(s.slice(m[0].length), m[0].length, d => addDays(d, n));
@@ -103,12 +103,12 @@ export function readWhen(s0: string, b: Base): Moment | undefined {
     const n = m[2] ? ordinal(m[2]) : 1;
     return n === undefined ? wait() : after(s.slice(m[0].length), m[0].length, d => monthStart(d, n));
   }
-  m = /^(?:(?:d|a)?alla (?:medesima |stessa )?data (?:di|della)|dall'|dalla|alla|all') ?(?=\S)/i.exec(s);
+  m = /^(?:d?alla (?:medesima |stessa )?data (?:di|della)|dall'|dalla|alla|all') ?(?=\S)/i.exec(s);
   if (m) {
     const e = event(s.slice(m[0].length), b);
     if (e?.date) return done(e.date, m[0].length + e.end);
   }
-  if (lead.trim() && /^(?:dal|dall'|dalla|dai|dalle) ?\S/i.test(s) || /^(?:decors[oi]|trascors[oi]|subordinat|contestualmente|(?:d|a)alla data (?:di|della|in cui|fissata|stabilita|individuata|prevista))\b/i.test(s)) return wait();
+  if (lead.trim() && /^(?:dal|dall'|dalla|dai|dalle) ?\S/i.test(s) || /^(?:decors[oi]|trascors[oi]|subordinat|contestualmente|d?alla data (?:di|della|in cui|fissata|stabilita|individuata|prevista))\b/i.test(s)) return wait();
   return undefined;
 }
 
