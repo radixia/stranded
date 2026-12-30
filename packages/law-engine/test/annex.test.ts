@@ -35,6 +35,21 @@ test('an article number shared by an act and its code is not guessed', () => {
   assert.equal(findArticle(all, 'codice dei mulini', '2').article, all[1]);
   assert.match(findArticle(all, '', '2').doubt!, /allegato/);
 });
+test('a code printed in an annex is found by its name', () => {
+  const all = [article('2', ['Entra in vigore subito.']), article('2', ['Norma.'], 'Allegato 1 Codice dei mulini'), article('2', ['Altra.'], 'Allegato 2 Norme di attuazione')];
+  assert.equal(findArticle(all, 'CODICE', '2').article, all[1]);
+  assert.equal(findArticle(all, 'NORME', '2').article, all[2]);
+  assert.equal(findArticle(all, 'allegato-1', '2').article, all[1]);
+});
+test('a table to be worked out from quantities is handed to a person', () => {
+  const r = amend(A2, ["1. La dotazione organica di cui alla tabella A allegata al decreto legislativo 1 marzo 2010, n. 99, e' incrementata di cinque unita'."]);
+  assert.equal(r.edits[0]!.article, 'tabella-a');
+  assert.match(r.edits[0]!.doubts.join(), /ricalcolare/);
+});
+test('an act repealed but still applied for a time is flagged', () => {
+  const r = amend(article('1', ['1. Norma.']), ["1. La legge 1 marzo 2010, n. 99, e' abrogata.", '2. Gli uffici istituiti dalla legge 1 marzo 2010, n. 99, continuano ad operare fino al loro riordino.']);
+  assert.match(r.doubts.join(), /transitoria/);
+});
 test('a point is added after the one named, not after its letters', () => {
   const r = amend(A2, [`1. All'allegato IV alla parte seconda ${LAW}, dopo il punto 8) e' inserito il seguente: «8.1) Forni elettrici.».`]);
   assert.equal(r.edits[0]!.article, 'parte-ii/allegato-iv');

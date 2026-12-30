@@ -22,6 +22,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `directives.ts` | Amending text to a list of edits |
 | `src/apply.ts` | Edits to a new article, with doubts |
+| `src/annex.ts`, `annex-read.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 

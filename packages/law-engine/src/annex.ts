@@ -88,7 +88,9 @@ const words = (s: string) => s.toUpperCase().replace(/[’`]/g, "'").replace(/\b
 /** Whether a named collection of articles ("codice civile", "allegato 1") is this document. */
 export function sameBook(want: string, name: string): boolean {
   if (isAnnexKey(want)) { const s = segments(name); return want.split('/').every(w => s.includes(w) || !isDoc(w) && s.every(isDoc)); }
-  return words(name).startsWith(words(want));
+  // "Allegato 1 Codice dei mulini" is that code too.
+  const n = words(name), w = words(want);
+  return n.startsWith(w) || n.replace(/^(?:ALLEGATO|ANNESSO)(?: (?:\d+|[IVXLC]+|[A-Z]))?(?: |$)/, '').startsWith(w);
 }
 /**
  * The article an instruction means. An act can hold two articles with one
