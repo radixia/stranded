@@ -25,7 +25,8 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/annex.ts`, `annex-read.ts`, `annex-rules.ts` | Annexes, tables and codes kept as attachments: names, instructions, edits |
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
-| `src/dates.ts` | When an act, or one edit, takes effect |
+| `src/dates.ts`, `refs.ts` | When an act, or one edit, takes effect, and the words it rests on |
+| `src/later.ts` | Dates moved by acts published later |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
 | `src/gazzetta.ts` | Gazzetta Ufficiale access: an issue's acts and their original text, in the same model |
@@ -104,3 +105,13 @@ What builders saw from after 31 December 2023, recorded so that the final check 
 | --- | --- | --- |
 | 30 December 2026 | While exploring the Gazzetta site, a builder opened two pages for D.L. 215/2023 that are updated after publication. They showed the number of its 2024 conversion law and the numbers of the articles that law added, not read further. The files were deleted. | Report D.L. 215/2023 and its conversion law separately in the final check. |
 | 30 December 2026 | Normattiva's front matter for a decree-law names its conversion law even in texts dated earlier, so cached files for late 2023 may name 2024 laws. | `parseAkn` drops the note. |
+
+## Dates
+
+Each edit has a `date`, the day the official text shows it, and `applies` when it applies on another day. A change of words shows from the act's entry into force, with a note. A repeal, and what "enters into force" later, shows on its own day. An edit that waits for an event has `pending`, with the condition quoted.
+
+```bash
+node tools/dates.ts 2021 2022 2023
+```
+
+This compares entry into force with the date Normattiva prints, which the engine never reads. `tools/deferred.ts` counts how the official texts treat later dates.

@@ -2,8 +2,9 @@ import { findAnnex, findArticle, isAnnexKey, looseKey } from './annex.ts';
 import { asPrinted, officialEdits, parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { addDays, entryIntoForce, type Start } from './dates.ts';
+import { addDays, dayAt, type EditDate, type Start } from './dates.ts';
 import { readEdits, type Edit } from './directives.ts';
+import { datesOf, lastDayWritten, laterActs } from './later.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
 
@@ -34,16 +35,27 @@ export interface Group {
   first: string; last: string;
   /** The code or annex the instruction itself names, whatever the editors say. */
   book: string;
+  /** Why each edit has its date, in the order of `edits`. */
+  dates: EditDate[];
+}
+/**
+ * An edit with its date and its doubts. While its event is awaited, the official text does not yet show
+ * a repeal, an instruction that carries the condition itself, or what waits for a conversion law.
+ */
+function dated(e: Edit, d: EditDate): Edit {
+  const wait = d.pending ? [`decorrenza da stabilire: «${d.pending}»`] : [], hold = d.pending && (/^repeal/.test(e.op?.t ?? '') || d.kind === 'istruzione' || /legge di conversione/i.test(d.pending));
+  return { ...e, op: hold ? undefined : e.op, effective: d.date, doubts: [...wait, ...e.doubts, ...d.doubts] };
 }
 /** What an act orders, by article: the editors' list joined with what the engine read. */
-export function plan(xml: string, published: string): Plan {
+export function plan(xml: string, published: string, later: Act[] = [], given?: Start): Plan {
   const act = parseAkn(xml);
   act.published ||= published;
-  const start = entryIntoForce(act), base = start.effect ?? start.date;
+  const edits = readEdits(act), { table, dates } = datesOf(act, edits, later, given), start = table.start, base = start.date;
+  const when = new Map(edits.map((e, i) => [e.id, dates[i]!]));
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
     const k = `${urn}|${id}`;
-    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base, book: '' });
+    let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base, book: '', dates: [] });
     g.annex ||= annex;
     return g;
   };
@@ -53,7 +65,6 @@ export function plan(xml: string, published: string): Plan {
     if (seen.has(k)) continue; seen.add(k);
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
-  const edits = readEdits(act);
   for (const e of edits) if (e.op?.t === 'repealAct' && !e.article || e.everywhere)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
   for (const e of edits) if (e.target && e.article) {
@@ -65,7 +76,11 @@ export function plan(xml: string, published: string): Plan {
     g.edits.push(e); g.book ||= e.target.annex || e.target.book || '';
   }
   for (const g of groups.values()) if (g.edits.length) {
-    const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
+    g.dates = g.edits.map(e => when.get(e.id)!);
+    g.edits = g.edits.map((e, i) => dated(e, g.dates[i]!));
+    const order = g.edits.map((_, i) => i).sort((a, b) => g.dates[a]!.date.localeCompare(g.dates[b]!.date) || a - b);
+    g.edits = order.map(i => g.edits[i]!); g.dates = order.map(i => g.dates[i]!);
+    const days = g.dates.map(d => d.date);
     g.first = days[0]!; g.last = days[days.length - 1]!;
   }
   const doubted = new Map<string, string>();
@@ -73,8 +88,22 @@ export function plan(xml: string, published: string): Plan {
   return { act, start, groups: [...groups.values()], doubted };
 }
 
+/** `plan`, with what other acts say about the dates of this one. */
+export async function planned(n: Normattiva, key: ActKey): Promise<Plan> {
+  const xml = await n.original(key);
+  let p = plan(xml, key.gu), given: Start | undefined;
+  const r = p.start.refers;
+  if (r) {
+    try { given = dayAt(parseAkn(await n.akn(await n.resolve(r.urn), key.gu)), r); } catch (e) { if (!(e instanceof MissingError || e instanceof NotCachedError)) throw e; }
+    given ??= lastDayWritten(r, await laterActs(n, { urn: r.urn, published: `${/:(\d{4})/.exec(r.urn)?.[1] ?? key.gu.slice(0, 4)}-01-01` }, key.gu));
+    if (given) p = plan(xml, key.gu, [], given);
+  }
+  // Only an act with edits still to come can have its dates moved.
+  if (p.groups.some(g => g.dates.some(d => d.pending || d.date > p.start.date))) p = plan(xml, key.gu, await laterActs(n, p.act), given);
+  return p;
+}
 export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
-  const { act, start, groups, doubted } = plan(await n.original(key), key.gu);
+  const { act, start, groups, doubted } = await planned(n, key);
   const units: Unit[] = [];
   const cache = new Map<string, Act | 'missing' | 'later'>();
   const ids = new Map<string, Set<string>>();

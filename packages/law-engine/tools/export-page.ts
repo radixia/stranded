@@ -7,7 +7,7 @@ import { canon } from '../src/compare.ts';
 import { addDays } from '../src/dates.ts';
 import { Normattiva } from '../src/fetcher.ts';
 import type { Act } from '../src/model.ts';
-import { plan, scoreAct, totals, pickArt, type ActScore } from '../src/score.ts';
+import { planned, scoreAct, totals, pickArt, type ActScore } from '../src/score.ts';
 const [out, shard = '0/1', ...years] = process.argv.slice(2) as [string, string, ...string[]];
 const [me, of] = shard.split('/').map(Number) as [number, number]; let row = 0;
 const n = new Normattiva({ dir: '.data/build', offline: true });
@@ -35,8 +35,8 @@ const clip = (ts: string[]): string[] => {
 const index = []; const scores: ActScore[] = [];
 for (const y of years) if (existsSync(`.data/build/acts-${y}.tsv`)) for (const l of readFileSync(`.data/build/acts-${y}.tsv`, 'utf8').split('\n')) {
   const [, urn, gu, code] = l.split('\t'); if (!code || row++ % of !== me) continue;
-  let s: ActScore, p: ReturnType<typeof plan>;
-  try { const k = { urn: urn!, gu: gu!, code }; s = await scoreAct(n, k); p = plan(await n.original(k), k.gu); } catch { continue; }
+  let s: ActScore, p: Awaited<ReturnType<typeof planned>>;
+  try { const k = { urn: urn!, gu: gu!, code }; s = await scoreAct(n, k); p = await planned(n, k); } catch { continue; }
   scores.push(s);
   const ready = s.units.filter(u => u.status !== 'unscorable');
   if (!ready.length) continue;

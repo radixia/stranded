@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { addDays } from '../src/dates.ts';
 import { MissingError, Normattiva } from '../src/fetcher.ts';
-import { plan } from '../src/score.ts';
+import { planned } from '../src/score.ts';
 const [dir, cutoff, shard, ...years] = process.argv.slice(2) as [string, string, string, ...string[]];
 const [me, of] = shard.split('/').map(Number) as [number, number];
 const n = new Normattiva({ dir, cutoff, worker: `corpus${me}`, gapMs: 250 });
@@ -12,7 +12,7 @@ for (const y of years) {
     const [i, urn, gu, code] = line.split('\t');
     if (!code || +i! % of !== me) continue;
     try {
-      const p = plan(await n.original({ urn: urn!, gu: gu!, code }), gu!);
+      const p = await planned(n, { urn: urn!, gu: gu!, code });
       const need = new Map<string, Set<string>>();
       for (const g of p.groups) if (g.last <= n.cutoff) {
         const s = need.get(g.urn) ?? new Set(); need.set(g.urn, s); s.add(addDays(g.first, -1)); s.add(g.last);
