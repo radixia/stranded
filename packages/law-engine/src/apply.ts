@@ -266,7 +266,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
   switch (op.t) {
     case 'repealAct': case 'setAnnex': return fail('riguarda l\'intero atto');
     case 'replaceWords': {
-      const old = squash(op.old), text = squash(op.text);
+      const old = squash(op.old), text = hideBreaks(squash(op.text));
       const spans = (r: Applied): Applied => r.ok || !across(spot, old, op.to === undefined ? undefined : squash(op.to), !!op.toEnd, text) ? r : { ok: true, doubts: ['parole a cavallo di piu\' unita\''] };
       if (op.toEnd === 'unit' && across(spot, old, undefined, true, text)) return { ok: true, doubts: ['parole a cavallo di piu\' unita\''] };
       if (op.to === undefined && !op.toEnd) return spans( edit(old, (t, i) => put(t.slice(0, i), text, t.slice(i + old.length), old), op.every, (l, was, r) => put(l, text, r, was)));
@@ -287,7 +287,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
       return spans(missing ? fail(`parole non trovate: «${op.to!.slice(0, 80)}»`) : r);
     }
     case 'insertWords': {
-      const anchor = squash(op.anchor), text = squash(op.text);
+      const anchor = squash(op.anchor), text = hideBreaks(squash(op.text));
       return edit(anchor, (t, i) => op.where === 'after'
         ? `${t.slice(0, i + anchor.length)} ${text}${/^[\s,;.:)]/.test(t.slice(i + anchor.length)) || !t.slice(i + anchor.length) ? '' : ' '}${t.slice(i + anchor.length)}`
         : `${t.slice(0, i)}${text} ${t.slice(i)}`, op.every, (l, was, r) => op.where === 'after' ? `${l}${was} ${text}${/^[\s,;.:)]/.test(r) || !r ? '' : ' '}${r}` : `${l}${text} ${was}${r}`);

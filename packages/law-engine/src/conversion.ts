@@ -3,7 +3,7 @@ import { Citations } from './cite.ts';
 import { readEdits, type Edit, type Op, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
 import { closed, Q, QRE } from './quotes.ts';
-import { buildTree, normNum } from './structure.ts';
+import { buildTree, labelOf, normNum } from './structure.ts';
 
 /**
  * Decree-laws converted into law.
@@ -168,8 +168,10 @@ export function readConversion(law: Act, urn: string): DecreeEdit[] {
   for (const part of all) readPart(part, urn, out);
   // A new article printed in the annex that no instruction gave us must be flagged, not lost.
   const known = new Set(out.map(d => d.edit.article));
+  // One quoted inside a change already read belongs to the law that change amends.
+  const plain = (t: string) => squash(t.replaceAll('\u2060', '')), quoted = out.flatMap(d => { const o = d.edit.op, w = o && 'text' in o ? mask(o.text) : undefined; return w && !w.broken ? w.quotes.map(plain) : []; });
   for (const m of src.matchAll(new RegExp(`(?<![,;] |[a-z] )\\bArt\\. (\\d+-(?:${LATIN})|0\\d+)\\b\\.? ?[(-]`, 'g'))) {
-    const id = normNum(m[1]!); if (known.has(id)) continue;
+    const id = normNum(m[1]!); if (known.has(id) || quoted.some(q => q.includes(squash(src.slice(m.index, m.index! + 50))))) continue;
     known.add(id);
     out.push({ at: [{ path: [] }], edit: { id: `conv:${out.length + 1}`, from: { article: 'Allegato', path: '' }, clause: src.slice(m.index, m.index! + 160), target: { urn, annex: '' }, article: id, path: [], doubts: ['articolo nuovo stampato in allegato, istruzione non letta'] } });
   }
@@ -200,8 +202,15 @@ function byArticle(piece: string, quotes: string[]): string {
 /** Where the changes to the next article start, when quotes cannot be trusted. */
 const CHUNK = new RegExp(`(?<=[»a-z]\\.)(?<!\\d-[a-z]+\\.)\\s+(?=(?:All'articolo ${NUM}(?::|(?<=».{0,40}),)|(?:Dopo|Prima del)\\s?l'articolo ${NUM}(?:,| e'| sono)|L'articolo ${NUM} e' (?:soppr|sost)|Gli articoli ))`);
 function readPart(src: string, urn: string, out: DecreeEdit[]) {
-  const m = mask(src), t = squash(m.text);
-  m.quotes = m.quotes.map(q => q.replace(/^Art (?=\d)/, 'Art. '));
+  // Outside the quotes, slips of the drafter: "All'articolo16", "e' sostituto dal", "sono inserire le".
+  const m = mask(src), t = squash(m.text).replace(/(articolo|comma)(?=\d)/gi, '$1 ').replace(/((?:e'|è|sono) sostitu)t(?=[aeio] d)/g, '$1it').replace(/(sono (?:inseri|aggiun|sostitui))re(?= [ld][ea])/g, (_, x: string) => `${x}te`);
+  m.quotes = m.quotes.map(q => q.replace(/^Art (?=\d)/, 'Art. ')).map(q => {
+    // A new article may quote whole articles of the law it amends: they are not the decree-law's.
+    const w = /^Art\. ?\d/.test(q) ? mask(q) : undefined;
+    if (!w || w.broken || !w.quotes.some(x => /\bArt\./.test(x))) return q;
+    w.quotes = w.quotes.map(x => x.replace(/\bArt(?=\. ?\d)/g, 'Art\u2060'));
+    return unmask(w.text, w);
+  });
   const show = (s: string, f = (q: string) => q) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${f(m.quotes[+i]!)}»`);
   const id = /decreto\.legge:(\d{4})-(\d\d)-(\d\d);(\w+)/.exec(urn);
   const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
@@ -246,6 +255,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
         at = at.filter((w, i) => at.findIndex(x => JSON.stringify(x) === JSON.stringify(w)) === i);
       }
       const from = { article: 'Allegato', path: article ? `art. ${article}` : '' };
+      const moved = [...piece.matchAll(new RegExp(QRE, 'g'))].some(x => m.fixed.has(+x[1]!)) ? ['virgolette chiuse nel posto sbagliato'] : [];
       const bad = (why: string) => out.push({ at, edit: { id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article, path: at[0]!.path, doubts: [why] } });
       if (annexed) { article = undefined; bad(`modifica fuori dagli articoli (${annexed.slice(0, 60)})`); continue; }
       if (!VERB.test(rest)) { if (rest.trim()) bad('istruzione non compresa'); continue; }
@@ -265,7 +275,7 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
         const ways = at.flatMap((w, k) => reads[k]!.length !== main.length ? [] : [w.inner ? { path: w.path, inner: reads[k]![i]!.path } : { path: reads[k]![i]!.path }]);
         const same = ways.length > 1 && ways.every(w => !w.inner) && new Set(ways.map(w => JSON.stringify(w))).size === 1;
         out.push({ at: same ? [ways[0]!] : ways, edit: { ...e, id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article: e.article ?? article, path: ways[0]!.path,
-          doubts: [...e.doubts, ...(m.broken ? ['virgolette non bilanciate'] : [])] } });
+          doubts: [...e.doubts, ...(m.broken ? ['virgolette non bilanciate'] : []), ...moved] } });
       });
       if (!got) bad('istruzione non compresa');
     }
@@ -315,6 +325,14 @@ function newAlinea(a: Article, path: Step[], text: string): Tried {
 /** What stands before new law quoted by a decree-law. */
 const LAW = /seguent[ei][^\u27e6]{0,40}$/i;
 
+/** "alla lettera a) e' premessa la seguente: «0a) ...»": a new unit before the one named. */
+function placed(op: NonNullable<Edit['op']>, w: DecreeEdit['at'][number]): { op: NonNullable<Edit['op']>; w: DecreeEdit['at'][number] } {
+  const steps = w.inner ?? w.path, last = steps[steps.length - 1];
+  if (op.t !== 'prepend' || !last || !['comma', 'letter', 'number'].includes(last.kind)) return { op, w };
+  const l = labelOf(squash(op.text)); if (!l || l.kind !== last.kind) return { op, w };
+  const up = steps.slice(0, -1);
+  return { op: { t: 'insertUnit', kind: last.kind, anchor: last, where: 'before', text: op.text }, w: w.inner ? { path: w.path, inner: up } : { path: up } };
+}
 const alinea = (op: NonNullable<Edit['op']>): op is Extract<Op, { t: 'replaceUnit' }> => op.t === 'replaceUnit' && op.units[0]!.kind === 'alinea';
 interface Tried { ok: boolean; doubts: string[] }
 /** Edit the law quoted at a place of the decree-law. */
@@ -369,7 +387,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
   const get = (id: string | undefined) => act.articles.find(a => !a.annex && a.id === id);
   let last: string | undefined;
   for (const { edit, at } of edits) {
-    const given = edit.op, id = edit.article, op = given && 'text' in given && !(given.t === 'insertUnit' && given.kind === 'article') ? { ...given, text: shield(given.text) } : given;
+    const given = edit.op, id = edit.article, op = given && 'text' in given ? { ...given, text: shield(given.text) } : given;
     const put = (r: Tried) => { log.push({ edit, ok: r.ok, doubts: [...new Set([...edit.doubts, ...r.doubts])] }); };
     if (!op || !id) { put({ ok: false, doubts: edit.doubts.length ? [] : ['istruzione non compresa'] }); continue; }
     const cur = get(id);
@@ -398,7 +416,7 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
       act.articles[act.articles.indexOf(cur)] = n; touched.add(id); }
     const a = get(id)!;
     // Try each reading of the place on a copy. Two that both work are a doubt.
-    const tries = at.map(w => { const c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, op) : alinea(op) ? newAlinea(c, w.path, op.text) : applyOp(c, w.path, op) }; });
+    const tries = at.map(p => { const { op: o, w } = placed(op, p), c = clone(a); return { c, r: w.inner ? applyInside(c, w.path, w.inner, o) : alinea(o) ? newAlinea(c, w.path, o.text) : applyOp(c, w.path, o) }; });
     const good = tries.filter(x => x.r.ok);
     // Words that occur once in the whole unit need no finer place.
     if (!good.length && at[0]!.inner && (op.t === 'replaceWords' || op.t === 'insertWords')) {
@@ -476,15 +494,17 @@ export function replay(own: Article, now: Article, mine: Article, seen: Article 
   return { ...clone(mine), nodes: out };
 }
 
+/** A new unit right after a closing mark: the quotation was closed too soon. */
+const GOES_ON = new RegExp(`^\\s*[.;]?\\s*(?:\\d+(?:-(?:${LATIN}))?(?:\\.\\d+)*[.)]|[a-z]{1,2}(?:-(?:${LATIN}))?\\))\\s`);
 /** `marks` holds the pair of quotation marks around each quote. */
-interface Masked { text: string; quotes: string[]; broken: boolean; marks: [string, string][] }
+interface Masked { text: string; quotes: string[]; broken: boolean; marks: [string, string][]; /** Quotes whose end was moved. */ fixed: Set<number> }
 /**
  * Annexes are one run-on paragraph with whole articles inside «...», quoted law
  * and all. Only the outer marks count here; an act's own text is read by quotes.ts.
  */
 function mask(src: string): Masked {
-  const quotes: string[] = [], marks: [string, string][] = [];
-  let out = '', buf = '', depth = 0, broken = false;
+  const quotes: string[] = [], marks: [string, string][] = [], fixed = new Set<number>();
+  let out = '', buf = '', depth = 0, broken = false, after = 0;
   const guill = src.includes('«');
   const open = guill ? '«' : src.includes('“') ? '“' : '"';
   const close = guill ? '»' : src.includes('“') ? '”' : '"';
@@ -500,11 +520,17 @@ function mask(src: string): Masked {
       if (depth) { depth = 0; quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; } else depth = 1;
     } else if (c === open) { if (depth++) buf += c; }
     else if (c === close && depth) {
-      if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; }
+      if (--depth) buf += c; else { quotes.push(buf); marks.push([open, close]); out += Q(quotes.length - 1); buf = ''; after = out.length; }
+    } else if (guill && c === close && quotes.length) {
+      // A closing mark with no opening one.
+      const last = quotes.length - 1, rest = out.slice(after), lead = /^.*seguent[ei](?: \w+)?:\s*(?=[^:;]+$)/s.exec(rest);
+      if (GOES_ON.test(rest)) { quotes[last] += close + rest; out = out.slice(0, after); fixed.add(last); }
+      else if (lead) { quotes.push(rest.slice(lead[0].length)); marks.push([open, close]); fixed.add(last + 1); out = out.slice(0, after + lead[0].length) + Q(last + 1); after = out.length; }
+      else out += c;
     } else if (depth) buf += c; else out += c;
   }
   if (depth) { broken = true; quotes.push(buf); marks.push([open, '']); out += Q(quotes.length - 1); }
-  return { text: out, quotes: quotes.map(q => q.trim()), broken, marks };
+  return { text: out, quotes: quotes.map(q => q.trim()), broken, marks, fixed };
 }
 function straightOutside(src: string): boolean {
   let depth = 0, n = 0;

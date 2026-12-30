@@ -2,7 +2,7 @@ import { LATIN, TRIPLE, node, type Node } from './model.ts';
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 const COMMA = new RegExp(`^(\\d+(?:[ -]?(?:${LATIN}))?(?:\\.\\d+)*)\\s*\\.\\s*(?=\\D|$)`, 'i');
-const LETTER = new RegExp(`^((?:[a-z]{1,2}|${TRIPLE})(?:[ -]?(?:${LATIN}))?(?:\\.\\d+)*)\\)\\s*`, 'i');
+const LETTER = new RegExp(`^((?:0?[a-z]{1,2}|${TRIPLE})(?:[ -]?(?:${LATIN}))?(?:\\.\\d+)*)\\)\\s*`, 'i');
 const NUMBER = new RegExp(`^(\\d+(?:[ -]?(?:${LATIN}))?)\\)\\s*`, 'i');
 const SUB = /^(\d+(?:\.\d+)+(?:-\w+)?)\)\s*/;
 const RANK = { rubric: 0, comma: 1, letter: 2, number: 3, sub: 4 } as const;
@@ -24,7 +24,7 @@ export function unitLines(text: string): string[] {
   return text.split('\n').flatMap(l => {
     const out: string[] = [];
     let from = 0;
-    for (const m of l.matchAll(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/g)) {
+    for (const m of l.matchAll(/(?<=[;:.])\s+(?=(?:\d+(?:-\w+)?(?:\.\d+)*[.)]|0?[a-z]{1,2}(?:-\w+)?(?:\.\d+)?\))\s)/g)) {
       // "della legge n. 104. La stessa": a number after an abbreviation is not a label.
       if (ABBR.test(l.slice(from, m.index)) && !/\)\.$/.test(l.slice(from, m.index))) continue;
       out.push(l.slice(from, m.index)); from = m.index + m[0].length;
