@@ -37,7 +37,7 @@ const CODES: [RegExp, ActRef][] = [
 /** "del testo unico di cui al regio decreto ...": the articles meant are those of the text the act approves. */
 const BOOK = /(testo unico|regolamento|ordinamento|codice|statuto|disposizioni|norme)\b(?:(?!\b(?:articol|decreto|legge|allegat[oi] )\w*)[^.;:]){0,220}?(?:di cui al|di cui alla|approvat[oaie] con|emanat[oaie] con|allegat[oaie] al|anness[oaie] al|approvat[oaie] dal)(?: (?:citat|medesim|predett|stess)[oa])? $/i;
 const book = (before: string) => { const b = BOOK.exec(before.slice(-300))?.[1]?.toUpperCase(); return b ? { book: b } : {}; };
-const FULL = new RegExp(`${T},? (?:del(?:l')? ?)?(\\d{1,2})[°º]? (${MONTHS.join('|')}),? (\\d{4}),? n\\.? ?(\\d+)`, 'gi');
+const FULL = new RegExp(`${T},? ?(?:del(?:l')? ?)?(\\d{1,2})[°º]? (${MONTHS.join('|')}),? (\\d{4}),? n\\.? ?(\\d+)`, 'gi');
 /** "i decreti legislativi 24 febbraio 1997, n. 46, e 14 dicembre 1992, n. 507": one noun for several acts. */
 const DATED = `(\\d{1,2})[°º]? (${MONTHS.join('|')}) (\\d{4}),? n\\.? ?(\\d+)`;
 const SEVERAL = new RegExp(`(leggi|decreti[- ]legge|decreti legislativi|regi decreti(?:[- ]legge)?|decreti del Presidente della Repubblica) (${DATED}(?:(?:, | e |, e |,? nonche' )${DATED})+)`, 'gi');
@@ -158,7 +158,9 @@ export class Citations {
     }
     for (const [name, r] of this.named) for (const m of t.matchAll(new RegExp(`(?<![\\p{L}])${name}(?![\\p{L}])`, 'gu'))) add(r, m.index, name.length);
     for (const m of t.matchAll(BACK)) {
-      const w = m[1]!.toLowerCase(), hit = [...this.seen].reverse().find(s => s.name.includes(w));
+      // Named earlier in this very text, or else in the text before it.
+      const w = m[1]!.toLowerCase(), near = [...out].sort((a, b) => b.at - a.at).find(a => a.end <= m.index && a.urn && t.slice(a.at, a.end).toLowerCase().includes(w));
+      const hit = near ? { ref: refOf(near) } : [...this.seen].reverse().find(s => s.name.includes(w));
       if (hit) add(hit.ref, m.index, m[0].length, true);
     }
     out.sort((a, b) => a.at - b.at);

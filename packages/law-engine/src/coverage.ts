@@ -68,12 +68,12 @@ const before = (verb: string, n = 160) => new RegExp(`(?<![\\p{L}'])(?:${verb})(
 const MOVED = `(?:prorogat|differit|rinviat|sospes|posticipat|anticipat|spostat|riapert|prolungat|rifissat|rimess)[aeio]`;
 const SET = `(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|innalzat|abbassat|raddoppiat|dimezzat|stabilit|fissat|integrat|definanziat|ampliat|abbattut|ridefinit)[aeio]`;
 const GONE = `(?:abrogat|soppress|revocat|annullat|disapplicat)[aeio]`;
-const LATER = `(?:[^;.]{0,120}(?<![\\p{L}])(?:anche|fino|sino|a decorrere|a partire|dal|dall'|per l'anno|per gli anni|limitatamente|esclusivamente|con le seguenti|nei confronti|ai|agli|alle|alla|al|all'))`;
+const LATER = `(?:[^;.]{0,120}(?<![\\p{L}])(?:anche|fino|sino|altresi'|a decorrere|a partire|dal|dall'|(?:per l'|nell')anno|per gli anni|limitatamente|esclusivamente|con le seguenti|nei confronti|ai|agli|alle|alla|al|all'))`;
 /** A sign is looked for right after the reference ("l'articolo 5 ... e' prorogato") or right before it ("in deroga all'articolo 5"). */
 const SIGNS: { signal: Signal; after?: RegExp; before?: RegExp }[] = [
   { signal: 'meaning', after: new RegExp(`^[^;]*?(?<![\\p{L}'])(?:si interpreta(?:no)?|(?:va|vanno|deve|devono) (?:essere )?interpretat[aeio]|(?:si|deve|devono) (?:\\p{L}+ )?intend(?:e|ono|ersi) (?:\\p{L}+ )?(?:riferit|sostituit|prorogat|modificat|estes|nel senso|applicabil)\\p{L}*)`, 'iu'), before: before('interpretazione autentica') },
   { signal: 'ends', after: after(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre|applicarsi)|l'efficacia|gli effetti)|perd(?:e|ono) (?:di )?efficacia|${IS}priv[aeio] di effett[oi]`), before: before(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre) \\p{L}+|di applicarsi)`) },
-  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`, 320) },
+  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:puo'|possono) proseguire|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`, 320) },
   { signal: 'amount', after: after(`${IS}${SET}`), before: before(`${IS}(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|definanziat|ampliat)[aeio]`, 120) },
   { signal: 'derogation', before: before(`in deroga|derogando|non opera(?:no)?|oltre (?:i|il|al|ai) limit[ei]|in luogo d\\p{L}+'?|(?:superament|esclusion)[aeio]`) },
   { signal: 'scope', after: after(`(?:si applica(?:no)?|trova(?:no)? applicazione|ha(?:nno)? effetto|ha(?:nno)? efficacia)${LATER}|non (?:si applica(?:no)?|trova(?:no)? applicazione)|${IS}(?:estes|esclus|esonerat|esentat)[aeio]|(?:puo'|possono) essere applicat[aeio]`), before: new RegExp(`(?<![\\p{L}'])(?:non (?:si applica(?:no)?|trova(?:no)? applicazione)|si applica(?:no)? (?:fino|sino|a decorrere))(?![\\p{L}])(?:(?!(?<!di cui )(?<![\\p{L}])(?:ai|agli|alle|alla) )[^;]){0,200}?$`, 'iu') },
@@ -245,10 +245,12 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
       for (const r of mine) if (free(r)) {
         const left = line.slice(c.index, Math.max(c.index, r.from)), right = line.slice(r.end, c.index + c[0].length);
         const above = AUTHORITY.test(left), off = above || aside(left);
+        // "Per le societa' di cui all'articolo 5, le disposizioni ivi previste continuano ad applicarsi", "Il termine per X, ai sensi dell'articolo 5, e' prorogato".
+        const there = /^[^;]{0,300}(?:disposizion|norm)\p{L}+ ivi (?:previst|contenut)/iu.test(right), end = /^\s*(?:\S+[.)] )?(?:il|i) termin[ei] /i.test(left);
         /** An act named without an article counts only when the sentence is about its provisions as a whole. */
         const sure = !!r.article || BARE.test(left);
         if (!above && ORDERS.test(s) && r.from === first) add('verb', r);
-        for (const x of SIGNS) if (sure && (x.after?.test(right) && (!off || x.signal === 'meaning') || !above && x.before?.test(left))) add(x.signal, r);
+        for (const x of SIGNS) if (sure && (x.after?.test(right) && (!off || x.signal === 'meaning' || there && !above || end && x.signal === 'term') || !above && x.before?.test(left))) add(x.signal, r);
       }
     }
     // "I termini di cui all'allegato A sono prorogati": what is changed is named in the annex.
