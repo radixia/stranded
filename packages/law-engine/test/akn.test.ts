@@ -71,3 +71,7 @@ test('a mark printed twice in the text in force is a doubt, an abbreviation befo
   assert.match(by("1. Il gestore,, sentito il comune, versa dieci euro."), /punteggiatura doppia nel testo: «Il gestore,,»/);
   assert.equal(by("1. Il gestore versa dieci euro alla Alfa S.p.A.. Il comune controlla."), '');
 });
+test('"ovunque ricorrano" after the verb', () => {
+  const r = amend(['1. Il canone vale dieci. Il canone resta.'], [`1. ${ON} al comma 1 le parole «Il canone» sono sostituite, ovunque ricorrano, dalle seguenti: «La tassa».`]);
+  assert.equal(r.text, '1. La tassa vale dieci. La tassa resta.'); assert.deepEqual(r.doubts, []);
+});

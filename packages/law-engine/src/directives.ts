@@ -76,7 +76,7 @@ function over(c: Ctx, p: Place): Ctx {
 
 const AUX = `(?:e'|è|sono|viene|vengono)`;
 /** The verb of an instruction. Without "e'" or "sono" it may only be a participle ("introdotto da"). */
-const VERB = new RegExp(`(?<![\\p{L}'])(?:(?<aux>${AUX}) (?:(?:,? ?(?:altresi'|conseguentemente|rispettivamente|cosi'|inoltre|infine|in fine|alla fine|da ultimo|all'inizio),? )+)?)?(?<stem>sostituit|sostitut|inserit|aggiunt|premess|antepost|soppress|abrogat|eliminat)[aeio](?![\\p{L}])`, 'giu');
+const VERB = new RegExp(`(?<![\\p{L}'])(?:(?<aux>${AUX}) (?:(?:,? ?(?:altresi'|conseguentemente|pertanto|quindi|di conseguenza|rispettivamente|cosi'|inoltre|infine|in fine|alla fine|da ultimo|all'inizio),? )+)?)?(?<stem>sostituit|sostitut|inserit|aggiunt|premess|antepost|soppress|abrogat|eliminat)[aeio](?![\\p{L}])`, 'giu');
 const PAR = `(?:parol[ae]|cifr[ae]|segn[oi](?: d(?:i |')interpunzione)?|period[oi]|numer[oi]|espression[ei]|import[oi]|sigl[ae]|rubrica|locuzion[ei]|dat[ae]|lemm[ai]|disposizion[ei]|virgol[ae]|congiunzion[ei]|numerazion[ei]|dizion[ei]|valor[ei])`;
 const THE = `(?:(?:il|lo|la|l'|i|gli|le) ?)?`;
 /** One quotation or a row of them: "le parole: A, B e C", "le parole A e la parola B". */
@@ -93,7 +93,7 @@ const WORDS = new RegExp(`(?<pos>(?<![\\p{L}])(?:dopo|prima(?: di| del(?:la|le|l
   + `|,? ?(?<fin>(?:e )?(?:(?:sino|fino) )?(?:(?:alla|a) fine|al termine))(?: (?<of>(?:del|dello|della|dell') ?(?:\\p{L}+ )?(?:periodo|comma|lettera|numero|alinea|articolo)))?)?(?<every>${EVERY})?(?<rest>[^\u27e6]*)$`, 'iu');
 const KW = `(?:parol|cifr|espression|segn|sigl|period|comm|letter|numer|articol|capovers|alinea|rubric|punt|cap[oi]|titol|sezion|voc|tabell|allegat|trattin|import|valor|dat[ae])\\p{L}*`;
 /** What follows "sostituito": "dal seguente: Q". */
-const BY = new RegExp(`^,? ?(?:rispettivamente,? ?)?(?:,? ?(?:da|del|della|delle|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?[:;]? ?(?<row>${TEXTS})`, 'iu');
+const BY = new RegExp(`^(?<every>${EVERY})?,? ?(?:rispettivamente,? ?)?(?:,? ?(?:con )?(?:da|del|della|delle|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?[:;]? ?(?<row>${TEXTS})`, 'iu');
 /** What follows "aggiunto": ", in fine, il seguente periodo: Q". */
 const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultimo|all'inizio))?,? ?(?:anche |altresi',? |rispettivamente,? )?(?:(?:il|lo|la|l'|i|gli|le|un|una) ?)?(?:ulterior[ei] )?(?:seguent[ei])?,? ?(?<kw>${KW})?(?<lab> [^\u27e6;:]{1,60}?)?(?: ?seguent[ei])?,?(?<f2> ?(?:in fine|infine|alla fine),?)?[:;]? ?(?<row>${TEXTS})(?<f3>,? (?:in fine|infine))?`, 'iu');
 const AFTER_VERB = new RegExp(`^,? ?(?:altresi'|inoltre)?,? ?(?:(?:il|lo|la|i|gli|le) |l')`, 'i');
@@ -394,6 +394,7 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
 
     if (/^sost/.test(stem)) {
       const b = BY.exec(right); if (!b) return undefined;
+      if (b.groups!.every) for (const w of words) w.every = true;
       const texts = quotesIn(b.groups!.row!).map(q), full = left + v[0] + b[0];
       if (words.length && !words[0]!.pos) {
         if (texts.length > 1 && texts.length !== words.length) doubts.push('piu\' testi nuovi per le stesse parole');
