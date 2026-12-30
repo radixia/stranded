@@ -52,7 +52,8 @@ function ministry(s: string): string {
   if (!m) return '';
   const name = m[1]!.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/(?:^|\s)(?:dell|all|sull|l)'/g, ' ').replace(/'/g, '')
     .split(/[\s,]+/).filter(w => w && !/^(?:il|lo|la|i|gli|le|di|del|dello|della|dei|degli|delle|per)$/.test(w)).join('.');
-  return `urn:nir:ministero.${name}:decreto:${m[4]}-${String(MONTHS.indexOf(m[3]!.toLowerCase()) + 1).padStart(2, '0')}-${m[2]!.padStart(2, '0')};${m[5]}`;
+  // A "Ministro per ..." has no ministry.
+  return `urn:nir:minist${/^per /i.test(m[1]!) ? 'ro' : 'ero'}.${name}:decreto:${m[4]}-${String(MONTHS.indexOf(m[3]!.toLowerCase()) + 1).padStart(2, '0')}-${m[2]!.padStart(2, '0')};${m[5]}`;
 }
 const NAMED = `(?:codice|testo unico|statuto|ordinamento|regolamento)`;
 /** "codice del consumo, di cui al decreto legislativo ..." */

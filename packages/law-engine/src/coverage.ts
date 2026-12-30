@@ -73,7 +73,7 @@ const LATER = `(?:[^;.]{0,120}(?<![\\p{L}])(?:anche|fino|sino|a decorrere|a part
 const SIGNS: { signal: Signal; after?: RegExp; before?: RegExp }[] = [
   { signal: 'meaning', after: new RegExp(`^[^;]*?(?<![\\p{L}'])(?:si interpreta(?:no)?|(?:va|vanno|deve|devono) (?:essere )?interpretat[aeio]|(?:si|deve|devono) (?:\\p{L}+ )?intend(?:e|ono|ersi) (?:\\p{L}+ )?(?:riferit|sostituit|prorogat|modificat|estes|nel senso|applicabil)\\p{L}*)`, 'iu'), before: before('interpretazione autentica') },
   { signal: 'ends', after: after(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre|applicarsi)|l'efficacia|gli effetti)|perd(?:e|ono) (?:di )?efficacia|${IS}priv[aeio] di effett[oi]`), before: before(`${IS}${GONE}|cess(?:a|ano) (?:di (?:avere|produrre) \\p{L}+|di applicarsi)`) },
-  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`) },
+  { signal: 'term', after: after(`${IS}(?:${MOVED}|(?:stabilit|fissat)[aeio] (?:\\p{L}+ )?(?:al|alla|il|entro))|continua(?:no)? ad? \\p{L}+|(?:e'|sono) in vigore|rest(?:a|ano) (?:in vigore|(?:altresi' )?preclus[aeio])|si proroga(?:no)?`), before: before(`${IS}${MOVED}|continua(?:no)? ad? \\p{L}+|la proroga|rest(?:a|ano) (?:in vigore|(?:altresi',? )?preclus[aeio])`, 320) },
   { signal: 'amount', after: after(`${IS}${SET}`), before: before(`${IS}(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|definanziat|ampliat)[aeio]`, 120) },
   { signal: 'derogation', before: before(`in deroga|derogando|non opera(?:no)?|oltre (?:i|il|al|ai) limit[ei]|in luogo d\\p{L}+'?|(?:superament|esclusion)[aeio]`) },
   { signal: 'scope', after: after(`(?:si applica(?:no)?|trova(?:no)? applicazione|ha(?:nno)? effetto|ha(?:nno)? efficacia)${LATER}|non (?:si applica(?:no)?|trova(?:no)? applicazione)|${IS}(?:estes|esclus|esonerat|esentat)[aeio]|(?:puo'|possono) essere applicat[aeio]`), before: new RegExp(`(?<![\\p{L}'])(?:non (?:si applica(?:no)?|trova(?:no)? applicazione)|si applica(?:no)? (?:fino|sino|a decorrere))(?![\\p{L}])(?:(?!(?<!di cui )(?<![\\p{L}])(?:ai|agli|alle|alla) )[^;]){0,200}?$`, 'iu') },
@@ -269,6 +269,7 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
   }
 }
 
+const UNBALANCED = 'virgolette non bilanciate';
 const doubt = (f: Finding, i: number, edits: Edit[]): Edit => {
   // A doubt on an article that is edited too belongs to the day of that edit.
   const same = edits.find(e => e.op && e.article === f.article && e.target?.urn === f.target?.urn);
@@ -284,7 +285,13 @@ export function readAll(act: Act, text?: (urn: string) => Act | undefined): Edit
     const k = JSON.stringify([f.from, f.target?.urn, f.article, f.why]);
     if (!found.has(k)) found.set(k, f);
   }
-  return [...edits, ...[...found.values()].map((f, i) => doubt(f, i, edits))];
+  // A quotation never closed may have swallowed the heading that says where the next edits go.
+  const open = new Set<string>(), lost = (e: Edit): Edit => {
+    const k = `${e.from.article}|${e.from.path.split(' ')[0]}`, after = open.has(k);
+    if (e.doubts.includes(UNBALANCED)) open.add(k);
+    return after && e.op && !e.doubts.length ? { ...e, doubts: [`preceduta da ${UNBALANCED}`] } : e;
+  };
+  return [...edits.map(lost), ...[...found.values()].map((f, i) => doubt(f, i, edits))];
 }
 
 /** The labels of a place in an act, from its commas down. */

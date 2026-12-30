@@ -56,3 +56,11 @@ test('the rules that carry out a code are not the code', () => {
   const a = act("1. All'articolo 4 del regolamento di attuazione del codice della strada, il comma 2 e' abrogato.");
   assert.ok(readEdits(a).every(e => e.target?.urn !== 'urn:nir:stato:decreto.legislativo:1992-04-30;285'));
 });
+test("a minister without a ministry signs in his own name", () => {
+  const a = act("1. E' abrogato il decreto del Ministro per il riordino dei ponti 4 marzo 1988, n. 906.");
+  assert.deepEqual(readEdits(a).map(e => e.target?.urn), ['urn:nir:ministro.riordino.ponti:decreto:1988-03-04;906']);
+});
+test('edits that follow a quotation never closed are doubted', () => {
+  const all = readAll(act("1. Alla legge 5 marzo 1999, n. 901, sono apportate le seguenti modificazioni:\na) all'articolo 3, dopo il comma 1 e' inserito il seguente: «1-bis. Il comune provvede.\nb) all'articolo 5, comma 1, le parole «dieci» sono sostituite dalle seguenti: «venti»."));
+  assert.ok(all.length > 1 && all.every(e => e.doubts.length > 0), JSON.stringify(all));
+});
