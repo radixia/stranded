@@ -170,6 +170,9 @@ export function unresolved(cwd: string, files: string[]) {
 }
 
 // Files that judge the work, or that a person approved. A `package.json#scripts` entry protects existing scripts.
+// Changed files that match none of these patterns.
+export const beyond = async (cwd: string, before: string, after: string, allowed: string[]) =>
+  lines(await g(cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ':(top)', ...allowed.map((p) => ':(top,exclude,glob)' + p)))
 export async function forbidden(cwd: string, before: string, after: string, protect: string[], own: string) {
   const patterns = protect.filter((p) => p !== 'package.json#scripts').map((p) => ':(top,glob)' + p)
   const changed = patterns.length

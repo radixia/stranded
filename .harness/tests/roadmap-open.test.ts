@@ -133,6 +133,6 @@ test('the settings take one number of agents or one for every role', () => {
   assert.equal(roadmap.parse({}).agents, 4)
   assert.equal(roadmap.parse({}).openFeatures, undefined)
   assert.deepEqual(roadmap.parse({ agents: { architect: 5, developer: 60, reviewer: 20 }, openFeatures: 20 }).agents, { architect: 5, developer: 60, reviewer: 20 })
-  for (const bad of [{ agents: { developer: 3 } }, { agents: { architect: 0, developer: 1, reviewer: 1 } }, { openFeatures: 0 }])
+  for (const bad of [{ agents: { architect: 0, developer: 1, reviewer: 1 } }, { openFeatures: 0 }])
     assert.throws(() => roadmap.parse(bad))
 })

@@ -4,15 +4,17 @@ export type Usage = { inputTokens: number; outputTokens: number; costUsd?: numbe
 // Where the cost of a call comes from: its runner, its tokens and a price, or only the `cost` in the settings.
 export type Source = 'reported' | 'computed' | 'estimated'
 export type Kind = 'checks' | 'review' | 'guard' | 'conflict'
-export type StepRole = 'architect' | 'developer' | 'reviewer'
+export type StepRole = string
 // The version of the journal format. Raise it when an older reader would misunderstand a new journal.
 export const format = 1
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 // All places for agents, those only a developer can take if each role has its own, and the most open features.
 type Capacity = { agents?: number; developers?: number; openFeatures?: number }
+// The version of each role's file, by its SHA-256.
+type Roles = { roles?: Record<string, string> }
 export type Event =
-  | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; records?: string[]; features: Feature[] } & Capacity
-  | { type: 'run.resumed'; cut: number; unpriced?: number } & Capacity
+  | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; records?: string[]; features: Feature[] } & Capacity & Roles
+  | { type: 'run.resumed'; cut: number; unpriced?: number } & Capacity & Roles
   | { type: 'base.checked'; ms: number }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
   | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string }
@@ -167,7 +169,7 @@ export function apply(state: State, event: Recorded) {
     case 'run.started':
       Object.assign(state, {
         run: event.run, name: event.name, base: event.base, branch: event.branch, merge: event.merge,
-        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, peaks: { architect: 0, developer: 0, reviewer: 0 }, open: new Set(), peakOpen: 0, records: event.records, spent: 0, unpriced: 0, estimated: { steps: 0, usd: 0 },
+        tip: event.base, baseChecked: false, queue: [], steps: 0, active: new Map(), peak: 0, peaks: {}, open: new Set(), peakOpen: 0, records: event.records, spent: 0, unpriced: 0, estimated: { steps: 0, usd: 0 },
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
         passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0,
         capacity: { agents: event.agents, developers: event.developers, openFeatures: event.openFeatures },
@@ -195,7 +197,7 @@ export function apply(state: State, event: Recorded) {
       state.steps = event.step
       state.active.set(event.step, event)
       state.peak = Math.max(state.peak, state.active.size)
-      state.peaks[event.role] = Math.max(state.peaks[event.role], [...state.active.values()].filter((s) => s.role === event.role).length)
+      state.peaks[event.role] = Math.max(state.peaks[event.role] ?? 0, [...state.active.values()].filter((s) => s.role === event.role).length)
       if (event.role === 'developer') for (const name of event.features) state.open.add(name)
       state.peakOpen = Math.max(state.peakOpen, state.open.size)
       break

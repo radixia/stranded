@@ -234,7 +234,7 @@ The costs above are placeholders, not measurements. Replace them with your own e
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `agents` | 4 | Agents at work at once. One number is shared by the three roles. With `{ architect: 2, developer: 8, reviewer: 4 }`, each role has its own, and all three are required. Up to 1,000 each. A model's rate limit or `budgetUsd` can keep fewer at work. |
+| `agents` | 4 | Agents at work at once. One number is shared by all roles. With `{ architect: 2, developer: 8, reviewer: 4 }`, each role has its own. Every role that is turned on then needs a number, here or in its file. Up to 1,000 each. A model's rate limit or `budgetUsd` can keep fewer at work. |
 | `openFeatures` | no limit | Features open at once. A feature is open from the start of its build until it lands or fails, so it also counts while it waits to land or is sent back. Writing and approving specifications does not count. If you lower this and resume, features that were already open finish first. |
 | `checks` | 2 | Feature check runs at once. The checks on a landing do not wait for these. |
 | `batch` | 8 | Most features in one landing, up to 64. |
@@ -243,13 +243,28 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `climbAfter` | 2 | Failures on one developer route before the feature moves to the next one. |
 | `faults` | 5 | Retries after a temporary fault, with growing delays. They do not count as failed attempts. When a model refuses calls because of a rate limit, fewer calls to it run at once until they succeed again. If a service keeps failing and nothing else succeeds, the run pauses. |
 | `budgetUsd` | required | Spending limit in USD. The run pauses before a step whose reservation would cross it. |
-| `routes` | active profile | Lists of routes for `architect`, `developer` and `reviewer`. |
+| `routes` | active profile | Lists of routes by role. They come before the routes in a role's file. |
 | `developer` | `gates.backend.commands` | Checks on each feature before it can land. |
 | `landing` | `gates.verifier.commands` | Checks on every combined commit. |
 | `additive` | none | Files that features only add lines to, as `.gitattributes` patterns. Git keeps the lines of both sides instead of reporting a conflict. The combined commit is still checked. |
 | `protect` | see below | Files that no feature may change, as globs from the repository root. |
 
-**Routes.** A route has the same fields as a role in a profile. It can also have a `name`, a `cost` and a `price`. Put the cheapest first and the strongest last. For developer steps, the controller starts with the route that has the lowest expected cost for the pass rate so far and moves up after failures, including failed landings. The architect and the reviewer take exactly one route.
+**Routes.** A route has the same fields as a role in a profile. It can also have a `name`, a `cost` and a `price`. Put the cheapest first and the strongest last. For developer steps, the controller starts with the route that has the lowest expected cost for the pass rate so far and moves up after failures, including failed landings. Every other role takes exactly one route.
+
+**Roles.** A role is a Markdown file. Its text becomes the agent's system prompt, or comes before the task with Codex and Antigravity. The header sets the rest:
+
+| Field | Meaning |
+| --- | --- |
+| `purpose` | One line for people |
+| `steps` | `specify`, `develop` and `review` for the architect, developer and reviewer. Other roles can `advise` the architect, `review`, or both |
+| `enabled` | `false` turns off an optional role |
+| `agents` | How many work at once, unless the settings say otherwise |
+| `routes` | Runner and model. Without them, advisers use the architect's route and reviewers the reviewer's |
+| `writes` | Only for the developer: globs of the files it may change |
+
+Stranded comes with `architect`, `developer`, `reviewer` and three optional roles that are off: `product-owner`, `functional-analyst` and `ux-designer`. To change one, put a file with the same name in the `roles` folder next to your `harness.yaml`. A new name adds a role.
+
+Advisers speak before the architect writes a specification. When several roles review, all must accept, both for a single feature and for a landing, so each one adds paid calls. The controller enforces the steps, read-only access and `writes`, whatever the instructions say. Roles cannot yet limit what an agent can read or which tools it has. A run records the hash of each file it used. The single `stranded run` does not use these files.
 
 **Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of all three roles, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. To test your estimate, a route starts with two calls at once and gets four more for each finished call. Where a runner reports no cost, and no tokens that a `price` turns into one, nothing is learned from that: for such a route the limit counts calls times your estimate and nothing more. The report says how much of the cost is only estimated. A call that ends without saying what it cost is counted at its reservation. Without `maxCost`, the limit is not a guarantee. Calls already running can cross it, by the sum of what each costs above its reservation: ten calls that reserved $1 and cost $3 can end $20 above the limit.
 

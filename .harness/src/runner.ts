@@ -17,7 +17,9 @@ function copyLogin(source: string, target: string, files: string[]) {
   }
 }
 
-export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?: number) {
+export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?: number, instructions?: string) {
+  // Only Claude takes them apart from the task.
+  if (instructions && spec.cli !== 'claude') prompt = instructions + '\n\n# Task\n\n' + prompt
   const interactive = spec.runner === 'herdr'
   const model = ['--model', spec.model]
   switch (spec.cli) {
@@ -42,6 +44,7 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?:
         '--settings',
         JSON.stringify(settings),
         ...(interactive ? [] : ['-p', '--output-format', 'json']),
+        ...(instructions ? ['--append-system-prompt', instructions] : []),
         ...(maxCost === undefined ? [] : ['--max-budget-usd', String(maxCost)]),
         prompt,
       ]
@@ -192,7 +195,8 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
   return new StepError(message, timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000)))
 }
 
-export type Step = { label: string; spec: Spec; writable: boolean } & Cap
+// `instructions` say who the agent is. They are its system prompt where the runner has one.
+export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string } & Cap
 // `paneStart` is how long a Herdr pane may take to run its first command.
 type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'> & { paneStart?: number }
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
@@ -207,22 +211,22 @@ export async function runStep(config: StepConfig, step: Step, cwd: string, promp
 }
 
 async function perform(
-  config: StepConfig, { label, spec, writable, maxCost, price }: Step, cwd: string, prompt: string,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, price }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
   checkCap(label, { ...spec, maxCost, price })
   const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
   if (spec.runner === 'strands')
-    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, cap })
+    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region, cap, instructions })
   if (spec.runner === 'agentcore') {
     checkSpec(label, spec, config.agentcore)
-    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap }, cwd)
+    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap, instructions }, cwd)
   }
-  return interruptible((interrupt) => external(config, { label, spec, writable, maxCost }, cwd, prompt, interrupt))
+  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost }, cwd, prompt, interrupt))
 }
 
 let swept = false
 async function external(
-  config: StepConfig, { label, spec, writable, maxCost }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+  config: StepConfig, { label, spec, writable, instructions, maxCost }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
 ): Promise<StepResult> {
   if (!swept) {
     swept = true
@@ -245,7 +249,7 @@ async function external(
         ' before exiting. Ask the user to approve leaving plan mode if needed.'
       console.log('Save the final response to', answer)
     }
-    const argv = cliArgs(spec, prompt, writable || isPane, maxCost)
+    const argv = cliArgs(spec, prompt, writable || isPane, maxCost, instructions)
     if (isPane && !writable) argv.splice(1, 0, '--add-dir', responseDir)
     const job = fenced(cwd, scratch, argv, writable)
     if (isPane && !writable) job.env.HARNESS_RESPONSE = answer

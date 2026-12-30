@@ -4,12 +4,12 @@ status: draft
 created: "2026-12-30"
 owner: aletheia
 reviewers: []
-related: [PRD-0003, PRD-0004, ADR-0001]
+related: [PRD-0003, PRD-0004, ADR-0001, ADR-0009]
 ---
 
 # PRD-0005 — Plan with guardrails and test with separate agents, up to products made of agents
 
-This draft records the owner's comments of 2026-12-30. It changes [PRD-0003](PRD-0003-shape-ideas-into-approved-features-and-milestones.md), which is approved, so nothing below is built until the owner approves it.
+This draft records the owner's comments of 2026-12-30. It changes [PRD-0003](PRD-0003-shape-ideas-into-approved-features-and-milestones.md), which is approved, so nothing below is built until the owner approves it. One part is approved: on 2026-12-30 the owner accepted the proposal for role definition files, R22 to R26.
 
 ## Problem and users
 
@@ -51,8 +51,8 @@ The owner can start at any of the first four steps with what they already have: 
 ### Planning
 
 - R1 — `stranded plan` runs this path in the terminal. It can be left and resumed at each step, and can start from a brief, a PRD, ADRs or a list of features. If an earlier record is missing, an agent drafts a short one from what is there, marks what it assumed, and the owner approves it. `--skip-planning` leaves it out. It writes only records and the roadmap file, never product code.
-- R2 — Guardrails live in one file, `.project/guardrails.md`. Each rule has an ID and says what is required, preferred or forbidden, or that the owner must be asked. The approval covers the exact text.
-- R3 — Agents write ADRs in parallel when they do not depend on one another. Each ADR names the rules it applies.
+- R2 — Guardrails are the owner's design principles. They live in one document, `.project/guardrails.md`, or in a skill: a folder with a `SKILL.md` and the files it refers to. A project chooses one, and both are treated the same. Each rule has an ID and says what is required, preferred or forbidden, or that the owner must be asked. The approval covers the exact text, for a skill that of every file in it.
+- R3 — Agents first list the decisions and which of them depend on another. Independent ADRs are written in parallel and the others in order. The owner can ask for any of them to be written one at a time. Each ADR names the rules it applies.
 - R4 — An ADR is accepted without the owner only if all of these hold:
   - it names at least one rule that covers the decision, and breaks none;
   - an independent reviewer, who does not see the author's reasoning outside the ADR, confirms this;
@@ -65,6 +65,8 @@ The owner can start at any of the first four steps with what they already have: 
 R4 replaces, for these ADRs only, the rule in PRD-0003 that a person approves each one. PRDs, guardrails and feature specifications still need a person.
 
 ### Roles
+
+Approved on 2026-12-30. A first version works in roadmaps: instructions, steps, routes, number of agents, the developer's writable paths and the recorded version. Roles do not yet limit what an agent can see or which tools it has. Optional roles can advise the architect and review changes, but planning and the test roles do not exist yet.
 
 - R22 — A role is a definition file, not a name built into the engine. This carries out PRD-0003 R17. It holds:
   - its purpose and instructions, given to the model as its system prompt where the runner supports one, and before the task otherwise;
@@ -104,9 +106,11 @@ R4 replaces, for these ADRs only, the rule in PRD-0003 that a person approves ea
 
 - R13 — A feature with a user interface has browser tests against the built product, on every landing.
 - R14 — Each approved mockup is compared with the page in its important states and at the agreed sizes. A deterministic check covers tokens, texts and the presence of elements. Differences that need judgement go to a reviewer with both images, and to the owner if unclear.
-- R15 — Next.js is the first supported framework, on a practice project. Installed packages and build caches are shared between checkouts without letting one feature change what another one uses.
+- R15 — Next.js is the first supported framework, on a practice project. Installed packages are shared between checkouts without letting one feature change what another one uses, as [ADR-0009](../adrs/ADR-0009-share-installed-packages-between-checkouts.md) proposes.
 
 ### Products made of agents
+
+This is the point of arrival and can be built last. The parts before it must leave room for it: a check returns a result with a sample and a rate, not only pass or fail, and cost and model access go through the controller.
 
 - R16 — A project can define evaluations besides its checks. An evaluation has scenarios, a number of runs for each, graders and thresholds. Deterministic graders come first: the final state, the tools called and their arguments, the format. A model grades only what those cannot, and its agreement with a person's labels is measured before its grade counts.
 - R17 — The result is a rate with its uncertainty, never one run. A change lands only if the rate is above the threshold with the confidence the project sets, and not worse than the version it replaces by more than an agreed margin. More runs add to the sample. They never replace a bad result, so the rule that a second pass counts does not apply here.
@@ -142,7 +146,7 @@ R4 replaces, for these ADRs only, the rule in PRD-0003 that a person approves ea
 
 - Evaluations cost money on every landing. Stop sampling as soon as the result is clear, and evaluate a batch before its single features.
 
-Deliver planning first, then test agents, then evaluations, then the frontend. The final trial is one practice product with agents and a Next.js frontend.
+Deliver planning first, then test agents, then the frontend, then evaluations. The earlier parts already use the form of result that evaluations need. The final trial is one practice product with agents and a Next.js frontend.
 
 ## Open questions
 
