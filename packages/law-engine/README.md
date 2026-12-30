@@ -21,6 +21,9 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/fetcher.ts` | Normattiva access: cutoff, cache, log |
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `directives.ts` | Amending text to a list of edits |
+| `src/conversion.ts` | Laws converting a decree-law: annex to edits on the decree, converted text, which edits to other laws changed |
+| `src/lost.ts` | Puts back passages that Normattiva's XML export leaves out; marks articles still incomplete |
+| `src/editor.ts` | Tells an editor's comma or space from a wrong edit (counted apart, still wrong) |
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
@@ -66,3 +69,19 @@ TEXT=1 node tools/impact.ts --out .data/impact.json 'urn:nir:stato:decreto.legis
 - The documents in `fixtures/clients/` are invented by the author of the rules. Results on them are a demonstration, never a score. The goals (95% of touched clauses found, 80% of alerts useful) can only be measured by lawyers on real documents.
 - An alert is only as good as the edits the engine reads: an instruction it misses raises nothing. Instructions it cannot tie to an article are listed in `acts[].unplaced`.
 - Rules that a new act lays down on its own, without amending another act, are counted in the alert but not compared with the documents.
+
+## How edits are counted
+
+Each "(con l'art. ...)" of an editors' note is one edit, counted once:
+
+| Note | Where it counts |
+| --- | --- |
+| Ordinary change | The act that has it, on the day the change applies |
+| Decree-law, "convertito con modificazioni" | The conversion law, on the day after its publication |
+| Conversion law, "la conversione" | Not counted: it repeats the note above. Counted once if the decree-law's list lacks it |
+| Conversion law, "di conversione ... la modifica" | The conversion law, as an edit to the decree-law's own text |
+| Repeal of a whole act | One edit, exact only if every article is |
+| "che «...»", with no change ordered | Not counted; the number is in `left` |
+
+`left` gives the number of notes not counted, by reason. `unproven` is a right result that was already in the official text the day before: it stays in the total and is not `exact`. `editorOnly` and `missed` are parts of the wrong ones, not extra. Edits that only the engine reads are counted once (`unlisted`).
+Decree-laws never converted are checked on the day they lapse (`lapse`), without weight, since no list orders that change.
