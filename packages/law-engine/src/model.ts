@@ -52,7 +52,7 @@ export const TRIPLE = [...'abcdefghijklmnopqrstuvwxyz'].map(c => c.repeat(3)).jo
 /** The letters of a list: "a", "bb", "ccc". */
 export const LETTERS = `[a-z]{1,2}|${TRIPLE}`;
 /** "5", "25-octies.1", "1-bis" */
-export const NUM = `\\d+(?:[ -](?:${LATIN})(?:\\d(?!\\d))?)?(?:\\.\\d+)*(?:-(?:${LATIN}))?`;
+export const NUM = `\\d+(?:[ -](?:${LATIN})(?:\\d(?!\\d))?)?(?:\\.\\d+)*(?:[ -](?:${LATIN}))?`;
 
 export function flat(a: Article | Node[]): string {
   const out: string[] = [];

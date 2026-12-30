@@ -559,6 +559,8 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
       if (mine) {
         const there = cur && !/^\W*ARTICOLO (?:ABROG|SOPPR)/.test(cur.raw.join(' '));
         r = { ok: true, doubts: [...(op.t === 'insertUnit' && there ? ['l\'articolo da inserire esiste gia\''] : [])] };
+        const head = op.t === 'replaceUnit' && op.untitled && cur?.nodes.find(n => n.kind === 'rubric');
+        if (head) mine.nodes.unshift(head);
         cur = mine;
       } else r = fail('articolo non leggibile nel testo nuovo');
     } else if (op.t === 'repealUnit' && op.units[0]!.kind === 'article') {

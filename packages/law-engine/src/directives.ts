@@ -16,7 +16,7 @@ export type Op =
   | { t: 'insertWords'; anchor: string; where: 'after' | 'before'; text: string; every: boolean }
   | { t: 'append'; what: 'words' | 'period'; text: string }
   | { t: 'prepend'; what: 'words' | 'period'; text: string }
-  | { t: 'replaceUnit'; units: Step[]; run?: boolean; text: string }
+  | { t: 'replaceUnit'; units: Step[]; run?: boolean; text: string; untitled?: true }
   | { t: 'insertUnit'; kind: UnitKind; anchor?: Step; where: 'after' | 'before' | 'end' | 'start'; text: string }
   | { t: 'repealUnit'; units: Step[]; run?: boolean; how: 'abrogato' | 'soppresso' }
   /** The whole act is repealed: the edit holds for each of its articles, save those of `keep` or the commas of them named there. */
@@ -528,6 +528,11 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       const isBlock = !!block && /^(?:cap|tit|sez|part|libr)/i.test(block.p.other!) || BLOCK.test(raw);
       if (!ids.length) {
         if (how === 'replace' && !named.length && !block) return undefined;
+        // "l'articolo 7 e' sostituito dal seguente: «1. ...»": the heading stands.
+        if (how === 'replace' && named.length === 1 && where.length === 1 && !block && /^1\.\s/.test(text)) {
+          put(path, full, c0, { t: 'replaceUnit', units: [{ kind: 'article', num: named[0]! }], text: `Art. ${named[0]}. ${text}`, untitled: true }, [...doubts, 'il testo nuovo non riporta la rubrica'], named[0]);
+          return { used, next: [{ ...c0, article: named[0] }] };
+        }
         for (const x of where) put(path, full, { ...x.c, path: [] }, undefined, [...doubts, ...(block ? outside(block.p) : ['articoli nuovi non leggibili'])], how === 'insert' ? undefined : x.c.article);
         return { used, next: where.map(x => x.c) };
       }

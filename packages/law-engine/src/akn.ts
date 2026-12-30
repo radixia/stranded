@@ -166,7 +166,7 @@ export function joinQuoted(ls: string[]): string[] {
     if (close) { while (j < ls.length && close) { text += ` ${ls[j]!}`; scan(ls[j++]!); } if (close) { text = ls[i]!; j = i + 1; } }
     // Closed by a mark far below: the next commas of this article were swallowed, and what follows does not go on from here.
     const own = ls.findIndex((l, k) => k >= from && k < j && base(l) === comma + 1), after = ls.slice(j).map(base).find(n => n);
-    if (own >= 0 && (after === undefined ? !whole : after !== comma && after !== comma + 1)) { j = own; text = ls.slice(i, j).join(' '); }
+    if (own >= 0 && !whole && after !== comma && after !== comma + 1) { j = own; text = ls.slice(i, j).join(' '); }
     out.push(text); i = j;
   }
   return out;

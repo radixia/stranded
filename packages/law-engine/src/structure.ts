@@ -12,7 +12,7 @@ const RANK = { rubric: 0, comma: 1, letter: 2, number: 3, sub: 4 } as const;
 
 /** One spelling for each suffix: drafters, editors and links write "nonies" and "novies", "quindecies" and "quinquiesdecies", "38-bis2" and "38-bis.2". */
 const SPELT: [RegExp, string][] = [[/-nonies/, '-novies'], [/-qui(?:nqu?e?s?|n)decies/, '-quinquiesdecies'], [/-sexdecies/, '-sexiesdecies'], [/-septdecies/, '-septiesdecies'],
-  [/-octodecies/, '-octiesdecies'], [/-novodecies/, '-noviesdecies'], [/-(sex|sept|oct|nov)-decies/, '-$1iesdecies'], [/(?<=-(?:quinqu|sex|sept|oct|nov)ies)-(?=decies|vicies)/, ''], [/(?<=-[a-z]{2,}[srl])(?=\d)/, '.']];
+  [/-octodecies/, '-octiesdecies'], [/-novodecies/, '-noviesdecies'], [/-duodevicies/, '-octiesdecies'], [/-undevicies/, '-noviesdecies'], [/-(sex|sept|oct|nov)-decies/, '-$1iesdecies'], [/(?<=-(?:quinqu|sex|sept|oct|nov)ies)-(?=decies|vicies)/, ''], [/(?<=-[a-z]{2,}[srl])(?=\d)/, '.']];
 export const normNum = (s: string) => { let n = s.toLowerCase().replace(/\s+/g, '-'); if (/-[a-z]{3}/.test(n)) for (const [a, b] of SPELT) n = n.replace(a, b); return n; };
 
 export function labelOf(line: string): { kind: 'comma' | 'letter' | 'number' | 'sub'; num: string; label: string; rest: string } | undefined {
@@ -82,7 +82,7 @@ export function buildTree(lines: string[], nested?: Set<number>): Node[] {
     }
     if (!top.length && /^\(.*\)\.?$/.test(line)) { top.push(node('rubric', '', '', line)); continue; }
     // A repealed comma without its number is still a comma, not the end of the list above it.
-    if (last && /^[(\s[]*COMMA (?:ABROGAT|SOPPRESS)O/.test(line)) { const n = node('comma', '', '', line); top.push(n); stack = [n]; continue; }
+    if (last && (last.kids.length || last.text) && /^[(\s[]*COMMA (?:ABROGAT|SOPPRESS)O/.test(line)) { const n = node('comma', '', '', line); top.push(n); stack = [n]; continue; }
     if (last && last.kids.length && (sawNumbered || /^[a-z]/.test(line))) {
       last.tail = squash(`${last.tail} ${line}`);
     } else if (last && sawNumbered) {

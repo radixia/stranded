@@ -1,3 +1,4 @@
+import { LATIN } from './model.ts';
 /** Take quoted law out of an instruction, so numbering and punctuation inside it cannot confuse the reader. */
 export interface Masked {
   text: string; quotes: string[];
@@ -13,6 +14,8 @@ export const QRE = '\u27e6(\\d+)\u27e7';
 const NEXT_ORDER = /\n(?=(?:\S{1,12}[).] )?(?:al |all'|alla |alle |ai |agli |dopo |prima |il |la |le |l'|i |gli |e' |sono |nel )[^\n]*(?:sostituit|inserit|aggiunt|soppress|abrogat|modificazioni))/i;
 /** The same on one line, for items that go on with the letters of the act itself: "...: dieci anni; aaa) gli articoli 13 e 14 sono abrogati". */
 const NEXT_ITEM = /(?<=[;.] )(?=[a-z]{1,3}(?:-\w+)?\) (?:all'|agli |dopo |l'|gli )articol[oi] [^«\n]{0,160}?(?:sostituit|inserit|aggiunt|soppress|abrogat|modificazioni))/i;
+/** Several new articles, each with an opening mark, and one closing mark for all. */
+const AGAIN = /^(\s*Art\. \d[^]*[.;]\s*)«(?=Art\. \d)/, marks = (s: string, c: string) => s.split(c).length;
 /** What stands right after a closing mark in an instruction. */
 const AFTER_CLOSE = /^\s*(?:[;.,]?\s*(?:\n|$)|(?:,? ?(?:e'|è|sono) (?:sostituit|inserit|aggiunt|soppress|abrogat)))/;
 
@@ -26,11 +29,14 @@ export function mask(src: string): Masked {
   src = src.replace(/(?<=\b(?:parol[ae]|seguent[ei]|periodo):? )»(?=[^\s»;.,][^«»]*»)/g, '«')
     // Guillemets made of two single marks, "‹‹testo››" or "<<testo>>".
     .replace(/‹\u200b?‹|<<(?=\S)/g, '«').replace(/›\u200b?›|(?<=\S)>>/g, '»');
+  // "e' inserito il seguente: 1-bis. «Testo»": the label printed before the mark.
+  src = src.replace(new RegExp(`(?<=(?:inserit|aggiunt|sostituit)[oaie] (?:da(?:l|i|lle|lla) |i[l]? |l[ae] )?seguent[ei]:\\s*)(\\d+(?:-(?:${LATIN}))?\\.|[a-z]{1,2}(?:-(?:${LATIN}))?\\)) ?([«"])(?=\\p{Lu})`, 'gu'), '$2$1 ');
   const quotes: string[] = [], bad = new Set<number>();
   let text = '', i = 0, ended = -1, printed = 0;
   const take = (from: number, to: number, ok: boolean) => {
     let q = src.slice(from, to).trim();
     // One quotation printed with both kinds of mark.
+    if (AGAIN.test(q) && marks(q, '«') === marks(q, '»') + 1) { q = q.replace(AGAIN, '$1'); ok = false; }
     if (/^«[^«»]*»$/.test(q) || /^"[^"]*"$/.test(q)) q = q.slice(1, -1).trim();
     quotes.push(q); if (!ok) bad.add(quotes.length - 1);
     text += Q(quotes.length - 1); printed = text.length;
@@ -64,6 +70,8 @@ function end(src: string, from: number, lax = false): { at: number; ok: boolean 
   const stack = [src[from]!];
   for (let i = from + 1; i < src.length; i++) {
     const c = src[i]!, top = stack[stack.length - 1]!;
+    // "«Art. 5 ... «Art. 6 ...»": the second mark opens nothing.
+    if (c === '«' && stack.length === 1 && AGAIN.test(src.slice(from + 1, i + 8))) continue;
     if (c === '«' || c === '“') stack.push(c);
     else if (c === '»' || c === '”') {
       if (lax && stack.length > 1 && /^,? ?(?:e'|è|sono) (?:sostituit|soppress|inserit|aggiunt|abrogat)/.test(src.slice(i + 1, i + 24))) return { at: i, ok: false };

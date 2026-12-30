@@ -3,6 +3,8 @@ const TYPES: [RegExp, string][] = [
   [/Presidente della Repubblica|d\.? ?P\.? ?R\.?/i, 'decreto.del.presidente.della.repubblica'],
   [/decreto del Presidente del Consiglio dei ministri/i, 'decreto.del.presidente.del.consiglio.dei.ministri'],
   [/decreto legislativo luogotenenziale/i, 'decreto.legislativo.luogotenenziale'],
+  [/decreto[- ]legge luogotenenziale/i, 'decreto.legge.luogotenenziale'],
+  [/decreto luogotenenziale/i, 'decreto.luogotenenziale'],
   [/decreto legislativo del Capo provvisorio dello Stato/i, 'decreto.legislativo.del.capo.provvisorio.dello.stato'],
   [/regio decreto legislativo/i, 'regio.decreto.legislativo'],
   [/decreto[- ]legislativo|d\.? ?lgs\.?/i, 'decreto.legislativo'],
@@ -12,7 +14,7 @@ const TYPES: [RegExp, string][] = [
   [/legge costituzionale/i, 'legge.costituzionale'],
   [/legge/i, 'legge'],
 ];
-const T = '((?:decreto del )?Presidente della Repubblica(?= \\d)|decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto legislativo luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio[- ]decreto|decreto(?: ?- ?| )legge|legge costituzionale|legge)';
+const T = '((?:decreto del )?Presidente della Repubblica(?= \\d)|decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto(?: legislativo|[- ]legge)? luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio[- ]decreto|decreto(?: ?- ?| )legge|legge costituzionale|legge)';
 /** `urn` is empty for an act that is named but is not on Normattiva, or is not to be edited. */
 export interface ActRef {
   urn: string; annex: string;
@@ -68,6 +70,8 @@ const ALIAS = new RegExp(`(${NAMED}(?: (?!${NAMED})[^\\s,;:.()\\d]+){1,25}),? (?
 /** "decreto-legge perimetro, il decreto-legge 21 ...": a definition gives the act a name of its own. */
 const NICKNAME = /^((?:decreto[- ]legge|decreto legislativo|decreto|legge|testo unico|codice)(?: (?!n\.|del|di|e |in )[\p{L}-]{2,20}){1,3})(?:,|:| si intende) (?:il|la|l') ?$/iu;
 const CARRIES_OUT = /(?<![\p{L}])regolamento (?:recante \p{L}+ )?(?:di|per l') ?(?:attuazione|esecuzione|applicazione) (?:del|dello|della|dell') ?(?:codice|testo unico|decreto|legge)(?: (?!di cui|approvat|emanat|adottat)[^\s,;:.()\d]+){0,8}/giu;
+/** "del Codice della proprieta'" and "del Codice di proprieta'" are one name. */
+const plain = (s: string) => s.toLowerCase().replace(/(?<![\p{L}])(?:del(?:lo|la|le)?|dell'|dei|degli|di)(?![\p{L}]) ?/gu, 'di ');
 /** "il medesimo decreto": the act named last, of that type. */
 const BACK = new RegExp(`(?:medesim|stess|predett|suddett|citat|richiamat)[oa] (decreto legislativo|decreto-legge|decreto del Presidente della Repubblica|regio decreto|decreto|legge|codice|testo unico)(?! (?:\\d|n\\.|(?:del|di|della) ))`, 'gi');
 
@@ -93,7 +97,7 @@ export class Citations {
       if (x) this.alias.set(x[1]!.toLowerCase(), ref);
       // "decreto 13 gennaio 2010, n. 33, recante il regolamento di attuazione del codice ...": from here on that name is the decree.
       const carries = /^,? (?:recante|concernente) (?:il )?(?=regolamento)/i.exec(t.slice(a.end));
-      if (carries) for (const m of t.slice(a.end + carries[0].length).matchAll(CARRIES_OUT)) { if (!m.index) this.carries.set(m[0].toLowerCase(), ref); break; }
+      if (carries) for (const m of t.slice(a.end + carries[0].length).matchAll(CARRIES_OUT)) { if (!m.index) this.carries.set(plain(m[0]), ref); break; }
       const nick = NICKNAME.exec(t.slice(0, a.at)); if (nick) this.alias.set(nick[1]!.toLowerCase(), ref);
       this.seen.push({ name: `${t.slice(a.at, a.end)} ${x?.[1] ?? ''}`.toLowerCase(), ref });
     }
@@ -133,8 +137,10 @@ export class Citations {
     }
     // "regolamento di attuazione del codice ...": another act, not the code it carries out.
     for (const m of t.matchAll(CARRIES_OUT)) if (!/^[^;.:]{0,80}?,? (?:di cui a|approvat|emanat|adottat)/i.test(t.slice(m.index + m[0].length))) {
-      const known = [...this.carries].find(([k]) => m[0].toLowerCase().startsWith(k));
-      add(known?.[1] ?? { urn: '', annex: '' }, m.index, known?.[0].length ?? m[0].length);
+      const known = [...this.carries].find(([k]) => plain(m[0]).startsWith(k));
+      let len = m[0].length;
+      while (known && plain(m[0].slice(0, len - 1)).startsWith(known[0])) len--;
+      add(known?.[1] ?? { urn: '', annex: '' }, m.index, len);
     }
     for (const [re, r] of CODES) for (const m of t.matchAll(new RegExp(re.source, 'gi'))) add(r, m.index, m[0].length);
     for (const re of FOREIGN) for (const m of t.matchAll(re)) {
