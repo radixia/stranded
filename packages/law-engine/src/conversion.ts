@@ -501,7 +501,10 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     const best = good.find(x => !x.r.doubts.length) ?? good[0];
     if (best) act.articles[act.articles.indexOf(a)] = best.c;
     const texts = new Set(good.filter(x => !x.r.doubts.length).map(x => linesOf(x.c.nodes).join(' ')));
-    put(best ? { ok: true, doubts: [...best.r.doubts, ...(texts.size > 1 ? ['posizione letta in due modi'] : [])] } : tries[0]!.r);
+    // "Added at the end" of a clause that ends with a quotation: the site has put the words inside it and after it.
+    const tail = best && op.t === 'append' ? squash(op.text).replace(/[.;,\s]+$/, '').slice(0, 60) : '', all = tail && squash(linesOf(best!.c.nodes).join(' '));
+    const beyond = !!tail && all.split(tail).slice(0, -1).some(x => /[»"”][.;]?\s*$/.test(x));
+    put(best ? { ok: true, doubts: [...best.r.doubts, ...(beyond ? ["parole aggiunte dopo una citazione: forse ne fanno parte"] : []), ...(texts.size > 1 ? ['posizione letta in due modi'] : [])] } : tries[0]!.r);
   }
   // Marks left open by a change would cut the law quoted after them.
   for (const id of touched) if (before.has(id) && unpaired(get(id)) && !unpaired(before.get(id))) log.push({ edit: { id: 'conv:marks', from: { article: 'Allegato', path: '' }, clause: '', article: id, path: [], doubts: [] }, ok: true, doubts: ['virgolette non bilanciate nel testo convertito'] });
@@ -532,6 +535,7 @@ export const sameAct = (urn: string) => urn.replace(/(\d{4})-\d\d-\d\d(?=;)/, '$
 /** Whether a change to the decree-law touches, or may touch, the clause that gives an edit. In doubt, it does. */
 function concerns(l: Converted['log'][number], e: Edit): boolean {
   if (e.from.article !== l.edit.article) return false;
+  if (l.doubts.some(d => /^posizione non trovata/.test(d))) return true; // made outside the place named
   const op = l.edit.op, num = (p: Step[], k: UnitKind) => { const n = p.find(s => s.kind === k)?.num; return n && n[0] !== '#' ? n : undefined; };
   const [, comma, letter] = /^(?:comma )?(\d+(?:-[a-z]+)?(?:\.\d+)*)\b\.?(?:\s+([a-z]{1,2}(?:-[a-z]+)?(?:\.\d+)?)\))?/.exec(e.from.path) ?? [];
   return (l.at ?? [{ path: l.edit.path }]).some(({ path }) => {

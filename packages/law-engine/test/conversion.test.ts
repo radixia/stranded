@@ -176,3 +176,14 @@ test('intake: a conversion law gives its changes to the decree-law, from an anne
   assert.equal(r.converts, URN); assert.deepEqual(r.edits.filter(e => e.at).map(e => e.article), ['2', '2-bis']);
   assert.match(r.doubts.join(), /da ricalcolare/); assert.doesNotMatch(r.doubts.join(), /non lette/);
 });
+
+test('words added after a quotation that ends the clause raise a doubt', () => {
+  const r = one(["1. All'articolo 3 della legge 3 marzo 2010, n. 77, il comma 2 e' sostituito dal seguente: «2. Le boe sono rosse.»."], "All'articolo 1: al comma 1 sono aggiunte, in fine, le seguenti parole: «Le reti sono blu.».");
+  assert.match(r.doubts.join(), /dopo una citazione/);
+});
+test('a doubt on one comma of the decree-law does not reach the laws changed by another', () => {
+  const l = law("All'articolo 1: al comma 1, le parole: «rosa e» sono soppresse; al comma 2, le parole: «gialle» sono sostituite dalle seguenti: «nere».");
+  const d = act('decreto.legge', [art('1', ["1. All'articolo 3 della legge 3 marzo 2010, n. 77, la parola: «rosse» e' sostituita dalla seguente: «verdi».", "2. All'articolo 4 della legge 3 marzo 2010, n. 77, la parola: «rosse» e' sostituita dalla seguente: «gialle»."])]);
+  const t = turns(d, convert(d, readConversion(l, URN)));
+  assert.deepEqual(t.map(x => [x.id, x.altered, x.doubts.length]), [['3', false, 1], ['4', true, 0]]);
+});
