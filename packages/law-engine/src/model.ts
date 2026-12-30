@@ -1,0 +1,49 @@
+/** Italian law as a tree: article > comma > letter > number > sub-number. */
+export type Kind = 'rubric' | 'comma' | 'letter' | 'number' | 'sub';
+export interface Node {
+  kind: Kind;
+  /** Label without punctuation: "2-bis", "a", "1". Empty for unnumbered commas. */
+  num: string;
+  /** The label exactly as printed ("2-bis.", "a)"). */
+  label: string;
+  /** Text before any children. */
+  text: string;
+  kids: Node[];
+  /** Closing text after the children, if any. */
+  tail: string;
+}
+export interface Article {
+  /** "" for the body of the act, else the annex or code name. */
+  annex: string;
+  /** "25-octies.1", always lower case. */
+  id: string;
+  label: string;
+  nodes: Node[];
+  /** Clean source lines, before the tree was built. */
+  raw: string[];
+  /** Numbers of Normattiva's update notes, whose inline markers are not law. */
+  notes: string[];
+}
+export interface Act {
+  urn: string;
+  type: string;
+  title: string;
+  published: string;
+  articles: Article[];
+  /** Text after the last article (place, date, signatures). */
+  closing: string;
+}
+export const node = (kind: Kind, num: string, label: string, text = '', kids: Node[] = [], tail = ''): Node =>
+  ({ kind, num, label, text, kids, tail });
+
+export const LATIN = 'bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|duodecies|terdecies|quaterdecies|quinquiesdecies|quindecies|sexiesdecies|sexdecies|septiesdecies|septdecies|octiesdecies|octodecies|noviesdecies|novodecies|vicies|semel|unvicies|duovicies|tervicies|quatervicies|quinquiesvicies|sexiesvicies|septiesvicies|octiesvicies|noviesvicies|tricies|\\w+(?:decies|vicies|tricies)';
+/** "5", "25-octies.1", "1-bis" */
+export const NUM = `\\d+(?:[ -](?:${LATIN}))?(?:\\.\\d+)*(?:-(?:${LATIN}))?`;
+
+export function flat(a: Article | Node[]): string {
+  const out: string[] = [];
+  const walk = (n: Node) => { out.push(n.label, n.text); n.kids.forEach(walk); out.push(n.tail); };
+  (Array.isArray(a) ? a : a.nodes).forEach(walk);
+  return out.join(' ').replace(/\s+/g, ' ').trim();
+}
+export const clone = <T>(x: T): T => structuredClone(x);
