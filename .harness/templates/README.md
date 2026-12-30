@@ -93,4 +93,4 @@ The tests of a feature come from three other agents, not from its developer. The
 
 The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap, set `routes`.
 
-To run steps in AWS, see [agentcore/README.md](agentcore/README.md). Roadmap runs and the AWS runner have been tested with simulated agents and services only. They have not been used with paid models or on real AWS. Start small, with a spending limit and without `--merge`.
+To run steps in AWS, see [agentcore/README.md](agentcore/README.md). Roadmap runs and the AWS runner have been tested mostly with simulated agents and services. Real models have built one feature so far, and no roadmap has run on real AWS. Start small, with a spending limit and without `--merge`.
