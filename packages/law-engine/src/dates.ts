@@ -83,11 +83,12 @@ export function readWhen(s0: string, b: Base): Moment | undefined {
   m = /^(?:(decors[oi]|trascors[oi]) |dopo )?(?:il termine di )?(\d+|[a-z]+) (giorni?|mes[ei]|ann[oi])(?: successivi)? (dopo|dalla|dal|dall'|alla) ?/i.exec(s);
   if (m && card(m[2]!) !== undefined) {
     const n = card(m[2]!)!, gone = !!m[1];
-    // "decorsi sei mesi dalla pubblicazione": the day of publication does not count, that of entry into force does.
+    // "sei mesi dopo la pubblicazione": the day of publication does not count, that of entry into force does.
+    // Normattiva reads "decorsi quindici giorni" like "il quindicesimo giorno successivo" (2 acts of 2 seen to 2023).
     const fromPublication = /^[^,;.]{0,40}pubblicazione/i.test(s.slice(m[0].length));
     return after(s.slice(m[0].length), m[0].length, d => {
       const x = /^g/i.test(m![3]!) ? addDays(d, n) : addMonths(d, /^m/i.test(m![3]!) ? n : 12 * n);
-      return gone && fromPublication ? addDays(x, 1) : x;
+      return fromPublication && !/^g/i.test(m![3]!) ? addDays(x, 1) : x;
     }, gone ? { doubts: ['termine «decorsi»: il primo giorno utile puo\' variare di uno'] } : {});
   }
   m = /^(?:dal|il|al) (?:([a-z]+|\d+[°º]) )?giorno (?:successivo|dopo|seguente)/i.exec(s);
@@ -175,7 +176,7 @@ const THAT = /\b(?:da|a)l(?:la)? (?:data|termine) (?=(?:di cui|previst[ao]|indic
 /** "dalla medesima data", "dalla data di cui al comma 1": the date stands elsewhere in the act. */
 function lookUp(w: Moment, act: Act, art: Article, path: string, before: string, cites: Citations): Moment {
   if (!w.pending) return w;
-  const every = (t: string) => [...t.matchAll(new RegExp(D, 'gi'))].filter(m => !/\bn?\.? ?$|(?:legge|decreto|legislativo|Repubblica|ministri),? $/i.test(t.slice(Math.max(0, m.index - 30), m.index)) && !/^,? n\./.test(t.slice(m.index + m[0].length))).map(m => readDate(m[0])!);
+  const every = (t: string) => [...t.matchAll(new RegExp(D, 'gi'))].filter(m => !/(?:legge|decreto|legislativo|Repubblica|ministri),? $/i.test(t.slice(Math.max(0, m.index - 30), m.index)) && !/^,? n\./.test(t.slice(m.index + m[0].length))).map(m => readDate(m[0])!);
   if (SAME.test(w.pending)) {
     const ps = placesOf(art), i = ps.findIndex(p => p.path === path);
     const text = [...ps.slice(0, Math.max(0, i)).map(p => flatText(p.node.text)), before], near = text.reverse().find(t => every(t).length);
@@ -354,18 +355,23 @@ export function editDate(t: Timetable, e: Edit): EditDate {
     if (d < 0.5 || s.scopes === 'whole' && s.kind === 'vigore') continue;
     if (!best.length || d > best[0]!.d) best = [{ s, d }]; else if (d === best[0]!.d) best.push({ s, d });
   }
-  return decide(t.start, own, best.map(x => x.s));
+  return decide(t.start, own, best.map(x => x.s), e.op);
 }
-function decide(start: Start, own: Moment | undefined, said: Statement[]): EditDate {
+/**
+ * Official texts treat a later date in two ways. A change of words is printed
+ * from the entry into force of the act, with a note that it applies later. A
+ * repeal, and anything said to "enter into force" later, is printed on its own day.
+ */
+function decide(start: Start, own: Moment | undefined, said: Statement[], op: Edit['op']): EditDate {
   const base: EditDate = { date: start.date, why: start.why, kind: 'atto', doubts: [...start.doubts] };
   const s = said[0], w = own ?? s?.when;
   if (!w) return base;
-  const why = own ? `nell'istruzione: ${own.words}` : s!.words, kind = own ? 'istruzione' as const : s!.kind;
+  const kind = own ? 'istruzione' as const : s!.kind, why = own ? `nell'istruzione: ${own.words}` : s!.words;
   const doubts = [...base.doubts, ...w.doubts];
   if (!own && new Set(said.map(x => x.when.date ?? x.when.pending)).size > 1) doubts.push('piu\' decorrenze per la stessa modifica');
   if (w.pending) return { ...base, why, kind, pending: w.pending, doubts };
-  if (w.date! < start.date && kind !== 'vigore') return { ...base, why, kind, doubts, applies: w.date };
-  return { date: w.date!, why, kind, doubts, applies: w.tax ? w.date : undefined };
+  const onItsDay = kind === 'vigore' || !w.tax && w.date! > start.date && (op?.t === 'repealUnit' || op?.t === 'repealAct');
+  return onItsDay ? { date: w.date!, why, kind, doubts } : { ...base, why, kind, doubts, applies: w.date === start.date ? undefined : w.date };
 }
 
 /** "a decorrere dal 1 gennaio 2024" in front of an instruction. */

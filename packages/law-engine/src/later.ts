@@ -39,6 +39,11 @@ export function datesOf(act: Act, edits: Edit[], later: Act[] = []): { table: Ti
       doubts.set(a.id, r.edits.flatMap(x => x.doubts));
       return r.article ? relined(r.article) : a;
     }) };
+    for (const [id, es] of byArticle) if (!body.articles.some(a => !a.annex && a.id === id)) {
+      const r = applyAll(undefined, es);
+      doubts.set(id, r.edits.flatMap(x => x.doubts));
+      if (r.article) body.articles.push({ ...relined(r.article), annex: '' });
+    }
     const next = timetable(body), from = lt.start.date, name = l.urn.split(':').slice(-2).join(' ');
     edits.forEach((e, i) => {
       const old = dates[i]!;
