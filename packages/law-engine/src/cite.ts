@@ -8,11 +8,11 @@ const TYPES: [RegExp, string][] = [
   [/decreto[- ]legislativo|d\.? ?lgs\.?/i, 'decreto.legislativo'],
   [/regio decreto[- ]legge/i, 'regio.decreto.legge'],
   [/regio[- ]decreto/i, 'regio.decreto'],
-  [/decreto[- ]legge|d\.? ?l\./i, 'decreto.legge'],
+  [/decreto(?: ?- ?| )legge|d\.? ?l\./i, 'decreto.legge'],
   [/legge costituzionale/i, 'legge.costituzionale'],
   [/legge/i, 'legge'],
 ];
-const T = '((?:decreto del )?Presidente della Repubblica(?= \\d)|decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto legislativo luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio[- ]decreto|decreto[- ]legge|legge costituzionale|legge)';
+const T = '((?:decreto del )?Presidente della Repubblica(?= \\d)|decreto del Presidente della Repubblica|d\\.P\\.R\\.|decreto del Presidente del Consiglio dei ministri|decreto legislativo luogotenenziale|decreto legislativo del Capo provvisorio dello Stato|regio decreto legislativo|decreto[- ]legislativo|regio decreto[- ]legge|regio[- ]decreto|decreto(?: ?- ?| )legge|legge costituzionale|legge)';
 /** `urn` is empty for an act that is named but is not on Normattiva, or is not to be edited. */
 export interface ActRef { urn: string; annex: string; }
 const ATT = "(?:disposizioni|norme) (?:di attuazione|per l'attuazione|di coordinamento|transitorie)(?:,? (?:e )?(?:di attuazione|di coordinamento|transitorie|regolamentari))*,? (?:del|per il)";
