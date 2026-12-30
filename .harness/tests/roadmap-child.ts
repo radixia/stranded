@@ -1,5 +1,5 @@
 // One controller process for the crash tests. Kills itself at a chosen point, exactly as a power cut would.
-import { configure, roadmapSettings } from '../src/config.js'
+import { configure, roadmap, roadmapSettings } from '../src/config.js'
 import { Engine, type Deps } from '../src/roadmap/engine.js'
 import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
 
@@ -20,13 +20,14 @@ const config = { ...configure(['--repo', repo, ...(merge === 'merge' ? ['--merge
 const checks = [['node', '--test']]
 const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'simulated' }
 const settings = {
-  ...roadmapSettings(config),
+  ...roadmapSettings({ ...config, roadmap: roadmap.parse({ testCheck: process.env.TESTERS ? ['node', '--test', '{files}'] : false }) }),
   agents: Number(process.env.AGENTS ?? 32), openFeatures: Number(process.env.OPEN) || undefined, checks: 4, batch: Number(process.env.BATCH ?? 4), lanes: Number(process.env.LANES ?? 1),
   additive: process.env.ADDITIVE ? [process.env.ADDITIVE] : [], attempts: 12, developer: checks, landing: checks,
   routes: {
     architect: [{ ...cheap, name: 'cheap', cost: 0.01 }],
     developer: [{ ...cheap, name: 'cheap', cost: 0.01 }, { ...cheap, name: 'strong', cost: 0.1 }],
     reviewer: [{ ...cheap, name: 'strong', cost: 0.02 }],
+    ...(process.env.TESTERS ? Object.fromEntries(['unit-tester', 'integration-tester', 'acceptance-tester'].map((id) => [id, [{ ...cheap, name: 'strong', cost: 0.02 }]])) : {}),
   },
 }
 const engine = run === 'new'

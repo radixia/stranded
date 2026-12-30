@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
 import { z } from 'zod'
-import { isCore, loadRoles } from './roles.js'
+import { isCore, loadRoles, testCommand } from './roles.js'
 
 // Config, hooks and tools stay relative to the installed harness, even with --repo.
 export const dir = resolve(import.meta.dirname, '..')
@@ -66,6 +66,8 @@ export const roadmap = z.strictObject({
     .record(z.string(), z.array(route).min(1))
     .default({}),
   developer: commands.min(1).optional(),
+  // Runs the test files that separate agents write. With false, every developer writes the tests of their own feature.
+  testCheck: z.union([z.literal(false), testCommand]).optional(),
   landing: commands.min(1).optional(),
   // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
   // Git keeps the lines of both sides there, and the combined commit is checked like any other.
@@ -237,7 +239,10 @@ export type Config = ReturnType<typeof configure>
 // Without a roadmap section, use the active profile and the existing gates.
 export function roadmapSettings(config: Config) {
   const settings = config.roadmap ?? roadmap.parse({})
-  const roles = loadRoles(config.roleFolders, route)
+  const found = loadRoles(config.roleFolders, route)
+  const { testCheck } = settings
+  const roles = Object.fromEntries(Object.entries(found).filter(([, r]) => testCheck !== false || r.steps[0] !== 'test')
+    .map(([id, r]) => [id, r.steps[0] === 'test' ? { ...r, check: r.check ?? (testCheck || undefined) } : r])) as typeof found
   for (const id of Object.keys(settings.routes)) if (!roles[id]) throw Error('routes: ' + id + ' is not a role that is turned on')
   // The settings file decides, then the role's own file, then the role that usually takes this step.
   const routes = (role: string, fallback: Role): Route[] => {
@@ -260,11 +265,11 @@ export function roadmapSettings(config: Config) {
     ...settings,
     roles,
     routes: {
-      ...Object.fromEntries(Object.values(roles).filter((r) => !isCore(r.id))
-        .map((r) => [r.id, routes(r.id, r.steps[0] === 'advise' ? 'architect' : 'verifier')])),
       architect: routes('architect', 'architect'),
       developer: routes('developer', 'backend'),
       reviewer: routes('reviewer', 'verifier'),
+      ...Object.fromEntries(Object.values(roles).filter((r) => !isCore(r.id))
+        .map((r) => [r.id, routes(r.id, r.steps[0] === 'advise' ? 'architect' : 'verifier')])),
     } as Record<string, Route[]>,
     developer: settings.developer ?? config.gates.backend.commands,
     landing: settings.landing ?? config.gates.verifier.commands,

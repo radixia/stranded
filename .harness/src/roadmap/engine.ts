@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { placesOf, type Config, type Route, type Settings } from '../config.js'
-import { isCore, type Kind as StepKind } from '../roles.js'
+import { filled, isCore, type Kind as StepKind } from '../roles.js'
 import { baseline, clean, head, locked, promote } from '../git.js'
 import { StepError, clip, isolated, redact } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
-import { Checkouts, Conflict, Limit, beyond, conflicts, forbidden, g, isAncestor, keepLanded, keepPartial, merge, record, some, unresolved } from './checkout.js'
+import { Checkouts, Conflict, Limit, beyond, conflicts, forbidden, g, isAncestor, keepLanded, keepPartial, matching, merge, record, some, undo, unresolved } from './checkout.js'
 import { Journal } from './journal.js'
+import { named, odd, Sealed, withoutLines, type Files } from './sealed.js'
 import { hidden, plain, sha256, specFile, type Feature } from './model.js'
 import {
   apply, choose, fold, format, lost, settled, summary,
@@ -19,6 +20,8 @@ import {
 
 export type Worker = (
   role: StepRole, route: Route, cwd: string, prompt: string, features: string[],
+  // Folders it must not be able to read.
+  hide?: string[],
 ) => Promise<{ output: string; usage?: Usage }>
 export type Deps = {
   worker: Worker
@@ -39,7 +42,8 @@ class Rejection extends Error {
 }
 // Setup or a check that did not pass, and which one.
 class Failure extends Rejection {
-  constructor(readonly command: string, message: string) {
+  // `raw` is for those who may see the tests, and is only set if the message leaves something out.
+  constructor(readonly command: string, message: string, readonly raw?: string) {
     super('checks', message)
   }
 }
@@ -90,6 +94,10 @@ const capacity = (settings: Settings) => {
 }
 export class Engine {
   private readonly checkouts: Checkouts
+  private readonly sealed: Sealed
+  // What nobody may read, and what the authors of hidden tests may not read either.
+  private hide: string[] = []
+  private hideCode: string[] = []
   private readonly builds: Limit
   private readonly agents: Record<StepRole, Limit>
   private readonly proposals: Limit
@@ -114,7 +122,11 @@ export class Engine {
       for (const [role, routes] of Object.entries(settings.routes))
         for (const r of routes)
           if (r.cost === undefined) throw Error('A spending limit needs an estimated cost per call for ' + role + ' route ' + r.name)
+    for (const { id, check } of this.testers())
+      if (!check)
+        throw Error('Say how ' + id + " runs the tests it writes: testCheck: [node, --test, '{files}'] in the roadmap section of harness.yaml. With testCheck: false, developers write the tests of their own features")
     this.checkouts = new Checkouts(config.repo, state.run)
+    this.sealed = new Sealed(config.repo, state.run, dirname(journal.file))
     const { shared, own } = placesOf(settings)
     const all = new Limit(shared ?? 1)
     this.agents = Object.fromEntries(Object.entries(own).map(([id, n]) => [id, n === undefined ? all : new Limit(n)]))
@@ -205,6 +217,14 @@ export class Engine {
     try {
       if (state.merged) return summary(state)
       await this.checkouts.clear()
+      if (this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
+        this.sealed.clear()
+        // Other steps keep the messages of their agents in temporary folders.
+        this.hide = [...this.sealed.hidden(), tmpdir()]
+        this.hideCode = [
+          ...this.hide, this.checkouts.root, await g(this.config.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
+        ]
+      }
       await this.reconcile()
       await this.checkBase()
       const work = [...state.features.values()].map((f) => () => this.live(f))
@@ -224,19 +244,28 @@ export class Engine {
       const complete = [...state.features.values()].every((f) => f.status === 'landed')
       let merged: string | undefined
       let detail = complete ? 'Every feature landed' : 'Some features need a person'
-      if (complete && state.merge)
+      let delivered = true
+      if (complete)
+        try {
+          await this.deliver()
+        } catch (error) {
+          delivered = false
+          detail = 'Every feature landed, but the tests kept from the developers could not be added to ' + state.branch + '. ' + excerpt(error)
+        }
+      if (complete && delivered && state.merge)
         try {
           merged = await this.moveMain()
         } catch (error) {
           detail = 'Every feature landed on ' + state.branch + ', but ' + this.config.mainBranch + ' was left alone. ' + excerpt(error)
         }
-      const outcome = complete && (merged || !state.merge) ? 'complete' : 'incomplete'
+      const outcome = complete && delivered && (merged || !state.merge) ? 'complete' : 'incomplete'
       this.emit({ type: 'run.finished', outcome, detail, merged })
       for (const f of state.features.values())
         if (f.status === 'landed') await g(this.config.repo, 'update-ref', '-d', this.ref(f.id))
       return summary(state)
     } finally {
       await this.checkouts.clear().catch((error) => console.warn('Check temporary worktrees:', excerpt(error)))
+      if (this.hide.length) this.sealed.clear()
       this.journal.close()
     }
   }
@@ -301,7 +330,7 @@ export class Engine {
   private async commands(cwd: string, commands: string[][]) {
     for (const argv of commands) {
       if (this.halted) throw this.halted
-      await isolated(cwd, argv)
+      await isolated(cwd, argv, true, this.hide)
     }
   }
 
@@ -336,7 +365,7 @@ export class Engine {
           return guess === undefined ? {} : { cost: guess, source: 'estimated' }
         }
         try {
-          const { output, usage } = await this.deps.worker(role, route, cwd, prompt, features)
+          const { output, usage } = await this.deps.worker(role, route, cwd, prompt, features, this.settings.roles[role]?.sealed ? this.hideCode : this.hide)
           this.emit({ type: 'step.finished', step, ms: Date.now() - begin, ...cost(usage), usage })
           this.succeeded++
           return { output }
@@ -362,7 +391,7 @@ export class Engine {
       const problem = excerpt(failure.error)
       // The agent ran and gave up, for example at its turn limit. The same call would end the same way.
       if (failure.error instanceof StepError && failure.error.kind === 'stopped') {
-        if (kind === 'specify' || kind === 'advise') throw Error(problem)
+        if (kind === 'specify' || kind === 'advise' || kind === 'test') throw Error(problem)
         throw new Rejection(kind === 'review' ? 'review' : 'checks', problem)
       }
       if (fault === 0) succeeded = this.succeeded
@@ -500,7 +529,14 @@ export class Engine {
     const { state, settings, config } = this
     const spec = specFile(f.id)
     let base = f.revision ? f.base! : state.tip
-    await this.checkouts.use(f.id, f.revision ?? base, async (cwd) => {
+    const testers = this.testers(false)
+    // Where only the authors of tests write.
+    const theirs = this.testers().flatMap((r) => r.writes!)
+    // Hidden tests come from the specification alone, so nobody has to wait for the code.
+    const sealing = this.seal(f)
+    sealing.catch(() => {})
+    let doubts = 0
+    try { await this.checkouts.use(f.id, f.revision ?? base, async (cwd) => {
       let marked: string[] = []
       let silent: string[] = []
       let installed = false
@@ -562,6 +598,7 @@ export class Engine {
             await this.step('develop', 'developer', route, cwd, this.brief(f, spec, marked, silent), [f.id])
             // Workers cannot write Git metadata inside the sandbox. This proves it for every runner.
             if ((await head(cwd)) !== before) throw fatal('A worker changed Git metadata for ' + f.id)
+            if (theirs.length) await undo(cwd, theirs, [...marked, ...silent])
             const left = unresolved(cwd, marked)
             if (left.length) throw new Rejection('conflict', 'Conflict markers remain in ' + some(left))
             const revision = await record(cwd, 'feat(' + f.id + '): ' + f.title).catch((error) => {
@@ -571,15 +608,17 @@ export class Engine {
             marked = silent = []
             await save(revision)
           }
-          const revision = f.revision!
-          const bad = await forbidden(cwd, base, revision, settings.protect, spec)
+          let revision = f.revision!
+          // Their authors have changed these, not the developer.
+          const tests = theirs.length ? await matching(cwd, base, revision, theirs) : []
+          const bad = (await forbidden(cwd, base, revision, settings.protect, spec)).filter((file) => !tests.includes(file))
           if (bad.length)
             throw new Rejection(
               'guard', 'These are protected and must go back to how they were: ' + some(bad),
               await this.keepPatch(f, cwd, base, revision, bad.map((file) => file.split(' script "')[0])),
             )
           const { writes } = settings.roles.developer
-          const outside = writes ? await beyond(cwd, base, revision, [...writes, spec]) : []
+          const outside = writes ? await beyond(cwd, base, revision, [...writes, spec, ...theirs]) : []
           if (outside.length)
             throw new Rejection(
               'guard', 'The developer role may only write ' + some(writes!) + '. These must go back to how they were: ' + some(outside),
@@ -587,9 +626,23 @@ export class Engine {
             )
           if ((await g(cwd, 'show', '--no-textconv', revision + ':' + spec)) !== f.text)
             throw new Rejection('guard', 'The approved specification was changed. Restore ' + spec)
-          if (!(await g(cwd, 'diff', '--name-only', base, revision, '--', '.', ':(top,exclude)' + spec)))
+          if (!(await beyond(cwd, base, revision, [spec, ...theirs])).length)
             throw new Rejection('guard', 'Nothing was implemented')
-          const failure = await this.checks.run(() => this.test(cwd, revision, settings.developer), Rank.finished)
+          if (testers.length && f.tested !== revision) {
+            const files = await this.writeTests(cwd, f, base, revision)
+            await save(revision = await head(cwd))
+            this.emit({ type: 'tests.written', feature: f.id, revision, files })
+          }
+          const own: string[][] = []
+          for (const { writes, tests = writes!, check } of testers) {
+            const files = await matching(cwd, base, revision, tests, 'd')
+            if (files.length) own.push(filled(check!, files))
+          }
+          await sealing
+          const look = () => this.checks.run(() => this.test(cwd, revision, [...settings.developer, ...own]), Rank.finished)
+          let failure = await look()
+          // Once may be the developer's mistake. After that, let the author of a hidden test look at it again.
+          if (failure?.raw && doubts++ && (await this.seal(f, failure.raw))) failure = await look()
           if (failure) throw failure
           await this.review(cwd, revision, [f], 'feature')
           this.emit({ type: 'feature.queued', feature: f.id, revision, base, route: route.name })
@@ -600,12 +653,184 @@ export class Engine {
           if (error.kind === 'checks' && !open && again && base !== tip && !(await this.join(cwd, f, tip, true)).length) {
             again = false
             base = tip
+            const { tested, revision } = f
             await save(await head(cwd))
+            if (tested && tested === revision) this.emit({ type: 'tests.written', feature: f.id, revision: f.revision!, files: f.testFiles! })
             continue
           }
           this.emit({ type: 'work.failed', feature: f.id, kind: error.kind, route: route.name, detail: error.message, patch: error.patch })
         }
       }
+    }) } finally {
+      await sealing.catch(() => {})
+    }
+  }
+
+  private testers(sealed?: boolean) {
+    return Object.values(this.settings.roles).filter((r) => r.steps[0] === 'test' && (sealed === undefined || !!r.sealed === sealed))
+  }
+  // One author of tests at work in its own checkout, until what it leaves can be used. `judge` says what is wrong.
+  private async author(id: string, cwd: string, f: FeatureState, task: string, note: string | undefined, judge: (revision: string, answer: string) => Promise<string | undefined>) {
+    const { writes, tests = writes!, sealed } = this.settings.roles[id]
+    for (let round = 1; ; round++) {
+      const before = await head(cwd)
+      const answer = await this.step(
+        'test', id, this.settings.routes[id][0], cwd,
+        [
+          task, 'You may only write ' + some(writes!) + '. The files with tests are ' + some(tests) + '.',
+          sealed ? 'Only add files, with the name ' + f.id + ' as a folder or in front of the first dot, such as ' + f.id + '.test.ts.' : '',
+          'Test each acceptance criterion and name it in the title of its test. Every new file has to fail without the feature.',
+          'Leave Git operations to the controller.',
+          this.follow('Follow these approved decisions: ', '.project/adrs/'),
+          note ? 'This came back. Correct your tests where they are wrong. Keep them where they follow the specification. ' + data + note : '',
+        ].filter(Boolean).join('\n'),
+        [f.id],
+      )
+      if ((await head(cwd)) !== before) throw fatal('A worker changed Git metadata for ' + f.id)
+      try {
+        const revision = await record(cwd, 'test(' + f.id + '): ' + id)
+        note = await judge(revision, answer)
+      } catch (error) {
+        await this.pause()
+        if (error instanceof Halt || full(error)) throw error
+        note = excerpt(error)
+      }
+      if (!note) return
+      if (round === 3) throw Error(id + ' wrote no usable tests in three rounds. Last problem:\n' + note)
+    }
+  }
+  // Those that pass although the feature is not there. They would prove nothing.
+  private empty(cwd: string, check: string[], files: string[]) {
+    return this.checks.run(async () => {
+      const passing: string[] = []
+      for (const file of files)
+        await this.commands(cwd, [filled(check, [file])]).then(() => void passing.push(file), () => this.pause())
+      return passing.length ? 'These also pass without the feature, so they test nothing: ' + some(passing) : undefined
+    }, Rank.finished)
+  }
+
+  // Tests by agents that see the code. Each has its own checkout, and the results are merged into the feature.
+  private async writeTests(cwd: string, f: FeatureState, base: string, revision: string) {
+    const written = await every(this.testers(false).map(({ id, writes, tests = writes!, check }) =>
+      this.checkouts.use('tests', revision, async (at) => {
+        await this.checks.run(() => this.install(at), Rank.finished)
+        let count = 0
+        await this.author(
+          id, at, f,
+          'Write tests for the feature in ' + specFile(f.id) + '. Its code is in this checkout. Judge it by the specification, not by what it does now. ' +
+            'If there is nothing for your role to test, write nothing and answer with "No tests:" and the reason.',
+          f.feedback,
+          async (sha, answer) => {
+            const outside = await beyond(at, revision, sha, writes!)
+            if (outside.length) return 'You may not change these. Put them back: ' + some(outside)
+            const files = await matching(at, base, sha, tests, 'd')
+            count = files.length
+            if (!count) return /^\W*No tests:/i.test(answer) ? undefined : 'You wrote no tests'
+            const fresh = await matching(at, base, sha, tests, 'A')
+            const changed = await matching(at, base, sha, writes!, 'd')
+            return this.checkouts.use('before', base, async (old) => {
+              await this.checks.run(() => this.install(old), Rank.finished)
+              await g(old, 'checkout', sha, '--', ...changed.map((file) => ':(top,literal)' + file))
+              return this.empty(old, check!, fresh)
+            })
+          },
+        )
+        return { id, count, sha: await head(at) }
+      }),
+    ))
+    for (const { id, sha } of written)
+      if (sha !== revision)
+        await merge(cwd, sha, 'Add the tests of ' + id + ' to ' + f.id, this.options).catch(async (error) => {
+          if (!(error instanceof Conflict)) throw error
+          await g(cwd, 'merge', '--abort')
+          throw Error(id + ' and another role wrote different tests in ' + some(error.files) + '. Give each its own files with writes')
+        })
+    return Object.fromEntries(written.map(({ id, count }) => [id, count]))
+  }
+
+  // Tests by agents that see the specification and not the code. Says whether anything is new.
+  private async seal(f: FeatureState, note?: string) {
+    const roles = this.testers(true).filter((r) => note || !f.sealed?.[r.id])
+    const changed = await every(roles.map(({ id, writes, tests = writes!, check }) =>
+      this.sealed.use(f.id, this.state.tip, async (cwd) => {
+        await isolated(cwd, [fsTool, 'write', specFile(f.id), f.text + '\n'], true, this.hide)
+        const start = await record(cwd, 'docs: record approved specification ' + f.id)
+        await this.checks.run(() => this.install(cwd), Rank.setup)
+        const old = f.sealed?.[id]?.files
+        if (old) await this.sealed.place(cwd, old, 'Earlier tests')
+        let files: Files = {}
+        await this.author(
+          id, cwd, f,
+          'Write tests for the feature in ' + specFile(f.id) + '. It is not in this checkout, because someone else builds it at the same time and will not see your tests. ' +
+            'Test only what the specification promises to its users, never how it could be built.',
+          note,
+          async (sha) => {
+            const all = await beyond(cwd, start, sha, [])
+            const added = await matching(cwd, start, sha, writes!, 'A')
+            const wrong = all.filter((file) => !added.includes(file) || !named(file, f.id))
+            if (wrong.length) return 'Put these back, or give them a name as described: ' + some(wrong)
+            const strange = added.filter((file) => odd(cwd, file))
+            if (strange.length) return some(strange) + ': ' + odd(cwd, strange[0])
+            const runnable = await matching(cwd, start, sha, tests, 'A')
+            if (!runnable.length) return 'You wrote no tests'
+            const problem = await this.empty(cwd, check!, runnable)
+            await g(cwd, 'reset', '--quiet', '--hard', sha)
+            await g(cwd, 'clean', '-ffdq')
+            if (!problem) files = this.sealed.keep(cwd, added)
+            return problem
+          },
+        )
+        const same = !!old && JSON.stringify(Object.entries(old).sort()) === JSON.stringify(Object.entries(files).sort())
+        if (!same) this.emit({ type: 'tests.sealed', feature: f.id, role: id, check: check!, files })
+        return !same
+      }),
+    ))
+    return changed.includes(true)
+  }
+  // Every hidden test for what this commit contains. Nobody but their authors learns more than what was observed.
+  private async testSealed(commit: string): Promise<Failure | undefined> {
+    const kept = [...this.state.features.values()].filter((f) => f.sealed && f.revision)
+    if (!kept.length) return
+    const inside = new Set((await g(this.config.repo, 'rev-list', this.state.base + '..' + commit)).split('\n'))
+    const sets = kept.filter((f) => inside.has(f.revision!)).flatMap((f) => Object.entries(f.sealed!))
+    if (!sets.length) return
+    const files: Files = Object.assign({}, ...sets.map(([, set]) => set.files))
+    return this.sealed.use('check', commit, async (cwd) => {
+      let command = 'setup'
+      try {
+        await this.install(cwd)
+        await this.sealed.place(cwd, files, 'Tests kept from the developers')
+        for (const id of new Set(sets.map(([id]) => id))) {
+          command = id
+          const { check } = sets.find(([other]) => other === id)![1]
+          const { tests } = this.settings.roles[id] ?? {}
+          const mine = sets.filter(([other]) => other === id).flatMap(([, set]) => Object.keys(set.files))
+          const runnable = tests ? await matching(cwd, commit, 'HEAD', tests, 'd') : mine
+          await this.commands(cwd, [filled(check, mine.filter((file) => runnable.includes(file)))])
+        }
+      } catch (error) {
+        await this.pause()
+        this.outOfDisk(error, cwd)
+        const raw = excerpt(error)
+        return new Failure(
+          command,
+          'Hidden tests of ' + command + ' fail. You cannot see them, so work from the specification. This was observed:\n' + withoutLines(raw, this.sealed.lines(files)),
+          raw,
+        )
+      }
+    })
+  }
+  // Nobody builds any more, so the hidden tests can join the product.
+  private async deliver() {
+    const files: Files = Object.assign({}, ...[...this.state.features.values()].flatMap((f) => Object.values(f.sealed ?? {}).map((set) => set.files)))
+    if (!Object.keys(files).length) return
+    const onto = this.state.tip
+    await this.checkouts.use('main', onto, async (cwd) => {
+      const candidate = await this.sealed.place(cwd, files, 'test: add the tests that were kept from the developers')
+      if (candidate === onto) return
+      const failure = await this.inspect(cwd, candidate, onto, [])
+      if (failure) throw failure
+      await this.advance(candidate, onto, [])
     })
   }
 
@@ -641,7 +866,10 @@ export class Engine {
 
   private brief(f: FeatureState, spec: string, marked: string[], silent: string[]) {
     return [
-      'Read ' + spec + ' and implement it completely, with tests. Leave Git operations and running the checks to the controller.',
+      'Read ' + spec + ' and implement it completely' + (this.testers(false).length ? '' : ', with tests') + '. Leave Git operations and running the checks to the controller.',
+      this.testers().length
+        ? 'Other agents write tests in ' + some(this.testers().flatMap((r) => r.writes!)) + '. Whatever you change there is discarded.'
+        : '',
       'Do not edit the specification or these protected files: ' + some(this.settings.protect) + '.',
       this.follow('Follow these approved decisions: ', '.project/adrs/'),
       marked.length
@@ -657,7 +885,7 @@ export class Engine {
   }
 
   // Setup and checks of exactly this commit. Any doubt is a rejection.
-  private async test(cwd: string, commit: string, commands: string[][], wanted = always) {
+  private async test(cwd: string, commit: string, commands: string[][], wanted = always): Promise<Failure | undefined> {
     let command = 'setup'
     try {
       // The change may have new dependencies, and the worker could write to the installed ones.
@@ -669,10 +897,11 @@ export class Engine {
       }
       command = 'files changed by the checks'
       await clean(cwd, commit)
+      if (!wanted()) throw Error('Nobody needs this result any more')
+      return await this.testSealed(commit)
     } catch (error) {
       await this.pause()
-      // The words alone could come from a test, so look at the disk too.
-      if (full(error) && [cwd, tmpdir()].some((path) => { const disk = statfsSync(path); return disk.bavail * disk.bsize < 50e6 })) throw error
+      this.outOfDisk(error, cwd)
       // If setup fails on the tip too, something outside is down, such as a registry.
       if (command === 'setup')
         await this.checkouts.use('setup', this.state.tip, (tip) => this.install(tip)).catch(async (cause) => {
@@ -683,6 +912,10 @@ export class Engine {
       await g(cwd, 'clean', '-ffd')
       return new Failure(command, excerpt(error))
     }
+  }
+  // The words alone could come from a test, so look at the disk too.
+  private outOfDisk(error: unknown, cwd: string) {
+    if (full(error) && [cwd, tmpdir()].some((path) => { const disk = statfsSync(path); return disk.bavail * disk.bsize < 50e6 })) throw error
   }
   private async review(cwd: string, commit: string, features: FeatureState[], what: string, lane?: Lane, flaky?: Failure) {
     const specs = features.length > 50 ? 'every file in ' + dirname(specFile('x')) : features.map((f) => specFile(f.id)).join(', ')

@@ -77,12 +77,15 @@ roadmap:
   routes:              # also set architect and reviewer, with one route each
     developer:         # cheapest first
       - { name: small, runner: strands, cli: strands, provider: anthropic, model: claude-haiku-4-5, cost: 0.1 }
+  testCheck: [node, --test, '{files}'] # runs the tests that separate agents write, or false
   # developer: [[npm, test]]
   # landing: [[npm, test]]
   # additive: [CHANGELOG.md]
 ```
 
 Who each agent is comes from the files in `roles/`: instructions, steps, models and number of agents. A file of the same name in a `roles` folder next to your settings replaces the one that comes with Stranded, and a new name adds a role. Product owner, functional analyst and UX designer are included but turned off.
+
+The tests of a feature come from three other agents, not from its developer. The acceptance tests stay hidden from developers until the roadmap has landed. Set `testCheck` to the command that runs a test file in your project, or to `false` to let developers write their own tests. The folders are `tests/unit`, `tests/integration` and `tests/acceptance`, and the files in `roles/` can change them.
 
 `protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs, ADRs, guardrails and roadmap files, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { configure, dir, placesOf, roadmapSettings } from '../src/config.js'
+import { configure, dir, placesOf, roadmap as schema, roadmapSettings } from '../src/config.js'
 import { discard, StepError, temp } from '../src/process.js'
 import { loadRoles, readRole } from '../src/roles.js'
 import { cliArgs } from '../src/runner.js'
@@ -19,7 +19,7 @@ const file = (head: string, body = 'Do it.') => '---\npurpose: P\n' + head + '\n
 
 test('the roles that come with the harness are valid, and the optional ones start turned off', () => {
   for (const name of readdirSync(own)) readRole(name.slice(0, -3), readFileSync(join(own, name), 'utf8'), anything)
-  assert.deepEqual(Object.keys(loadRoles([own], anything)).sort(), ['architect', 'developer', 'reviewer'])
+  assert.deepEqual(Object.keys(loadRoles([own], anything)).sort(), ['acceptance-tester', 'architect', 'developer', 'integration-tester', 'reviewer', 'unit-tester'])
 })
 
 test('a wrong role file is refused with its name and the reason', () => {
@@ -29,6 +29,10 @@ test('a wrong role file is refused with its name and the reason', () => {
     ['analyst', file('steps: [advise]', 'a\u200bb'), /visible characters/],
     ['analyst', file('steps: [develop]'), /can only advise and review/],
     ['analyst', file('steps: [advise]\nwrites: ["src/**"]'), /only the developer writes/],
+    ['tester', file('steps: [test]'), /say with writes where its tests go/],
+    ['tester', file('steps: [test, review]\nwrites: ["t/**"]'), /only write tests/],
+    ['tester', file('steps: [test]\nwrites: ["t/**"]\ncheck: [node, --test]'), /once after the command/],
+    ['analyst', file('steps: [advise]\nsealed: true'), /for roles that write tests/],
     ['analyst', file('steps: [advise]\ntools: [all]'), /tools/],
     ['analyst', file('steps: [approve]'), /steps/],
     ['Analyst', file('steps: [advise]'), /lowercase/],
@@ -46,7 +50,7 @@ test('a project replaces roles and adds its own next to its settings', () => {
     writeFileSync(join(root, 'roles/product-owner.md'), file('steps: [advise]'))
     writeFileSync(join(root, 'harness.yaml'), readFileSync(join(dir, 'harness.yaml')))
     const config = configure(['--repo', root, '--config', join(root, 'harness.yaml')])
-    const s = roadmapSettings(config)
+    const s = roadmapSettings({ ...config, roadmap: schema.parse({ testCheck: false }) })
     assert.equal(s.roles.reviewer.instructions, 'Be strict.')
     assert.deepEqual(Object.keys(s.roles).sort(), ['architect', 'developer', 'privacy', 'product-owner', 'reviewer'])
     // Without routes of their own, they use those of the role that usually takes the step.

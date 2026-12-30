@@ -53,6 +53,12 @@ export function simulatedWorker(options: { ms?: number; poor?: number } = {}): W
     const id = name.replaceAll('-', '_')
     const at = (path: string) => join(cwd, path)
     const file = (path: string) => readFileSync(at(path), 'utf8')
+    if (role.endsWith('-tester')) {
+      const folder = at('tests/' + role.slice(0, -'-tester'.length))
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, name + '.test.mjs'), imports + 'import { ' + id + " } from '../../src/" + name + ".mjs'\ntest('" + name + " as agreed', () => assert.equal(" + id + '(), ' + (100 + name.length) + '))\n')
+      return { output: '', usage }
+    }
     // Keep both sides of a conflict in the shared index.
     if (file('src/index.mjs').includes('<<<<<<<'))
       writeFileSync(at('src/index.mjs'), file('src/index.mjs').replace(/^(?:<{7}|={7}|>{7}).*\n/gm, ''))

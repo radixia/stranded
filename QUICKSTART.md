@@ -223,12 +223,13 @@ The history of a run is in `.harness/.runs/<run>/journal.jsonl`. It contains the
 
 ### Settings
 
-`run` and `resume` need a spending limit, `budgetUsd`, and a `cost` for each route in the `roadmap` section of `harness.yaml`. Everything else has a default. Without `routes`, the architect, `backend` and `verifier` roles of the active profile do the work, and the `backend` and `verifier` gates supply the checks. The `ui` role and gate are not used, so add the UI checks to `developer` and `landing` if your features need them. The `maxRetries` of the gates does not apply.
+`run` and `resume` need a spending limit, `budgetUsd`, and a `cost` for each route in the `roadmap` section of `harness.yaml`. They also need `testCheck`, the command that runs a test file in your project. Everything else has a default. Without `routes`, the architect, `backend` and `verifier` roles of the active profile do the work, and the `backend` and `verifier` gates supply the checks. The `ui` role and gate are not used, so add the UI checks to `developer` and `landing` if your features need them. The `maxRetries` of the gates does not apply.
 
 ```yaml
 roadmap:
-  agents: { architect: 2, developer: 8, reviewer: 4 }
+  agents: { architect: 2, developer: 8, reviewer: 4, unit-tester: 4, integration-tester: 2, acceptance-tester: 4 }
   openFeatures: 10
+  testCheck: [node, --test, '{files}']
   checks: 4
   budgetUsd: 20
   routes:
@@ -271,6 +272,7 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `routes` | active profile | Lists of routes by role. They come before the routes in a role's file. |
 | `developer` | `gates.backend.commands` | Checks on each feature before it can land. |
 | `landing` | `gates.verifier.commands` | Checks on every combined commit. |
+| `testCheck` | required | Runs the test files that separate agents write, with `{files}` where their paths go: `[node, --test, '{files}']` or `[npx, vitest, run, '{files}']`. With `false`, every developer writes the tests of their own feature. |
 | `additive` | none | Files that features only add lines to, as `.gitattributes` patterns. Git keeps the lines of both sides instead of reporting a conflict. The combined commit is still checked. |
 | `protect` | see below | Files that no feature may change, as globs from the repository root. |
 
@@ -281,17 +283,36 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | Field | Meaning |
 | --- | --- |
 | `purpose` | One line for people |
-| `steps` | `specify`, `develop` and `review` for the architect, developer and reviewer. Other roles can `advise` the architect, `review`, or both |
+| `steps` | `specify`, `develop` and `review` for the architect, developer and reviewer. Other roles can `advise` the architect, `review`, or both. A role with `test` only writes tests |
 | `enabled` | `false` turns off an optional role |
 | `agents` | How many work at once, unless the settings say otherwise |
 | `routes` | Runner and model. Without them, advisers use the architect's route and reviewers the reviewer's |
-| `writes` | Only for the developer: globs of the files it may change |
+| `writes` | For the developer and for roles that write tests: globs of the files it may change |
+| `tests` | Only for roles that write tests: which of those files `check` can run. Without it, all of them |
+| `check` | Only for roles that write tests: the command for its files, if not `testCheck` |
+| `sealed` | Only for roles that write tests: `true` keeps its tests from the developers |
 
-Stranded comes with `architect`, `developer`, `reviewer` and three optional roles that are off: `product-owner`, `functional-analyst` and `ux-designer`. To change one, put a file with the same name in the `roles` folder next to your `harness.yaml`. A new name adds a role.
+Stranded comes with `architect`, `developer`, `reviewer`, three roles that write tests and three optional roles that are off: `product-owner`, `functional-analyst` and `ux-designer`. To change one, put a file with the same name in the `roles` folder next to your `harness.yaml`. A new name adds a role.
 
-Advisers speak before the architect writes a specification. When several roles review, all must accept, both for a single feature and for a landing, so each one adds paid calls. The controller enforces the steps, read-only access and `writes`, whatever the instructions say. Roles cannot yet limit what an agent can read or which tools it has. A run records the hash of each file it used. The single `stranded run` does not use these files.
+Advisers speak before the architect writes a specification. When several roles review, all must accept, both for a single feature and for a landing, so each one adds paid calls. The controller enforces the steps, read-only access and `writes`, whatever the instructions say. Apart from tests, roles cannot yet limit what an agent can read, nor which tools it has. A run records the hash of each file it used. The single `stranded run` does not use these files.
 
-**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of all three roles, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. To test your estimate, a route starts with two calls at once and gets four more for each finished call. Where a runner reports no cost, and no tokens that a `price` turns into one, nothing is learned from that: for such a route the limit counts calls times your estimate and nothing more. The report says how much of the cost is only estimated. A call that ends without saying what it cost is counted at its reservation. Without `maxCost`, the limit is not a guarantee. Calls already running can cross it, by the sum of what each costs above its reservation: ten calls that reserved $1 and cost $3 can end $20 above the limit.
+**Tests.** The developer of a feature does not write the tests that judge it. Three other agents do, each in its own checkout:
+
+| Role | Sees | Writes in | When |
+| --- | --- | --- | --- |
+| `unit-tester` | Specification and code | `tests/unit/` | After each version of the code |
+| `integration-tester` | Specification and code. It may answer that there is nothing for it to test | `tests/integration/` | After each version of the code |
+| `acceptance-tester` | Specification and the product without the feature | `tests/acceptance/` | While the feature is built |
+
+To use other folders or tools, replace the role's file. Changes by the developer in these folders are discarded. A new test file that also passes without the feature goes back to its author. After three rounds without usable tests, the feature fails.
+
+Developers never see acceptance tests. Until every feature has landed, these are kept in the run's folder, outside the project's repository, and the sandbox hides that folder from every agent and check except their author. They run in a separate checkout on each feature and on each landing. When one fails, the developer gets its title and what was observed, without any line of the test. From the second time that hidden tests fail for a feature, their author checks them against the specification once more. When the whole roadmap has landed, one last commit adds them to the branch. In an incomplete run they stay in `.harness/.runs/<run>/sealed`.
+
+Three limits. The code of a feature runs in the same checkout as the hidden tests that check it, so code written to read and print them in disguise is left to the reviewer to find. On macOS, folder names stay visible, but not what is in them. Another program that you start outside Stranded is not restricted.
+
+These roles add paid calls: at least three for each feature, and two for each new version of its code. They use the reviewer's route unless you set others. There are no browser tests yet.
+
+**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of every role, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. To test your estimate, a route starts with two calls at once and gets four more for each finished call. Where a runner reports no cost, and no tokens that a `price` turns into one, nothing is learned from that: for such a route the limit counts calls times your estimate and nothing more. The report says how much of the cost is only estimated. A call that ends without saying what it cost is counted at its reservation. Without `maxCost`, the limit is not a guarantee. Calls already running can cross it, by the sum of what each costs above its reservation: ten calls that reserved $1 and cost $3 can end $20 above the limit.
 
 **Cap per call.** Set `maxCost` on a route, in USD, and each call reserves that amount and is stopped when it reaches it. It works with `strands` and `agentcore`, which also need a `price`, and with Claude in headless mode. Other runners cannot stop at an amount, so the settings refuse it there. A stopped developer call counts as a failed attempt, and a stopped review as a refusal.
 

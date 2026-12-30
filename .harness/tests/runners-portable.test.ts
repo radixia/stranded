@@ -68,7 +68,7 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
       profiles: { p: { architect: unused, backend: unused, ui: unused, verifier: unused } },
       agentcore: { runtimeArn: arn, region: 'eu-west-1' },
       roadmap: {
-        agents: 8, checks: 3, budgetUsd: 100,
+        agents: 8, checks: 3, budgetUsd: 100, testCheck: false,
         routes: Object.fromEntries(Object.entries(route).map(([role, value]) => [role, [value]])),
       },
     }

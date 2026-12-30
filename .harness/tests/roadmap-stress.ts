@@ -1,4 +1,4 @@
-// LANES=3 npm run stress -- [kills] [features]. Kills a run again and again and proves nothing is lost or repeated.
+// LANES=3 TESTERS=1 npm run stress -- [kills] [features]. Kills a run again and again and proves nothing is lost or repeated.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
@@ -67,6 +67,8 @@ export async function crashRun(count: number, next: (attempt: number) => { point
     const final = join(root, 'final')
     await git(repo, 'worktree', 'add', '--detach', final, state.branch)
     for (const f of wanted) assert.ok(existsSync(join(final, 'src', f + '.mjs')), f)
+    if (process.env.TESTERS)
+      for (const f of wanted) for (const kind of ['unit', 'integration', 'acceptance']) assert.ok(existsSync(join(final, 'tests', kind, f + '.test.mjs')), kind + ' ' + f)
     await isolated(final, ['node', '--test'])
     return { kills, where, steps: state.steps, discarded: state.discardedChecks }
   } finally {

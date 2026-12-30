@@ -173,6 +173,18 @@ export function unresolved(cwd: string, files: string[]) {
 // Changed files that match none of these patterns.
 export const beyond = async (cwd: string, before: string, after: string, allowed: string[]) =>
   lines(await g(cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ':(top)', ...allowed.map((p) => ':(top,exclude,glob)' + p)))
+// Changed files that do. `filter` is Git's --diff-filter.
+export const matching = async (cwd: string, before: string, after: string, patterns: string[], filter = '') =>
+  lines(await g(cwd, 'diff', '--name-only', '--no-renames', ...(filter ? ['--diff-filter=' + filter] : []), '-z', before, after, '--',
+    ...patterns.map((p) => ':(top,glob)' + p)))
+// Take back what a worker just did to these files. The index still has them as they were, also in an open merge.
+export async function undo(cwd: string, patterns: string[], except: string[]) {
+  await flat(cwd)
+  const paths = ['--', ...patterns.map((p) => ':(top,glob)' + p), ...except.map((file) => ':(top,exclude,literal)' + file)]
+  if (await g(cwd, 'diff', '--name-only', ...paths)) await g(cwd, 'checkout', ...paths)
+  // Not through links: Git removes those themselves.
+  if (await g(cwd, 'ls-files', '--others', '--directory', ...paths)) await g(cwd, 'clean', '-ffdq', ...paths)
+}
 export async function forbidden(cwd: string, before: string, after: string, protect: string[], own: string) {
   const patterns = protect.filter((p) => p !== 'package.json#scripts').map((p) => ':(top,glob)' + p)
   const changed = patterns.length

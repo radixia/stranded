@@ -15,7 +15,7 @@ for (const file of [
   'src/agentcore/client.ts', 'src/agentcore/worker.ts', 'agentcore/Dockerfile',
   'agentcore/Dockerfile.dockerignore', 'agentcore/README.md', 'agentcore/execution-policy.json',
   'agentcore/trust-policy.json', 'agentcore/controller-policy.json',
-  ...['model', 'journal', 'state', 'checkout', 'engine', 'simulate', 'compare', 'cli'].map((name) => `src/roadmap/${name}.ts`),
+  ...['model', 'journal', 'state', 'checkout', 'sealed', 'engine', 'simulate', 'compare', 'cli'].map((name) => `src/roadmap/${name}.ts`),
   ...readdirSync(join(harness, 'roles')).map((name) => 'roles/' + name),
   'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs',
 ]) files[file] = read(file)

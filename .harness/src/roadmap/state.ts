@@ -6,7 +6,7 @@ export type Source = 'reported' | 'computed' | 'estimated'
 export type Kind = 'checks' | 'review' | 'guard' | 'conflict'
 export type StepRole = string
 // The version of the journal format. Raise it when an older reader would misunderstand a new journal.
-export const format = 1
+export const format = 2
 // Everything that matters to a run is one of these facts. State is only ever derived from them.
 // All places for agents, those only a developer can take if each role has its own, and the most open features.
 type Capacity = { agents?: number; developers?: number; openFeatures?: number }
@@ -24,6 +24,10 @@ export type Event =
   | { type: 'work.recorded'; feature: string; revision: string; base: string }
   // It conflicts with what landed, and its developer resolves that next. Others that conflict there wait.
   | { type: 'work.resolving'; feature: string; files: string[] }
+  // Tests that developers do not see: what each file holds, by its SHA-256, and what runs them.
+  | { type: 'tests.sealed'; feature: string; role: string; check: string[]; files: Record<string, string> }
+  // This commit has the tests that other agents wrote for it, with the number of test files of each role.
+  | { type: 'tests.written'; feature: string; revision: string; files: Record<string, number> }
   | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string; patch?: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
   // One run of setup and the landing checks on one commit. Without a command, everything passed.
@@ -51,6 +55,10 @@ export type FeatureState = Feature & {
   unchecked?: boolean
   route?: string
   revision?: string
+  sealed?: Record<string, { check: string[]; files: Record<string, string> }>
+  // The last commit that has the tests of other agents, and how many files each wrote.
+  tested?: string
+  testFiles?: Record<string, number>
   base?: string
   feedback?: string
   // Files this feature is resolving a conflict in. Others that conflict there wait for it.
@@ -244,6 +252,14 @@ export function apply(state: State, event: Recorded) {
     case 'work.resolving':
       feature(event.feature).resolving = event.files
       break
+    case 'tests.sealed': {
+      const f = feature(event.feature)
+      f.sealed = { ...f.sealed, [event.role]: { check: event.check, files: event.files } }
+      break
+    }
+    case 'tests.written':
+      Object.assign(feature(event.feature), { tested: event.revision, testFiles: event.files })
+      break
     case 'work.failed': {
       const f = feature(event.feature)
       f.feedback = event.detail
@@ -395,6 +411,10 @@ export function summary(state: State) {
   const features = [...state.features.values()]
   const count = (test: (f: FeatureState) => boolean) => features.filter(test).length
   const waits = features.filter((f) => f.status === 'landed').map((f) => f.queuedMs).sort((a, b) => a - b)
+  const tests: Record<string, number> = {}
+  for (const f of features.filter((f) => f.status === 'landed'))
+    for (const [role, n] of [...Object.entries(f.testFiles ?? {}), ...Object.entries(f.sealed ?? {}).map(([role, s]) => [role, Object.keys(s.files).length] as const)])
+      tests[role] = (tests[role] ?? 0) + n
   const quantile = (q: number) => waits[Math.ceil(q * waits.length) - 1] ?? 0
   const elapsedMs = state.updatedAt - state.startedAt - state.downMs
   return {
@@ -418,6 +438,8 @@ export function summary(state: State) {
     peakByRole: state.peaks,
     peakOpenFeatures: state.peakOpen,
     records: state.records,
+    // Test files of landed features that agents other than their developers wrote.
+    testFiles: tests,
     landings: state.landings,
     splits: state.splits,
     returns: state.returns,

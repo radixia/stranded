@@ -6,19 +6,32 @@ import { parse } from 'yaml'
 import { z } from 'zod'
 import { hidden, sha256 } from './roadmap/model.js'
 
-export type Kind = 'advise' | 'specify' | 'develop' | 'review'
+export type Kind = 'advise' | 'specify' | 'develop' | 'test' | 'review'
 // Every roadmap needs these. A project can rewrite them, but not turn them off or give them other steps.
 export const core: Record<'architect' | 'developer' | 'reviewer', Kind> = { architect: 'specify', developer: 'develop', reviewer: 'review' }
 export const isCore = (id: string): id is keyof typeof core => Object.hasOwn(core, id)
-export type RoleFile<R> = { id: string; purpose: string; steps: Kind[]; agents?: number; writes?: string[]; routes?: R[]; instructions: string; sha: string }
+export type RoleFile<R> = {
+  id: string; purpose: string; steps: Kind[]; agents?: number; routes?: R[]; instructions: string; sha: string
+  // Globs of what it may write. For a role that writes tests, `tests` are those that `check` can run.
+  writes?: string[]; tests?: string[]; check?: string[]
+  // It writes from the specification without seeing the feature's code, and developers never see its tests.
+  sealed?: boolean
+}
+// The command that runs some test files, with {files} where their paths go.
+export const testCommand = z.array(z.string().min(1)).min(2)
+  .refine((argv) => argv[0] !== '{files}' && argv.filter((arg) => arg === '{files}').length === 1, "put '{files}' once after the command, as in [node, --test, '{files}']")
+export const filled = (check: string[], files: string[]) => check.flatMap((arg) => (arg === '{files}' ? files : [arg]))
 
 export function readRole<S extends z.ZodType>(id: string, text: string, route: S): (RoleFile<z.infer<S>> & { enabled: boolean }) {
   const schema = z.strictObject({
     purpose: z.string().trim().min(1).max(200),
-    steps: z.array(z.enum(['advise', 'specify', 'develop', 'review'])).min(1),
+    steps: z.array(z.enum(['advise', 'specify', 'develop', 'test', 'review'])).min(1),
     enabled: z.boolean().default(true),
     agents: z.number().int().min(1).max(1000).optional(),
     writes: z.array(z.string().min(1)).min(1).optional(),
+    tests: z.array(z.string().min(1)).min(1).optional(),
+    check: testCommand.optional(),
+    sealed: z.boolean().optional(),
     routes: z.array(route).min(1).optional(),
   })
   try {
@@ -31,8 +44,14 @@ export function readRole<S extends z.ZodType>(id: string, text: string, route: S
     if (isCore(id)) {
       if (fields.steps.join() !== core[id]) throw Error('this role always has steps: [' + core[id] + ']')
       if (!fields.enabled) throw Error('this role cannot be turned off')
-    } else if (fields.steps.some((step) => step !== 'advise' && step !== 'review')) throw Error('an added role can only advise and review')
-    if (fields.writes && id !== 'developer') throw Error('only the developer writes files')
+    } else if (fields.steps.includes('test') ? fields.steps.length > 1 : fields.steps.some((step) => step !== 'advise' && step !== 'review'))
+      throw Error('an added role can only advise and review, or only write tests')
+    if (fields.steps[0] === 'test') {
+      if (!fields.writes) throw Error('say with writes where its tests go')
+    } else {
+      if (fields.writes && id !== 'developer') throw Error('only the developer writes files, and roles that write tests')
+      if (fields.tests || fields.check || fields.sealed) throw Error('tests, check and sealed are for roles that write tests')
+    }
     return { id, ...fields, routes: fields.routes as z.infer<S>[] | undefined, instructions, sha: sha256(text) }
   } catch (error) {
     const why = error instanceof z.ZodError ? error.issues.map((i) => i.path.join('.') + ' ' + i.message).join('; ') : (error as Error).message

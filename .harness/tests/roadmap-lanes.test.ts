@@ -11,7 +11,7 @@ import { Limit } from '../src/roadmap/checkout.js'
 import { Engine, Halt, type Deps, type Worker } from '../src/roadmap/engine.js'
 import { Journal, readJournal } from '../src/roadmap/journal.js'
 import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
-import { fold, summary, type Event } from '../src/roadmap/state.js'
+import { fold, format, summary, type Event } from '../src/roadmap/state.js'
 import { but, events, everyTipPassed, one, product, start, yes, type Setup } from './roadmap-setup.js'
 import { crashRun } from './roadmap-stress.js'
 
@@ -342,10 +342,10 @@ test('a journal without a version opens, and one from a newer version is refused
     old.journal.close()
     const s = summary(fold(old.events))
     assert.deepEqual([s.total, s.idleForDependenciesMs, s.costPerLandedUsd], [1, null, null])
-    Journal.open(write('current', 1)).journal.close()
-    for (const v of [2, 'x']) {
+    Journal.open(write('current', format)).journal.close()
+    for (const v of [format + 1, 'x']) {
       const file = write('new' + v, v)
-      assert.throws(() => Journal.open(file), /newer Stranded, in journal format .*reads up to 1/)
+      assert.throws(() => Journal.open(file), /newer Stranded, in journal format .*reads up to 2/)
       // The refusal releases the lock, and leaves the file as it was.
       assert.throws(() => readJournal(file), /newer Stranded/)
       assert.throws(() => Journal.open(file), /newer Stranded/)
