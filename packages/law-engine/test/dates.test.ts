@@ -116,3 +116,13 @@ test('a repeal that opens with its own day is not dated by a rule on who benefit
   const [a] = when(act('2021-03-10', [art('1', "1. Dalla data di entrata in vigore del presente decreto e' abrogato l'articolo 7 della legge 1 marzo 2010, n. 99.", '2. Le disposizioni del presente articolo si applicano a partire dal periodo in cui e\' avvenuto il trasferimento.')]));
   assert.equal(a!.pending, undefined); assert.equal(a!.date, '2021-03-25');
 });
+test('a rule kept for the matters of the regions does not hold the whole act', () => {
+  const [a] = when(act('2021-03-10', [art('1', "1. L'articolo 7 della legge 1 marzo 2010, n. 99, e' abrogato."), art('2', "1. Le disposizioni del presente decreto riguardanti ambiti di competenza delle regioni si applicano a decorrere dalla scadenza del termine per l'attuazione della direttiva.")]));
+  assert.equal(a!.pending, undefined); assert.equal(a!.date, '2021-03-25');
+  assert.equal(entryIntoForce(act('2021-03-10', [art('1', '1. Il presente decreto entra in vigore il giorno successivo alla sua pubblicazione in Gazzetta Ufficiale.')])).date, '2021-03-11');
+});
+test('the day on which the rules of this act take effect', () => {
+  const list = art('1', '1. Dalla data in cui acquistano efficacia le norme del presente decreto sono abrogate le seguenti disposizioni:', "a) l'articolo 7 della legge 1 marzo 2010, n. 99.");
+  assert.equal(when(act('2021-03-10', [list]))[0]!.date, '2021-03-25');
+  assert.equal(when(act('2021-03-10', [list, art('2', '1. Le disposizioni del presente decreto hanno effetto a decorrere dal 1° luglio 2021.')]))[0]!.date, '2021-07-01');
+});

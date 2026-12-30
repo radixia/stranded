@@ -36,7 +36,7 @@ export interface Moment {
   tax?: boolean;
   words: string; doubts: string[];
 }
-interface Base { published: string; inForce?: string }
+interface Base { published: string; inForce?: string; /** Day the whole act takes effect, when later. */ effect?: string }
 
 const OWN = "(?:(?:de|a)l(?:la|l')? ?(?:present[ei]|medesim[oa]|stess[oa]|predett[oa]) |del codice|del testo unico)";
 /** The day an event named in the text happened, for the few events known on publication day. */
@@ -48,7 +48,10 @@ function event(s: string, b: Base): { date?: string; end: number } | undefined {
 function named(s: string, b: Base): { date?: string; end: number } | undefined {
   let m = new RegExp(`^[^,;.]{0,60}?\\bentrata in vigore(?: ${OWN}[a-z-]*(?: legislativo)?| dell[ae] present[ei] \\w+(?: di legge)?|(?=\\s*(?:[,;.:)]|$|e |sono |si |all')))`, 'i').exec(s);
   if (m) return { date: b.inForce, end: m[0].length };
-  m = new RegExp(`^[^,;.]{0,60}?\\bpubblicazione(?: ${OWN}[a-z-]*(?: legislativo)?)?(?=\\s*(?:[,;.:)]|$|e |sono |si |nella Gazzetta|sulla Gazzetta))(?: (?:nella|sulla) Gazzetta Ufficiale(?: della Repubblica(?: italiana)?)?(?: ${OWN}[a-z-]*)?)?`, 'i').exec(s);
+  // "dalla data in cui acquistano efficacia le norme del presente decreto"
+  m = /^(?:data |giorno |momento )?in cui (?:(entra(?:no)? in vigore)|(?:acquista(?:no)?|ha|hanno) (?:efficacia|effetto)) (?:(?:le (?:norme|disposizioni) (?:del|della)|il|la) )?(?:presente|medesim[oa]) \w+/i.exec(s);
+  if (m) return { date: m[1] ? b.inForce : b.effect ?? b.inForce, end: m[0].length };
+  m = new RegExp(`^[^,;.]{0,60}?\\bpubblicazione(?: ${OWN}[a-z-]*(?: legislativo)?)?(?=\\s*(?:[,;.:)]|$|e |sono |si |nella Gazzetta|sulla Gazzetta|in Gazzetta))(?: (?:nella|sulla|in) Gazzetta Ufficiale(?: della Repubblica(?: italiana)?)?(?: ${OWN}[a-z-]*)?)?`, 'i').exec(s);
   if (m && !/pubblicazione dell[ao'] (?!present|stess|medesim)/i.test(m[0])) return { date: b.published, end: m[0].length };
   return undefined;
 }
@@ -235,6 +238,8 @@ function readSentence(s: string, art: Article, p: Place, b: Base, cites: Citatio
       else if (head && (SELF_COMMA.test(lead) || SELF_ARTICLE.test(lead))) st.scopes = [SELF_ARTICLE.test(lead) ? self : here];
       else if (head && /commi precedenti/i.test(lead) && here.comma) st.scopes = [{ ...self, comma: { from: '0', to: here.comma.from } }];
       else if (head && CHAPTER.test(lead.slice(head.index))) st.scopes = [];
+      // "Le disposizioni del presente decreto riguardanti ambiti di competenza delle regioni": only a part, left unnamed.
+      else if (WHOLE.test(lead) && /\b(?:riguardanti|concernenti|relative a|che riguardano|inerenti)\b/i.test(lead.slice(WHOLE.exec(lead)!.index))) continue;
       else if (WHOLE.test(lead)) st.scopes = 'whole';
       else if (last && /^,?\s*(?:e|ed)?\s*(?:le stesse )?$/i.test(lead)) { st.scopes = last.scopes; st.target = last.target; }
       else if (!(head && CHAPTER.test(lead))) continue;
@@ -364,7 +369,7 @@ function ownDate(t: Timetable, e: Edit, b: Base): Moment | undefined {
 
 /** From when one edit holds, and why. */
 export function editDate(t: Timetable, e: Edit): EditDate {
-  const b: Base = { published: t.act.published, inForce: t.start.date };
+  const b: Base = { published: t.act.published, inForce: t.start.date, effect: t.start.effect };
   const own = ownDate(t, e, b), from = { article: e.from.article, ...Object.fromEntries(Object.entries(fromPath(e.from.path)).map(([k, v]) => [k, (v as { from: string }).from])) };
   const there = touched(e);
   let best: { s: Statement; d: number }[] = [];
