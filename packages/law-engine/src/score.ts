@@ -2,7 +2,7 @@ import { findAnnex, findArticle, isAnnexKey, looseKey } from './annex.ts';
 import { asPrinted, officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { conversionOf, convert, eve, readConversion, replay, sameAct, turns, type Conversion, type Turn } from './conversion.ts';
+import { carry, conversionOf, convert, eve, readConversion, replay, sameAct, turns, type Conversion, type Turn } from './conversion.ts';
 import { carried, readAll } from './coverage.ts';
 import { addDays, dayAt, lapseDay, type EditDate, type Start, type Turned } from './dates.ts';
 import type { Edit } from './directives.ts';
@@ -337,6 +337,24 @@ async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: S
   return { day, dl, dlXml, base, prev, next, done, map, doubted: doubtsBy(now?.raw ?? []) };
 }
 
+type Tried = Trace['edits'];
+/** The article after the conversion, from the text in force the day before, with what is not certain. */
+function onEve(t: Turn & { undo: { e: Edit; day: string }[] }, undone: Tried, made: Tried, alone: Article | undefined, now: Article | undefined, mine: Article | undefined, seen: Article | undefined): { article?: Article; doubts: string[] } {
+  const all = made.flatMap(x => x.doubts);
+  if (canon(alone) === canon(now)) return { doubts: all };
+  if (!alone || !now || !mine) return { doubts: [...all, 'articolo modificato da un altro atto prima della conversione'] };
+  const r = carry(alone, now, mine), doubts: string[] = [];
+  // An edit that the conversion left as it was is already in the text in force: how the engine made it does not matter.
+  const sig = (e: Edit) => JSON.stringify([e.path, e.op]), was = new Set(t.was.map(sig)), kept = new Set(t.now.map(sig));
+  for (const x of made) if (!was.has(sig(x.edit)) || !undone.some(u => sig(u.edit) === sig(x.edit))) doubts.push(...x.doubts);
+  for (const x of undone) if (!x.ok && !kept.has(sig(x.edit))) doubts.push(`modifica da annullare non trovata: ${x.doubts[0] ?? ''}`);
+  if (r.clash.length) doubts.push(`articolo modificato da un altro atto prima della conversione (${r.clash[0]})`);
+  // Where the conversion changes a paragraph, the engine's reading of the decree-law must be the official one.
+  const text = (a: Article | undefined, k: string) => bare(a && { ...a, nodes: a.nodes.filter(n => (n.kind === 'rubric' ? 'rubric' : n.num || 'plain') === k) });
+  if (seen) for (const k of r.changed) if (text(alone, k) !== text(seen, k)) { doubts.push('il testo del decreto-legge applicato dal motore non era quello ufficiale'); break; }
+  return { article: r.article, doubts };
+}
+
 async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: Start, xml: string, load: Load, units: Unit[], left: Left, trace: Keep) {
   let p: Awaited<ReturnType<typeof conversionPlan>>;
   const own = listOf(xml).filter(o => sameAct(o.toUrn) === sameAct(law.urn) && o.n.edits);
@@ -411,15 +429,12 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
         const b = await load(g.urn, addDays(days[0]!, -1)), o = await load(g.urn, days[days.length - 1]!);
         if (b === 'later' || o === 'later') { off(u, LATER); keep(); continue; }
         from = source(b, named, g.id).article;
-        const r = applyAll(from, t.now); log = r.edits; doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article;
+        const r = applyAll(from, t.now); log = r.edits; mine = r.article;
         // Did another act change the article in between?
         // Compare with what the undone edits alone would have left, then with the official text of their day.
-        const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id), alone = applyAll(from, t.undo.map(x => x.e)).article;
-        if (canon(alone) !== canon(now)) {
-          const again = now && mine && alone && replay(alone, now, mine, as);
-          if (as && bare(alone) !== bare(as)) doubts.push('il testo del decreto-legge applicato dal motore non era quello ufficiale');
-          if (again) mine = again; else doubts.push('articolo modificato da un altro atto prima della conversione');
-        }
+        const as = o === 'missing' ? undefined : pickArt(o, g.annex, g.id), undone = applyAll(from, t.undo.map(x => x.e)), alone = undone.article;
+        const at = onEve(t, undone.edits, r.edits, alone, now, r.article, as);
+        doubts.push(...at.doubts); if (at.article) mine = at.article;
       } else { const r = applyAll(from, t.now); log = r.edits; doubts.push(...r.edits.flatMap(x => x.doubts)); mine = r.article; }
     }
     const o = pickArt(after, g.annex, g.id);

@@ -2,6 +2,7 @@ import { applyOp, readArticles, resolve, settle } from './apply.ts';
 import { Citations } from './cite.ts';
 import { readEdits, type Edit, type Op, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
+import { merge } from './merge.ts';
 import { closed, Q, QRE } from './quotes.ts';
 import { ABBR, buildTree, labelOf, normNum } from './structure.ts';
 
@@ -539,23 +540,40 @@ const parts = (a: Article) => {
   return a.nodes.map(n => { const k = n.kind === 'rubric' ? 'rubric' : n.num || 'plain', i = seen.get(k) ?? 0; seen.set(k, i + 1); return { key: `${k}#${i}`, n, text: linesOf([n]).join(' ') }; });
 };
 /**
- * Replay another act's changes. `own` is the article as this decree-law left it,
- * `now` the same article later, `mine` the article with the converted edits.
- * `seen` is the official article on the decree-law's day, which may differ from
- * `own` in what the editors touched. Works comma by comma; two changes to one
- * comma cannot be replayed.
+ * Carry the changes of a conversion into the article as it stood the day before.
+ * `own` is the article with the decree-law's first edits, `mine` with the converted
+ * ones, `now` the article in force. Paragraph by paragraph, and word by word in
+ * one that differs from all: what others wrote in between stays. Says what could
+ * not be kept, because both changed the same words.
  */
-export function replay(own: Article, now: Article, mine: Article, seen: Article = own): Article | undefined {
-  const o = parts(own), n = parts(now), m = parts(mine), s = parts(seen), t = (x: typeof o, k: string) => x.find(p => p.key === k)?.text;
-  const out: Node[] = [];
-  const order = [...n.map(p => p.key)];
+export function carry(own: Article, now: Article, mine: Article): { article: Article; clash: string[]; /** Paragraphs that the conversion changes. */ changed: Set<string> } {
+  const o = parts(own), n = parts(now), m = parts(mine), find = (x: typeof o, k: string) => x.find(p => p.key === k);
+  const out: Node[] = [], clash: string[] = [], changed = new Set<string>(), order = n.map(p => p.key);
   for (const [i, p] of m.entries()) if (!order.includes(p.key)) { const prev = i ? order.indexOf(m[i - 1]!.key) : -1; order.splice(prev + 1, 0, p.key); }
+  const name = (k: string) => k.replace(/#0$/, '').replace(/^rubric.*/, 'rubrica').replace(/^plain.*/, 'comma non numerato').replace(/^(?=\d)/, 'comma ');
   for (const k of order) {
-    const a = t(o, k), b = t(n, k), c = t(m, k), src = a === c || b === c ? n : a === b || b === t(s, k) ? m : undefined;
-    if (!src) return undefined;
-    const x = src.find(p => p.key === k); if (x) out.push(clone(x.n));
+    const a = find(o, k), b = find(n, k), c = find(m, k);
+    if (a?.text !== c?.text) changed.add(k.split('#')[0]!);
+    if (a?.text === c?.text || b?.text === c?.text) { if (b) out.push(clone(b.n)); continue; }
+    if (a?.text === b?.text || !b && !a) { if (c) out.push(clone(c.n)); continue; }
+    if (!a || !b || !c) {
+      if (c) out.push(clone(c.n));
+      // Only spelling differs from what the conversion takes away: nothing is lost.
+      if (!(a && b && bareText(a.text) === bareText(b.text))) clash.push(name(k));
+      continue;
+    }
+    const r = merge(a.text, c.text, b.text);
+    if (r.clash.length) clash.push(`${name(k)}: «${r.clash[0]!.slice(0, 60)}»`);
+    if (r.text === c.text) out.push(clone(c.n));
+    else { const label = c.n.label && r.text.startsWith(c.n.label) ? c.n.label : ''; out.push({ ...clone(c.n), label, text: r.text.slice(label.length).trim(), kids: [], tail: '' }); }
   }
-  return { ...clone(mine), nodes: out };
+  return { article: { ...clone(mine), nodes: out }, clash, changed };
+}
+const bareText = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The same, or nothing when the two changes meet. */
+export function replay(own: Article, now: Article, mine: Article): Article | undefined {
+  const r = carry(own, now, mine);
+  return r.clash.length ? undefined : r.article;
 }
 
 /** A new unit right after a closing mark: the quotation was closed too soon. */
