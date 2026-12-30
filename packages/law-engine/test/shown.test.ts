@@ -46,3 +46,15 @@ test('a conversion that changes words inside a unit gives it back its full stop;
   assert.match(canon(asShown(was, e.r.article, again(was))), /iscritte\.$/);
   assert.match(canon(asShown(article('5', ['(Registro)', "1. Il gestore tiene l'elenco"]), e.r.article, again(was))), /iscritte$/);
 });
+test('a paragraph without number gets its full stop', () => {
+  const law = ['(Registro)', 'Chi tiene il registro ne risponde.'];
+  const out = both(article('5', law), `1. ${ON} e' aggiunto, in fine, il seguente comma: «Il registro smarrito e' rifatto entro un mese dal gestore».`);
+  assert.match(out.shown, /dal gestore\.$/); assert.equal(out.shown, out.clean);
+});
+test('codes hold a heading inside the text: its full stop outlives the marks', () => {
+  const act = parseAkn('<akomaNtoso><act><body/><attachments><doc name="Codice di prova-art. 5"><mainBody><p>Art. 5.</p><p>(( (Registro). ))</p><p>((Il gestore tiene il registro.))</p></mainBody></doc></attachments></act></akomaNtoso>');
+  const e = both(article('5', ['(Registro)', 'Il gestore tiene il registro.']), `1. ${ON} la parola: «gestore» e' sostituita dalla seguente: «socio».`).edits;
+  const before = act.articles[0]!, r = applyAll(before, e);
+  assert.equal(canon(r.article), '(Registro) Il socio tiene il registro.');
+  assert.equal(canon(asShown(before, r.article, r.edits)), '(Registro). Il socio tiene il registro.');
+});

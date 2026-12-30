@@ -15,10 +15,10 @@ const bare = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, '');
 const line = (n: Node) => `${n.label} ${n.text}`;
 
 /** Each line of an article: a unit's own text, or what closes its list. */
-function rows(ns: Node[]): { s: string; label: string; cut: () => void }[] {
+function rows(ns: Node[]): { s: string; label: string; plain?: boolean; cut: () => void }[] {
   const out: ReturnType<typeof rows> = [];
   const walk = (n: Node) => {
-    out.push({ s: line(n), label: n.label, cut: () => { n.text = n.text.slice(0, -1); } });
+    out.push({ s: line(n), label: n.label, plain: n.kind === 'comma' && !n.label, cut: () => { n.text = n.text.slice(0, -1); } });
     n.kids.forEach(walk);
     if (n.tail) out.push({ s: n.tail, label: '', cut: () => { n.tail = n.tail.slice(0, -1); } });
   };
@@ -27,13 +27,14 @@ function rows(ns: Node[]): { s: string; label: string; cut: () => void }[] {
 }
 /**
  * The mark the engine gave to the end of a quotation that had none goes again.
- * Not when `old`, the text of the day before, already had a unit with that end: then only words inside it are new.
+ * Not in codes whose paragraphs have no number (`para`): there Normattiva writes the stop itself.
+ * Nor when `old`, the text of the day before, already had a unit with that end: then only words inside it are new.
  */
-function reopen(ns: Node[], text: string, old?: Article) {
+function reopen(ns: Node[], text: string, para: boolean, old?: Article) {
   const end = bare(text);
   let best: ReturnType<typeof rows>[0] | undefined;
   for (const r of rows(ns)) if (/[.;]$/.test(r.s) && bare(r.s) && end.endsWith(bare(r.s)) && bare(r.s).length >= bare(best?.s ?? '').length) best = r;
-  if (best && !(old && rows(old.nodes).some(r => r.label === best!.label && bare(r.s).slice(-40) === bare(best!.s).slice(-40)))) best.cut();
+  if (best && !(para && best.plain) && !(old && rows(old.nodes).some(r => r.label === best!.label && bare(r.s).slice(-15) === bare(best!.s).slice(-15)))) best.cut();
 }
 
 /** What an old heading is shown with: a bracket or a full stop that the reader levels, kept while nobody rewrites the heading. */
@@ -57,7 +58,7 @@ export function asShown(before: Article | undefined, mine: Article | undefined, 
     const kind = op.t === 'insertUnit' ? op.kind : op.units[0]!.kind, text = op.text;
     if (kind === 'rubric') fresh = true;
     if (kind === 'rubric' || kind === 'period' || kind === 'alinea') continue;
-    if (closed(text) !== text) reopen(out.nodes, text, again ? before : undefined);
+    if (closed(text) !== text) reopen(out.nodes, text, kind === 'comma', again ? before : undefined);
     if (kind === 'article' && h && !(again && before)) {
       fresh = true;
       const at = (s: string) => s.replace(/\s+/g, ''), t = at(text), i = t.indexOf(at(h.text));

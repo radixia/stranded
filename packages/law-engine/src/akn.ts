@@ -200,13 +200,14 @@ function heading1(t: string): string {
 }
 /**
  * Each article as Normattiva shows it: with the units that only the export forgets, which the site's page has,
- * and with none of the full stops and brackets levelled above. `newHead`: its heading is marked as new.
+ * and with none of the full stops and brackets levelled above. `newHead`: its heading is marked as new, in the
+ * place Normattiva keeps for headings. Older codes hold theirs in the text, where the full stop outlives the marks.
  */
 export const asPrinted = new WeakMap<Article, () => { article: Article; newHead: boolean; forgotten: string[] } | undefined>();
 const keepPrinted = (art: Article, h: Host, annex: string) => asPrinted.set(art, () => {
   const p = article(annex, h.lines, h.head, true);
   if (p) p.id = art.id;
-  return p && { article: p, newHead: /^\s*\(\(/.test(h.head || h.lines.slice(0, 3).join('\n').replace(/^\s*Art[^\n]*\n/, '')), forgotten: h.forgotten ?? [] };
+  return p && { article: p, newHead: /^\s*\(\(/.test(h.head), forgotten: h.forgotten ?? [] };
 });
 /** One article from its lines, the first of which opens with "Art. N". */
 export function article(annex: string, ls: string[], heading = '', bare = false): Article | undefined {
@@ -219,7 +220,7 @@ export function article(annex: string, ls: string[], heading = '', bare = false)
   while (body.length && !/[\p{L}\d]/u.test(body[0]!)) body.shift();
   // Codes print heading and first comma on one line: "(Titolo). 1. Testo".
   const one = annex && !heading && /^(\((?:[^()]|\([^()]*\))*\))\.?\s*(?=(?:\d+\.\s*)?["«]?\p{Lu})/u.exec(body[0] ?? '');
-  if (one && one[0].length < body[0]!.length) body.splice(0, 1, one[1]!, body[0]!.slice(one[0].length));
+  if (one && one[0].length < body[0]!.length) body.splice(0, 1, bare ? one[0].trim() : one[1]!, body[0]!.slice(one[0].length));
   const h = stripEditorial([heading], true).lines.join(' ');
   let made: Article['nodes'] | undefined;
   const tree = () => {
