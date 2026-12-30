@@ -74,7 +74,6 @@ function disorder(a: Article): Set<string> {
   return out;
 }
 
-/** Is the numbering that comes out still in order where it was before? */
 /** A plain number or letter skipped: a repealed unit leaves a placeholder, so a gap means the text we start from lacks something. */
 function gaps(a: Article): string[] {
   const out: string[] = [];
@@ -89,6 +88,7 @@ function gaps(a: Article): string[] {
   walk(a.nodes);
   return out;
 }
+/** Is the numbering that comes out still in order where it was before? */
 export function resultDoubts(before: Article | undefined, after: Article | undefined): string[] {
   if (!before || !after) return [];
   const out: string[] = gaps(before), was = disorder(before);

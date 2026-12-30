@@ -37,6 +37,9 @@ article{border-top:1px solid var(--line);padding:16px 0 22px}
 summary{cursor:pointer;min-height:36px;padding:6px 0;font-weight:600}
 a{color:inherit;text-underline-offset:3px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}label{font-weight:700;display:block;margin-bottom:6px}
+.why{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;max-width:760px;border-top:1px solid var(--line);padding:9px 0}.why b{font-variant-numeric:tabular-nums}
+.alert{white-space:pre-wrap}.decide{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;margin-top:12px}button.no{background:none;color:inherit;border:1px solid var(--ink)}
+@media(max-width:560px){.decide{grid-template-columns:1fr 1fr}.decide input{grid-column:1/-1}}
 .asks{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:24px}
 footer{padding:0 0 60px;font-size:14.5px}
 @media(max-width:820px){.work,.cols{grid-template-columns:minmax(0,1fr)}.acts{max-height:300px}}
@@ -46,16 +49,20 @@ footer{padding:0 0 60px;font-size:14.5px}
 <div class="nums" id="nums"></div><p class="mute" id="scope" style="margin-top:14px"></p></div></header>
 <main>
 <section id="acts-view"><h2>Pick an act</h2><div class="work"><div><input id="find" type="search" placeholder="Find by number or subject" aria-label="Find an act"><div class="acts" id="acts"></div></div><div id="view"></div></div></section>
+<section id="open"><h2>What is still flagged</h2><p>Edits that do not match and wait for a person, by the engine's first reason.</p><div id="why"></div></section>
 <section id="try"><h2>Try your own amendment</h2>
 <p>The engine runs in this page. Paste an article as it stands, one paragraph per line, then the amending text. Nothing leaves your browser.</p>
 <div class="cols"><div><label for="art">Article now in force</label><textarea id="art"></textarea></div><div><label for="mod">Amending text</label><textarea id="mod"></textarea></div></div>
 <p style="margin-top:14px"><button class="go" id="run">Apply the amendment</button></p><div id="out" aria-live="polite"></div></section>
+<section id="clients"><h2>Client alerts</h2>
+<p>A demonstration on 13 invented documents and 9 real acts, so it says nothing about quality. Of the 29 changes to the law behind these alerts, 7 are known to differ from the official text without a warning. Pick a document, read what each act changes for it, then approve or reject the alert under your own name. Nothing is sent, and decisions are lost when you close the page.</p>
+<div class="work"><div><div class="acts" id="docs"></div></div><div id="alerts" aria-live="polite"></div></div></section>
 <section id="needs"><h2>What I need from you</h2><div class="asks" id="asks"></div></section>
 <section id="how"><h2>How it is scored</h2><div id="howtext"></div></section>
 <footer class="mute">Source of all legal text: Normattiva, Istituto Poligrafico e Zecca dello Stato, Presidenza del Consiglio dei Ministri. The texts are free of charge and not authentic. <span id="when"></span></footer>
 </main>
 <script type="module">
-import {readEdits} from './engine/directives.js';import {applyAll} from './engine/apply.js';import {buildTree} from './engine/structure.js';import {canon} from './engine/compare.js';
+import {readEdits} from './engine/directives.js';import {applyAll} from './engine/apply.js';import {buildTree} from './engine/structure.js';import {canon} from './engine/compare.js';import {append,approve,reject,statusOf,sendable} from './engine/approval.js';
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const day=d=>d.split('-').reverse().join('/');
 function diff(a,b){const w=t=>t.match(/\[\w+ ABROGATO\]\s*|\S+\s*/g)??[],x=w(a),y=w(b);let s=0;while(s<x.length&&s<y.length&&x[s]===y[s])s++;let e=0;while(e<x.length-s&&e<y.length-s&&x[x.length-1-e]===y[y.length-1-e])e++;
@@ -66,16 +73,16 @@ function diff(a,b){const w=t=>t.match(/\[\w+ ABROGATO\]\s*|\S+\s*/g)??[],x=w(a),
  let i=0,j=0;while(i<n||j<m){if(i<n&&j<m&&p[i]===q[j]){push('',p[i]);i++;j++}else if(i<n&&(j>=m||L[i+1][j]>=L[i][j+1]))push('del',p[i++]);else push('ins',q[j++])}}
  push('',x.slice(x.length-e).join(''));
  return out.map(([t,w],k)=>{if(!t&&w.length>420){const h=k?200:0,f=k<out.length-1?200:0;w=(h?w.slice(0,h):'')+' […] '+(f?w.slice(-f):'')}return t?`<${t}>${esc(w)}</${t}>`:esc(w)}).join('')}
-const LAB={exact:['Matches the official text exactly',0],'wrong-flagged':['Does not match; flagged for a person',1],missed:['Not read by the engine; flagged for a person',1],'wrong-silent':['Does not match, and the engine did not notice',1]};
+const LAB={exact:['Matches the official text exactly',0],'wrong-flagged':['Does not match; flagged for a person',1],unproven:['Not counted as exact: the official text already had this change the day before, so the date is in doubt',1],missed:['Not read by the engine; flagged for a person',1],unseen:['Missed: the engine did not read this change and raised no flag',1],'wrong-silent':['Does not match, and the engine did not notice',1]};
 const src=(e)=>`<p class="src"><b>art. ${esc(e.from.article)} ${esc(e.from.path)}</b> ${esc(e.clause.slice(0,700))}${e.clause.length>700?' […]':''}${e.doubts.length?`<br><span class="tag bad">${esc(e.doubts.join('; '))}</span>`:''}</p>`;
 const card=u=>`<article><h3>${esc(u.target)}${u.annex?', '+esc(u.annex.toLowerCase()):''}, art. ${esc(u.article)}</h3><p class="mute">${esc(u.title)} In force from ${day(u.date)}.</p>
 <p class="tag ${LAB[u.status][1]?'bad':''}">${LAB[u.status][0]}</p>
 ${u.edits.length?`<p class="law">${diff(u.before,u.mine)||'(no text)'}</p>`:''}
 ${u.official!==undefined?`<details${u.status==='exact'?'':' open'}><summary>Engine text compared with the official text</summary><p class="law">${diff(u.mine,u.official)}</p></details>`:''}
 <details><summary>The instruction${u.edits.length===1?'':'s'} behind it (${u.edits.length})</summary>${u.edits.map(src).join('')||'<p>The editors list a change here that the engine did not find in the act.</p>'}</details></article>`;
-let index={acts:[]},cur;
+let index={acts:[]},cur;const packs={};
 async function open(id){cur=id;list();const a=index.acts.find(x=>x.id===id);$('view').innerHTML='<p>Loading the act…</p>';
- const us=await fetch(`acts/${id}.json`).then(r=>r.json());if(cur!==id)return;
+ const us=(await (packs[a.pack]??=fetch(`packs/${a.pack}.json`).then(r=>r.json())))[id];if(cur!==id)return;
  $('view').innerHTML=`<h3 style="font-size:24px">${esc(a.name)}</h3><p>${esc(a.title)}</p><p class="mute">Published ${day(a.published)}, in force from ${day(a.start)}. <a href="https://www.normattiva.it/uri-res/N2Ls?${esc(a.urn)}">Read it on Normattiva</a></p><p><b>${a.exact} of ${a.articles}</b> amended articles match exactly.</p>`+us.map(card).join('');}
 function list(){const q=$('find').value.toLowerCase();$('acts').innerHTML=index.acts.filter(a=>(a.name+a.title).toLowerCase().includes(q)).map(a=>`<button data-id="${esc(a.id)}" aria-current="${a.id===cur}"><b>${esc(a.name)}</b><small>${esc(a.title.slice(0,130))}</small><small>${a.exact} of ${a.articles} articles exact</small></button>`).join('')||'<p>No act matches.</p>'}
 $('acts').onclick=e=>{const b=e.target.closest('button');if(b)open(b.dataset.id)};$('find').oninput=list;
@@ -85,8 +92,24 @@ $('run').onclick=()=>{const raw=$('mod').value.split('\n');const es=readEdits({u
  const lines=$('art').value.split('\n'),b={annex:'',id:es[0]?.article??'1',label:'',nodes:buildTree(lines),raw:lines,notes:[]};
  if(!es.length){$('out').innerHTML='<p class="tag bad">No instruction found. The engine expects wording such as «le parole: … sono sostituite dalle seguenti: …».</p>';return}
  const r=applyAll(b,es);$('out').innerHTML=`<p class="law">${diff(canon(b),canon(r.article))}</p>`+r.edits.map(x=>src({from:x.edit.from,clause:x.edit.clause,doubts:x.doubts})).join('')};
+const LEFT={'solo-atto':'cites the whole act, not the article that changed','norma-gia-citata':'already covered by another clause that cites the rule','unita-non-toccata':'cites a paragraph that did not change','differenza-non-visibile':'the change shows no visible difference','documento-successivo':'the document is later than the change','altro-argomento':'the change is about another subject','solo-forma':'only the wording or a reference changed'};
+const cl=await fetch('clients.json').then(r=>r.json());let ev=append([],...cl.alerts.map(alert=>({type:'AlertProposed',at:new Date().toISOString(),alert}))),doc=cl.alerts[0].documentId;const who={};
+function clients(msg={}){const st=statusOf(ev);
+ $('docs').innerHTML=cl.documents.map(d=>{const n=cl.alerts.filter(a=>a.documentId===d.id).length;return`<button data-id="${esc(d.id)}" aria-current="${d.id===doc}"><b>${esc(d.client.split(' (')[0])}</b><small>${esc(d.title)}</small><small>${n?n+(n>1?' alerts':' alert'):'No alerts'}</small></button>`}).join('');
+ const left=cl.left.filter(l=>l.doc===doc),d=cl.documents.find(d=>d.id===doc);
+ $('alerts').innerHTML=`<h3>${esc(d.title)}</h3><p class="mute">${esc(d.client)}. Dated ${day(d.date)}. ${sendable(ev).length} of ${cl.alerts.length} alerts approved in all.</p>`+(cl.alerts.filter(a=>a.documentId===doc).map(a=>{const s=st.get(a.id);return`<article data-id="${a.id}"><h3>${esc(a.act.name)}, from ${day(a.start)}</h3>
+<p class="tag ${s.status==='proposto'?'bad':''}">${s.status==='proposto'?'Waiting for a person':s.status==='approvato'?'Approved by '+esc(s.by):'Rejected by '+esc(s.by)+': '+esc(s.reason)}</p>
+<p class="law alert" lang="it">${esc(a.text)}</p>${a.doubts.length?`<p class="src"><span class="tag bad">Doubts:</span> <span lang="it">${esc(a.doubts.join('; '))}</span></p>`:''}
+${s.status==='proposto'?`<div class="decide"><input aria-label="Your first name and surname" placeholder="First name and surname" value="${esc(who.name??'')}"><button class="go" data-do="ok">Approve</button><button class="go no" data-do="no">Reject</button></div><div class="why2" ${msg.no===a.id?'':'hidden'}><label style="margin-top:12px">Reason for rejecting<input data-r value="${esc(who.r??'')}"></label></div>`:''}${msg.id===a.id?`<p class="tag bad" role="alert">${esc(msg.text)}</p>`:''}</article>`}).join('')||'<p>None of the nine acts changes a rule this document relies on.</p>')
+ +(left.length?`<details><summary>Checked and left out (${left.length})</summary>${left.map(l=>`<p class="src"><b>Clause ${esc(l.clause)}</b>, on ${esc(l.law)}${l.article?', art. '+esc(l.article):''}: ${LEFT[l.rule]??esc(l.rule)}.</p>`).join('')}</details>`:'')}
+$('docs').onclick=e=>{const b=e.target.closest('button');if(b){doc=b.dataset.id;clients()}};
+$('alerts').onclick=e=>{const b=e.target.closest('[data-do]');if(!b)return;const art=b.closest('article'),a=cl.alerts.find(a=>a.id===art.dataset.id),by=who.name=art.querySelector('.decide input').value,r=who.r=art.querySelector('[data-r]').value,x={alertId:a.id,content:a.content,by,at:new Date().toISOString()};
+ if(b.dataset.do==='no'&&!r)return clients({no:a.id,id:a.id,text:'Write the reason, then press Reject again.'});
+ try{ev=b.dataset.do==='ok'?approve(ev,x):reject(ev,{...x,reason:r});clients()}catch{clients({id:a.id,no:b.dataset.do==='no'&&a.id,text:'Enter the first name and surname of a person. A role or a system cannot approve.'})}};
+clients();
 const page=await fetch('page.json').then(r=>r.json());index=await fetch('index.json').then(r=>r.json());
 $('nums').innerHTML=page.nums.map(([n,l,h])=>`<div><b class="${h?'hit':''}">${esc(n)}</b>${esc(l)}</div>`).join('');$('scope').textContent=page.scope;
+const EN={'modifica non letta':'Instruction not found in the act','istruzione non compresa':'Instruction found but not understood'};$('why').innerHTML=page.why.map(([r,n])=>`<div class="why"><span lang="${EN[r]?'en':'it'}">${esc(EN[r]??r)}</span><b>${n}</b></div>`).join('');
 $('asks').innerHTML=page.asks.map(([h,t])=>`<div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join('');$('howtext').innerHTML=page.how.map(t=>`<p>${esc(t)}</p>`).join('');$('when').textContent='Updated '+page.updated+'.';
 index.acts.sort((a,b)=>b.published<a.published?-1:1);open((index.acts.find(a=>a.id===page.first)??index.acts[0]).id);
 </script></body></html>

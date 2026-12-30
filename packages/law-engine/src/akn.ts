@@ -196,14 +196,19 @@ function article(annex: string, ls: string[], heading = ''): Article | undefined
   const one = annex && !heading && /^(\((?:[^()]|\([^()]*\))*\))\.?\s*(?=(?:\d+\.\s*)?["«]?\p{Lu})/u.exec(body[0] ?? '');
   if (one && one[0].length < body[0]!.length) body.splice(0, 1, one[1]!, body[0]!.slice(one[0].length));
   const h = stripEditorial([heading], true).lines.join(' ');
-  const nodes = buildTree(joinQuoted(body));
-  if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
-  // Codes print the heading as a first line without brackets.
-  else if (nodes.length > 1 && (annex || nodes[1]!.num === '1' && !/[.;:]$/.test(nodes[0]!.text)) && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
-    && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
-  // "(Titolo)." while the article is marked as new, "(Titolo)" once it is not: the full stop is layout.
-  for (const n of nodes) if (n.kind === 'rubric') n.text = n.text.replace(/^(\(.*\))\.$/, '$1');
-  return { annex, id: normNum(m[1]!), label: m[0].trim(), nodes, raw: h ? [h, ...body] : body, notes };
+  let made: Article['nodes'] | undefined;
+  const tree = () => {
+    const nodes = buildTree(joinQuoted(body));
+    if (h && h !== '()') nodes.unshift(node('rubric', '', '', h));
+    // Codes print the heading as a first line without brackets.
+    else if (nodes.length > 1 && (annex || nodes[1]!.num === '1' && !/[.;:]$/.test(nodes[0]!.text)) && nodes[0]!.kind === 'comma' && !nodes[0]!.num && !nodes[0]!.kids.length
+      && nodes[0]!.text.length < 160 && /^[A-Z(]/.test(nodes[0]!.text)) nodes[0]!.kind = 'rubric';
+    // "(Titolo)." while the article is marked as new, "(Titolo)" once it is not: the full stop is layout.
+    for (const n of nodes) if (n.kind === 'rubric') n.text = n.text.replace(/^(\(.*\))\.$/, '$1');
+    return nodes;
+  };
+  // An act has hundreds of articles and an edit needs one: the tree is built when first read.
+  return { annex, id: normNum(m[1]!), label: m[0].trim(), get nodes() { return made ??= tree(); }, set nodes(v) { made = v; }, raw: h ? [h, ...body] : body, notes };
 }
 
 /** Read a file. With `only`, articles with other numbers are left out: large codes take seconds. */

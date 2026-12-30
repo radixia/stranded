@@ -20,12 +20,13 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | --- | --- |
 | `src/fetcher.ts` | Normattiva access: cutoff, cache, log |
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
-| `src/cite.ts`, `quotes.ts`, `directives.ts` | Amending text to a list of edits |
+| `src/cite.ts`, `quotes.ts`, `places.ts`, `directives.ts` | Amending text to a list of edits: acts named, quotations, where each instruction acts, what it orders. `node tools/reading.ts --show miss 2023` lists what is not read |
 | `src/lost.ts` | Puts back units that Normattiva's export leaves out of the text |
 | `src/apply.ts` | Edits to a new article, with doubts |
 | `src/checks.ts` | Second opinions on each edit: they never change text, only add doubts |
 | `src/dates.ts` | When an act, or one edit, takes effect |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
+| `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
 
 ## Working on it
 
@@ -54,3 +55,28 @@ Each was checked against later versions of the same law, not assumed. The repair
 - **Suppressed words** are printed as `(( . . . ))` until the next version, then vanish.
 
 Scoring and explaining run offline on what `tools/fetch-corpus.ts` has cached in `.data/build`. Units not yet downloaded are left out of the totals.
+
+## From a change of law to a client's clause
+
+`src/impact/` is pure functions and an append-only list of events. `domain.ts` defines the words.
+
+| File | What it does |
+| --- | --- |
+| `clauses.ts` | Splits a plain-text document into clauses with ids that survive edits elsewhere |
+| `client-cite.ts` | Reads citations as lawyers write them, and the names a document defines ("il Decreto") |
+| `topics.ts` | Reviewable table of topics, signal words and governing articles, for rules a clause does not cite |
+| `basis.ts` | Joins the two: what each clause rests on |
+| `changes.ts` | Turns an act into changes, article by article, showing which comma or letter really differs |
+| `assess.ts` | Decides if a change matters for a clause, with a weight, or sets it aside with a rule and a reason |
+| `alerts.ts` | Writes one alert in Italian for each document and amending act |
+| `approval.ts` | Events and decisions. `sendable()` returns only alerts a named person approved, word for word. Nothing sends |
+| `run.ts` | The whole path |
+
+```bash
+TEXT=1 node tools/impact.ts --out .data/impact.json 'urn:nir:stato:decreto.legislativo:2023-03-10;24'
+```
+
+- `topics.ts` was written by an engineer and **no lawyer has checked it**. It describes the law up to 31 December 2023.
+- The documents in `fixtures/clients/` are invented by the author of the rules. Results on them are a demonstration, never a score. The goals (95% of touched clauses found, 80% of alerts useful) can only be measured by lawyers on real documents.
+- An alert is only as good as the edits the engine reads: an instruction it misses raises nothing. Instructions it cannot tie to an article are listed in `acts[].unplaced`.
+- Rules that a new act lays down on its own, without amending another act, are counted in the alert but not compared with the documents.

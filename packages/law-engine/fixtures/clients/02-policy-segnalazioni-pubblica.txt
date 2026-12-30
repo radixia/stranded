@@ -1,0 +1,40 @@
+---
+id: policy-segnalazioni-acque
+client: Acque Ventose S.r.l. (società inventata, in controllo pubblico)
+kind: policy
+title: Procedura per la segnalazione di illeciti
+date: 2020-11-02
+invented: true
+---
+DOCUMENTO INVENTATO A SCOPO DIMOSTRATIVO
+
+1. Scopo
+La procedura disciplina la segnalazione di illeciti da parte dei dipendenti e dei collaboratori di Acque Ventose S.r.l., società in controllo pubblico che gestisce il servizio idrico in nove comuni.
+
+2. Riferimenti
+2.1 La procedura attua l'art. 54-bis del D.Lgs. 165/2001 e la legge 30 novembre 2017, n. 179.
+2.2 Per i profili di responsabilità amministrativa dell'ente si applica inoltre l'articolo 6 del D.Lgs. n. 231 del 2001.
+
+3. Chi può segnalare
+3.1 Possono segnalare i dipendenti a tempo indeterminato e determinato, i lavoratori somministrati, i tirocinanti e i dipendenti delle imprese fornitrici che lavorano presso la Società.
+3.2 Non sono ammesse segnalazioni fondate su voci o su lamentele di carattere personale.
+
+4. Come si segnala
+4.1 La segnalazione è inviata al Responsabile della prevenzione della corruzione e della trasparenza (RPCT) attraverso la piattaforma dedicata oppure in busta chiusa.
+4.2 In alternativa il dipendente può rivolgersi all'Autorità nazionale anticorruzione o all'autorità giudiziaria.
+4.3 Il RPCT invia un avviso di ricevimento e conclude l'istruttoria entro sessanta giorni.
+
+5. Tutela della riservatezza
+5.1 L'identità del segnalante non può essere rivelata. Nel procedimento disciplinare l'identità è rivelata solo con il consenso del segnalante e quando la contestazione si fonda in tutto o in parte sulla segnalazione, secondo il comma 3 del citato art. 54-bis del D.Lgs. 165/2001.
+5.2 La segnalazione è sottratta all'accesso previsto dagli articoli 22 e seguenti della legge 7 agosto 1990, n. 241.
+
+6. Divieto di ritorsione
+6.1 Il dipendente che segnala non può essere sanzionato, demansionato, licenziato o trasferito per effetto della segnalazione.
+6.2 Gli atti discriminatori o ritorsivi sono nulli e l'onere della prova contraria è a carico della Società.
+6.3 Le tutele non operano quando è accertata, anche con sentenza di primo grado, la responsabilità penale del segnalante per calunnia o diffamazione.
+
+7. Conservazione
+I dati relativi alle segnalazioni sono conservati per cinque anni e trattati nel rispetto del GDPR e del Codice Privacy.
+
+8. Aggiornamento
+Il RPCT propone la revisione della procedura insieme al piano triennale di prevenzione della corruzione.
