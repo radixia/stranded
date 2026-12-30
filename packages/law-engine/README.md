@@ -22,7 +22,8 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 | `src/akn.ts`, `xml.ts`, `structure.ts` | Official XML or plain lines to an article tree (`model.ts`) |
 | `src/cite.ts`, `quotes.ts`, `directives.ts` | Amending text to a list of edits |
 | `src/apply.ts` | Edits to a new article, with doubts |
-| `src/dates.ts` | When an act, or one edit, takes effect |
+| `src/dates.ts`, `refs.ts` | When an act, or one edit, takes effect, and the words it rests on |
+| `src/later.ts` | Dates moved by acts published later |
 | `src/compare.ts`, `score.ts` | Exact comparison and totals |
 | `src/impact/` | Which clauses of client documents a change touches, and the alert (see below) |
 
@@ -66,3 +67,13 @@ TEXT=1 node tools/impact.ts --out .data/impact.json 'urn:nir:stato:decreto.legis
 - The documents in `fixtures/clients/` are invented by the author of the rules. Results on them are a demonstration, never a score. The goals (95% of touched clauses found, 80% of alerts useful) can only be measured by lawyers on real documents.
 - An alert is only as good as the edits the engine reads: an instruction it misses raises nothing. Instructions it cannot tie to an article are listed in `acts[].unplaced`.
 - Rules that a new act lays down on its own, without amending another act, are counted in the alert but not compared with the documents.
+
+## Dates
+
+Each edit has a `date`, the day the official text shows it, and `applies` when it applies on another day. A change of words shows from the act's entry into force, with a note. A repeal, and what "enters into force" later, shows on its own day. An edit that waits for an event has `pending`, with the condition quoted.
+
+```bash
+node tools/dates.ts 2021 2022 2023
+```
+
+This compares entry into force with the date Normattiva prints, which the engine never reads. `tools/deferred.ts` counts how the official texts treat later dates.
