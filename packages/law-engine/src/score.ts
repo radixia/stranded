@@ -1,3 +1,4 @@
+import { findAnnex, findArticle, isAnnexKey, looseKey } from './annex.ts';
 import { officialEdits, parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
@@ -17,8 +18,7 @@ export interface ActScore { act: string; start: Start; units: Unit[] }
 
 export const pickArt = (a: Act | undefined, annex: string, id: string): Article | undefined => {
   if (!a) return undefined;
-  const c = a.articles.filter(x => x.id === id);
-  return c.find(x => annex ? x.annex.toUpperCase().startsWith(annex.toUpperCase()) : !x.annex) ?? (c.length === 1 ? c[0] : undefined);
+  return isAnnexKey(id) ? findAnnex(a.articles, id).article : findArticle(a.articles, annex, id).article;
 };
 /** Edits named in one of the editors' notes: one for each "(con l'art. ...)". */
 const count = (note: string) => Math.max(1, note.match(/\(con (?:l'|gli |il )/g)?.length ?? 1);
@@ -49,7 +49,11 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   const edits = readEdits(act);
   for (const e of edits) if (e.op?.t === 'repealAct')
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
-  for (const e of edits) if (e.target && e.article) at(e.target.urn, e.target.annex, e.article).edits.push(e);
+  for (const e of edits) if (e.target && e.article) {
+    // An annex can be named more or less fully: "tabella A, parte III" for a document called "Tabella A".
+    const id = e.place ? looseKey(e.article, e.place, [...groups.values()].filter(g => g.urn === e.target!.urn).map(g => g.id)) : e.article;
+    at(e.target.urn, e.target.annex, id).edits.push(e);
+  }
   for (const g of groups.values()) if (g.edits.length) {
     const days = g.edits.map(e => e.effective && e.effective > start.date ? e.effective : base).sort();
     g.first = days[0]!; g.last = days[days.length - 1]!;

@@ -1,3 +1,4 @@
+import { applyAnnex, isAnnexKey } from './annex.ts';
 import type { Edit, Op, Step } from './directives.ts';
 import { clone, node, type Article, type Kind, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT } from './novella.ts';
@@ -162,7 +163,7 @@ export function applyOp(a: Article, path: Step[], op: Op): Applied {
   };
 
   switch (op.t) {
-    case 'repealAct': return fail('riguarda l\'intero atto');
+    case 'repealAct': case 'setAnnex': return fail('riguarda l\'intero atto');
     case 'replaceWords': {
       const old = squash(op.old), text = squash(op.text);
       if (op.to === undefined && !op.toEnd) return edit(old, (t, i) => t.slice(0, i) + text + t.slice(i + old.length), op.every);
@@ -310,6 +311,10 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     let r: Applied;
     const op = e.op;
     if (!op) r = fail(e.doubts[0] ?? 'istruzione non compresa');
+    else if (e.place || op.t === 'repealAct' && cur && isAnnexKey(cur.id)) {
+      if (!cur && op.t === 'setAnnex' && op.raw.length) cur = { annex: e.article!, id: e.article!, label: '', nodes: [], raw: op.raw, notes: [] };
+      r = cur ? applyAnnex(cur, e.place ?? [], op) : fail(`allegato da modificare non trovato: ${e.article}`);
+    }
     else if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
       const arts = readArticles(closed(op.text), e.target?.annex ?? '');
       const mine = arts.find(x => x.id === e.article);

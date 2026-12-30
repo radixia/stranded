@@ -1,3 +1,5 @@
+import { mergeAnnex } from './annex-read.ts';
+import type { Slot } from './annex.ts';
 import { Citations, type ActRef } from './cite.ts';
 import { clauseDate } from './dates.ts';
 import { LATIN, NUM, type Act, type Article, type Node } from './model.ts';
@@ -7,7 +9,7 @@ import { buildTree, labelOf, normNum } from './structure.ts';
 
 export type UnitKind = 'article' | 'rubric' | 'alinea' | 'comma' | 'letter' | 'number' | 'sub' | 'period';
 /** One step of a location. `num` is a label, or an ordinal "#1", "#-1" (last). */
-export interface Step { kind: UnitKind; num: string }
+export interface Step { kind: UnitKind; num: string; /** The same unit as an annex names it. */ place?: Slot }
 export type Op =
   | { t: 'replaceWords'; old: string; to?: string; toEnd?: 'period' | 'unit'; text: string; every: boolean }
   | { t: 'insertWords'; anchor: string; where: 'after' | 'before'; text: string; every: boolean }
@@ -17,7 +19,9 @@ export type Op =
   | { t: 'insertUnit'; kind: UnitKind; anchor?: Step; where: 'after' | 'before' | 'end' | 'start'; text: string }
   | { t: 'repealUnit'; units: Step[]; how: 'abrogato' | 'soppresso' }
   /** The whole act is repealed: the edit holds for each of its articles. */
-  | { t: 'repealAct' };
+  | { t: 'repealAct' }
+  /** A whole annex, new or replaced, line by line. */
+  | { t: 'setAnnex'; raw: string[] };
 export interface Edit {
   id: string;
   from: { article: string; path: string };
@@ -26,6 +30,8 @@ export interface Edit {
   target?: ActRef;
   article?: string;
   path: Step[];
+  /** Set when the edit is to an annex: the place inside it, outer to inner. `article` then holds the annex's name. */
+  place?: Slot[];
   op?: Op;
   /** Start date written in the instruction itself. */
   effective?: string;
@@ -58,7 +64,7 @@ const ords = (s: string) => cut(s).map(x => ORD[x.trim().toLowerCase()]!);
 
 interface Found { kind: UnitKind; nums: string[]; at: number; end: number }
 /** Words that announce a reference ("di cui al comma 1"), not the place to edit. */
-const REFERS = /(?:di cui|ai sensi|per gli effetti|in attuazione|nel rispetto|previst[aeio]|indicat[aeio]|disciplinat[aeio]|stabilit[aeio]|introdott[aeio]|modificat[aeio]|sostituit[aeio]|inserit[aeio]|come|fermo restando quanto) (?:a|al|allo|alla|all'|ai|agli|alle|dal|dallo|dalla|dall'|dai|dagli|dalle|del|dello|della|dell'|dei|degli|delle|nel|nella|nell')\s*$/i;
+export const REFERS = /(?:di cui|ai sensi|per gli effetti|in attuazione|nel rispetto|previst[aeio]|indicat[aeio]|disciplinat[aeio]|stabilit[aeio]|introdott[aeio]|modificat[aeio]|sostituit[aeio]|inserit[aeio]|come|fermo restando quanto) (?:a|al|allo|alla|all'|ai|agli|alle|dal|dallo|dalla|dall'|dai|dagli|dalle|del|dello|della|dell'|dei|degli|delle|nel|nella|nell')\s*$/i;
 /** "Le disposizioni di cui all'articolo 14 sono abrogate": here the reference is the place. */
 const SUBJECT = /(?:^|[.;:,] )(?:Le|Gli|I|Tutte le|le|gli|i) (?:disposizioni|norme|periodi|parole|commi|previsioni) (?:di cui|previst[aeio]|contenut[aeio]) \S+\s*$/;
 export function locate(t: string): Found[] {
@@ -116,7 +122,7 @@ interface Ctx {
 }
 const REPEAL_LIST = /(?:sono|e'|è|restano) (abrogat|soppress)[aeio](?: (?:i|le|gli|la|il) seguent[ei][^:]*| altresi'[^:]*)?\s*:?\s*$/i;
 
-const UNIT = `(?:comm[ai]|letter[ae]|numer[oi]|articol[oi]|period[oi]|alinea|rubrica|capovers[oi])`;
+export const UNIT = `(?:comm[ai]|letter[ae]|numer[oi]|articol[oi]|period[oi]|alinea|rubrica|capovers[oi])`;
 const SOST = `(?:e'|sono|è) sostituit[aeio] (?:dal(?:la|le)?|dai|dagli)(?: seguent[ei])?`;
 const INS = `(?:(?:e'|è|sono) )?(?:inserit|aggiunt)[aeio](?:,? (?:in fine|infine))?`;
 /** A quoted text that opens with a label is a new unit, whatever the verb around it. */
@@ -133,7 +139,7 @@ const rx = (s: string) => new RegExp(s.replaceAll('%Q', QRE), 'i');
 const kindOf = (w: string): UnitKind => /^comm|capov/i.test(w) ? 'comma' : /^lett/i.test(w) ? 'letter' : /^num/i.test(w) ? 'number' : /^art/i.test(w) ? 'article' : 'period';
 
 /** Tried at every position; the earliest match wins, then the first in this list. */
-const RULES: Rule[] = [
+export const RULES: Rule[] = [
   // words
   [rx(`(?:le )?parole(?: da)?:? ?%Q,? (?:fino )?a(?:lle parole)?:? ?%Q,?(?: ovunque ricorr[^,]*,)? ${SOST}:? ?%Q`),
     (m, q) => ({ t: 'replaceWords', old: q(m[1]), to: q(m[2]), text: q(m[3]), every: false })],
@@ -174,7 +180,7 @@ const RULES: Rule[] = [
     (m, _q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'repealUnit', units: u, how: /^abr/i.test(m[2]!) ? 'abrogato' : 'soppresso' } : undefined; }],
 ];
 /** Signs of an instruction in text that no rule consumed. */
-const UNREAD = /\b(?:sostituit|inserit|aggiunt|soppress|premess|spostat|rinumerat|differit)[aeio]\b/i;
+export const UNREAD = /\b(?:sostituit|inserit|aggiunt|soppress|premess|spostat|rinumerat|differit)[aeio]\b/i;
 const LOOKS_LIKE_EDIT = /sostituit|inserit|aggiunt|soppress|abrogat|premess|modificazioni|eliminat/i;
 
 const steps = (f: Found[]): Step[] => {
@@ -210,7 +216,7 @@ export function readEdits(act: Act): Edit[] {
   const cites = new Citations();
   const out: Edit[] = [];
   for (const art of act.articles) if (!art.annex) readArticle(art, cites, out);
-  return out;
+  return mergeAnnex(act, out);
 }
 
 function readArticle(art: Article, cites: Citations, out: Edit[]) {

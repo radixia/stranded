@@ -1,3 +1,4 @@
+import { annexKey, annexNodes } from './annex.ts';
 import { normNum, buildTree } from './structure.ts';
 import { NUM, node, type Act, type Article } from './model.ts';
 import { all, find, isEl, kid, kids, parseXml, text, type El } from './xml.ts';
@@ -88,11 +89,19 @@ export function parseAkn(xml: string): Act {
     const main = kid(d, 'mainBody');
     if (!main) continue;
     const annex = squash(d.attrs.name ?? '').replace(/-art\..*$/i, '');
-    const art = article(annex, lines(main));
-    if (art) articles.push(art);
+    const name = squash(d.attrs.name ?? 'allegato'), num = /-art\. ?(.+)$/i.exec(name)?.[1];
+    let ls = lines(main);
+    if (num) {
+      // Titles of the code or annex stand above its first article; a repealed article has only its document's name.
+      const first = ls.slice(0, 8).findIndex(l => /(?:^|\s)\(*Art(?:icolo)?\.? ?\d/i.test(l));
+      if (first >= 0) ls = [ls[first]!.replace(/^.*?(?=\(*Art(?:icolo)?\.? ?\d)/i, ''), ...ls.slice(first + 1)];
+      else if (squash(ls[0] ?? '') === name) ls = ls.slice(1);
+    }
+    const art = article(annex, ls);
+    if (art) articles.push(num && normNum(num) !== art.id ? { ...art, id: normNum(num) } : art);
     else {
-      const c = stripEditorial(lines(main));
-      articles.push({ annex: squash(d.attrs.name ?? 'allegato'), id: '', label: '', nodes: buildTree(c.lines), raw: c.lines, notes: c.notes });
+      const c = stripEditorial(ls);
+      articles.push({ annex: num ? annex : name, id: num ? normNum(num) : annexKey(name), label: '', nodes: num ? buildTree(c.lines) : annexNodes(c.lines), raw: c.lines, notes: c.notes });
     }
   }
   const concl = find(act, 'conclusions');
@@ -121,7 +130,9 @@ export function officialEdits(xml: string): OfficialEdit[] {
     const note = squash(text(kid(m, 'new') ?? m));
     // Budget laws: the article is only named in the note.
     const named = /dell'art\.? ?([\d]+(?:-\w+)?)/.exec(note)?.[1] ?? '';
+    // "parte-ii---allegato-iv": a whole annex, under the name the engine uses.
+    const whole = !cut && frag && !/^\d/.test(frag) ? annexKey(frag.replace(/---?/g, ' - ')) : '';
     return { fromArticle: src.split('#')[1] ?? '', toUrn: urn, toAnnex: (cut?.[1] ?? '').trim(),
-      toArticle: normNum((cut?.[2] ?? frag).trim()) || named, note };
+      toArticle: whole || normNum((cut?.[2] ?? frag).trim()) || named, note };
   });
 }
