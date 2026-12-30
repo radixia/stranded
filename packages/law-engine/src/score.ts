@@ -21,6 +21,8 @@ export interface Unit {
   /** `unproven`: right, but the official text was already the same the day before, so it proves nothing. */
   status: 'exact' | 'unproven' | 'wrong-flagged' | 'wrong-silent' | 'missed' | 'unscorable';
   flagged: boolean; reasons: string[]; diff?: Diff;
+  /** For an edit the engine did not read: did the official text change that day? Often only an editors' note was added. */
+  moved?: boolean;
   /** Wrong only in punctuation or spacing that no edit of the act touches. */
   editorOnly?: boolean;
 }
@@ -170,7 +172,7 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
     if (before === 'later' || after === 'later') { off(u, LATER); continue; }
     if (after === 'missing') { off(u, NONE); continue; }
-    if (!g.edits.length) { u.reasons = ['modifica non letta']; continue; }
+    if (!g.edits.length) { u.reasons = ['modifica non letta']; u.moved = before === 'missing' || canon(pickArt(before, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); continue; }
     const b = before === 'missing' ? undefined : pickArt(before, g.annex, g.id), r = applyAll(b, g.edits);
     judge(u, b, r.article, pickArt(after, g.annex, g.id), r.edits.flatMap(x => x.doubts));
   }
@@ -230,7 +232,7 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     if (!done || prev === 'later' || next === 'later') { off(u, LATER); continue; }
     if (next === 'missing') { off(u, NONE); continue; }
     if (!id) { u.reasons = ['modifica al titolo o alle partizioni dell\'atto']; continue; }
-    if (!mine.length) { u.reasons = ['modifica non letta']; continue; }
+    if (!mine.length) { u.reasons = ['modifica non letta']; u.moved = canon(pickArt(prev as Act, '', id)) !== canon(pickArt(next, '', id)); continue; }
     judge(u, pickArt(prev as Act, '', id), pickArt(done.act, '', id), pickArt(next, '', id), mine.flatMap(l => l.doubts));
   }
   // 2. Other laws. The decree-law's own list says what came with the conversion.
@@ -260,7 +262,7 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
     const yesterday = await load(g.urn, addDays(day, -1)), after = await load(g.urn, last);
     if (yesterday === 'later' || after === 'later') { off(u, LATER); keep(); continue; }
     if (after === 'missing') { off(u, NONE); keep(); continue; }
-    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; u.reasons = ['modifica non letta']; keep(); continue; }
+    if (!t || !t.now.length && !t.undo.length) { if (!g.count) continue; u.reasons = ['modifica non letta']; u.moved = yesterday === 'missing' || canon(pickArt(yesterday, g.annex, g.id)) !== canon(pickArt(after, g.annex, g.id)); keep(); continue; }
     const now = yesterday === 'missing' ? undefined : pickArt(yesterday, g.annex, g.id), doubts = [...t.doubts];
     let mine = now;
     if (t.altered) {
@@ -361,6 +363,8 @@ export function totals(scores: ActScore[]) {
     edits: sum(in_, () => true), exact: sum(in_, u => u.status === 'exact'), flagged: sum(in_, u => u.status === 'wrong-flagged' || u.status === 'missed'),
     silent: sum(in_, u => u.status === 'wrong-silent'), exactButFlagged: sum(in_, u => u.status === 'exact' && u.flagged),
     unproven: sum(in_, u => u.status === 'unproven'),
+    /** Inside flagged: edits listed but not read. `moved` are those where the official text did change: nothing in the act warns a person of these. */
+    missed: { edits: sum(in_, u => u.status === 'missed'), moved: arts.filter(u => u.status === 'missed' && u.moved).reduce((s, u) => s + u.ordered, 0) },
     /** Inside flagged and silent, not on top of them. */
     editorOnly: sum(in_, u => u.editorOnly),
     /** Counted edits that no editors' list has: the engine alone reads them. */
