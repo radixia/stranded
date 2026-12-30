@@ -1,7 +1,7 @@
 import { officialEdits, parseAkn, type OfficialEdit } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
-import { conversionOf, convert, readConversion, replay, turns, type Conversion, type Turn } from './conversion.ts';
+import { conversionOf, convert, readConversion, replay, sameAct, turns, type Conversion, type Turn } from './conversion.ts';
 import { addDays, entryIntoForce, lapseDay, type Start } from './dates.ts';
 import { readEdits, type Edit } from './directives.ts';
 import { editorOnly } from './editor.ts';
@@ -99,7 +99,7 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   const start = entryIntoForce(act), base = start.effect ?? start.date, left: Left = {};
   const groups = new Map<string, Group>();
   const at = (urn: string, annex: string, id: string) => {
-    const k = `${urn}|${id}`;
+    const k = `${sameAct(urn)}|${id}`;
     let g = groups.get(k); if (!g) groups.set(k, g = { urn, annex, id, ordered: 0, edits: [], first: base, last: base });
     g.annex ||= annex;
     return g;
@@ -108,7 +108,7 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   for (const o of listOf(xml)) {
     leave(left, LEFT.provision, o.n.provision); leave(left, LEFT.repeal, o.n.sameRepeal); leave(left, LEFT.pointer, o.n.pointer);
     // The conversion law's own changes to its decree-law are scored by scoreConversion.
-    if (law && o.toUrn === law.urn) continue;
+    if (law && sameAct(o.toUrn) === sameAct(law.urn)) continue;
     if (o.n.converted) { leave(left, LEFT.converted, o.n.edits); continue; }
     if (!o.n.edits && !o.n.whole) continue;
     const g = at(o.toUrn, o.toAnnex, o.toArticle);
@@ -116,7 +116,7 @@ export function plan(xml: string, published: string): { act: Act; start: Start; 
   }
   const edits = readEdits(act);
   for (const e of edits) if (e.op?.t === 'repealAct') {
-    const hit = [...groups.values()].filter(g => g.urn === e.target?.urn);
+    const hit = [...groups.values()].filter(g => e.target && sameAct(g.urn) === sameAct(e.target.urn));
     for (const g of hit) g.edits.push({ ...e, article: g.id });
   }
   for (const e of edits) if (e.target && e.article && !(law && e.target.urn === law.urn)) at(e.target.urn, e.target.annex, e.article).edits.push(e);
@@ -200,14 +200,14 @@ async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: S
   const s = entryIntoForce(dl), base = s.effect ?? s.date;
   const done = prev === 'later' || prev === 'missing' ? undefined : convert(prev, law.amended ? readConversion(act, law.urn) : []);
   const map = new Map<string, Turn & { undo: { e: Edit; day: string }[] }>();
-  if (done) for (const t of turns(dl, done)) map.set(`${t.urn}|${t.id}`, { ...t, undo: t.was.map(e => ({ e, day: effect(e, base) })).filter(x => x.day < day) });
+  if (done) for (const t of turns(dl, done)) map.set(`${sameAct(t.urn)}|${t.id}`, { ...t, undo: t.was.map(e => ({ e, day: effect(e, base) })).filter(x => x.day < day) });
   // Decree-laws dropped by the same law lose their edits from the start.
   for (const d of law.dropped) {
     let xml: string; const k = await n.resolve(d.urn);
     xml = await n.original(k);
     const a = parseAkn(xml); a.published ||= k.gu; const ds = entryIntoForce(a), db = ds.effect ?? ds.date;
     for (const e of readEdits(a)) if (e.target && e.article && (!d.articles || d.articles.includes(e.from.article))) {
-      const key = `${e.target.urn}|${e.article}`, on = effect(e, db); if (on >= day) continue;
+      const key = `${sameAct(e.target.urn)}|${e.article}`, on = effect(e, db); if (on >= day) continue;
       let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id: e.article, was: [], now: [], altered: true, doubts: [], undo: [] });
       t.altered = true; t.undo.push({ e, day: on });
     }
@@ -217,7 +217,7 @@ async function conversionPlan(n: Normattiva, act: Act, law: Conversion, start: S
 
 async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: Start, xml: string, load: Load, units: Unit[], left: Left, trace: Keep) {
   let p: Awaited<ReturnType<typeof conversionPlan>>;
-  const own = listOf(xml).filter(o => o.toUrn === law.urn && o.n.edits);
+  const own = listOf(xml).filter(o => sameAct(o.toUrn) === sameAct(law.urn) && o.n.edits);
   const unit = (kind: Unit['kind'], target: string, annex: string, article: string, date: string, listed: number): Unit => {
     const u: Unit = { act: act.urn, kind, target, annex, article, date, ordered: Math.max(1, listed), listed, status: 'missed', flagged: true, reasons: [] };
     units.push(u); return u;
@@ -249,22 +249,22 @@ async function scoreConversion(n: Normattiva, act: Act, law: Conversion, start: 
   // 2. Other laws. The decree-law's own list says what came with the conversion.
   const third = new Map<string, { urn: string; annex: string; id: string; count: number }>();
   const add = (o: OfficialEdit, count: number) => {
-    const k = `${o.toUrn}|${o.toArticle}`, t = third.get(k) ?? { urn: o.toUrn, annex: o.toAnnex, id: o.toArticle, count: 0 };
+    const k = `${sameAct(o.toUrn)}|${o.toArticle}`, t = third.get(k) ?? { urn: o.toUrn, annex: o.toAnnex, id: o.toArticle, count: 0 };
     t.annex ||= o.toAnnex; t.count += count; third.set(k, t);
   };
   const known = new Set<string>();
   for (const o of listOf(p.dlXml)) {
-    const k = `${o.toUrn}|${o.toArticle}`; known.add(k);
+    const k = `${sameAct(o.toUrn)}|${o.toArticle}`; known.add(k);
     const t = map.get(k), last = t?.was.map(e => effect(e, base)).sort().pop();
     if (o.n.converted || last && last >= day) add(o, o.n.edits);
   }
   // A reference to the conversion with no note in the decree-law's list is counted here, not lost.
-  for (const o of listOf(xml)) if (o.n.pointer && !known.has(`${o.toUrn}|${o.toArticle}`)) {
+  for (const o of listOf(xml)) if (o.n.pointer && !known.has(`${sameAct(o.toUrn)}|${o.toArticle}`)) {
     add(o, o.n.pointer); left[LEFT.pointer]! -= o.n.pointer; if (!left[LEFT.pointer]) delete left[LEFT.pointer];
   }
   for (const [k, t] of map) if (t.altered && t.id !== '*' && !third.has(k)) third.set(k, { urn: t.urn, annex: t.annex, id: t.id, count: 0 });
   for (const [k, g] of third) {
-    const t = map.get(k) ?? map.get(`${g.urn}|*`);
+    const t = map.get(k) ?? map.get(`${sameAct(g.urn)}|*`);
     const last = (t?.now ?? []).reduce((d, e) => effect(e, day) > d ? effect(e, day) : d, day);
     const u: Unit = { act: act.urn, kind: 'conversion', target: g.urn, annex: g.annex, article: g.id, date: last,
       ordered: Math.max(1, g.count), listed: g.count, status: 'missed', flagged: true, reasons: [] };

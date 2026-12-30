@@ -177,9 +177,9 @@ const RULES: Rule[] = [
     (m, q) => ({ t: 'insertUnit', kind: kindOf(m[2]!), where: 'end', text: q(m[3]) })],
   [rx(`(?:(?:e'|è|sono) )?premess[aeio],? (?:l[ae]|il|i|gli) seguent[ei] (comm[ai]|letter[ae]|numer[oi]|articol[oi]):? ?%Q`),
     (m, q) => ({ t: 'insertUnit', kind: kindOf(m[1]!), where: 'start', text: q(m[2]) })],
-  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,80}?|(?:(?:${O})(?:, | e )?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? ${SOST}(?: ${UNIT})?:? ?%Q`),
+  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,80}?|(?:(?:${O})(?:, | e (?:il |la |l')?)?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? ${SOST}(?: ${UNIT})?:? ?%Q`),
     (m, q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'replaceUnit', units: u, text: q(m[2]) } : undefined; }],
-  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,400}?|(?:(?:${O})(?:, | e )?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? (?:e'|sono|è) (abrogat|soppress)[aeio]`),
+  [rx(`((?:l'|il |la |i |le |gli )?(?:${UNIT}[^\u27e6;:]{0,400}?|(?:(?:${O})(?:, | e (?:il |la |l')?)?)+ (?:comm[ai]|period[oi]|capovers[oi])[^\u27e6;:]{0,40}?)),? (?:e'|sono|è) (abrogat|soppress)[aeio]`),
     (m, _q, h) => { const u = h.units(m[1]!); return u.length ? { t: 'repealUnit', units: u, how: /^abr/i.test(m[2]!) ? 'abrogato' : 'soppresso' } : undefined; }],
 ];
 /** Signs of an instruction in text that no rule consumed. */

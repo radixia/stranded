@@ -179,7 +179,9 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
       if (h.quoted) { path = move(path, h.steps); inner = h.quoted; at = [{ path, inner }]; }
       else if (inner && h.steps.length) {
         const deep = move(inner, h.steps), flatter = move(path, h.steps);
-        const within = RANK[h.steps[0]!.kind] > Math.max(0, ...inner.map(s => RANK[s.kind])), outside = path.some(s => RANK[s.kind] >= RANK[h.steps[0]!.kind]);
+        const within = (inner.length ? RANK[h.steps[0]!.kind] >= Math.min(...inner.map(s => RANK[s.kind])) : RANK[h.steps[0]!.kind] > 0), 
+          // A comma named after "capoverso Art. 3-bis" is that article's, not the decree-law's.
+          outside = !(inner[0]?.kind === 'article' && h.steps[0]!.kind === 'comma') && path.some(s => RANK[s.kind] >= RANK[h.steps[0]!.kind]);
         at = within && !outside ? [{ path, inner: deep }, { path: flatter }] : [{ path: flatter }, { path, inner: deep }];
         if (within && !outside) inner = deep; else { path = flatter; inner = undefined; }
       } else {
@@ -353,23 +355,31 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
 /** What changes for one article of a third law when the decree-law is converted. */
 export interface Turn { urn: string; annex: string; id: string; was: Edit[]; now: Edit[]; altered: boolean; doubts: string[] }
 const sig = (e: Edit) => JSON.stringify([e.path, e.op, e.effective ?? '']);
+/** Acts are known by type, year and number: a decree-law may cite a wrong day that the conversion corrects. */
+export const sameAct = (urn: string) => urn.replace(/(\d{4})-\d\d-\d\d(?=;)/, '$1');
 /** Articles of other laws that the decree-law edits, before and after conversion. Only those with `altered` change. */
 export function turns(decree: Act, c: Converted): Turn[] {
   const map = new Map<string, Turn>();
   const put = (es: Edit[], k: 'was' | 'now') => {
     for (const e of es) if (e.target && (e.article || e.op?.t === 'repealAct')) {
-      const id = e.article ?? '*', key = `${e.target.urn}|${id}`;
+      const id = e.article ?? '*', key = `${sameAct(e.target.urn)}|${id}`;
       let t = map.get(key); if (!t) map.set(key, t = { urn: e.target.urn, annex: e.target.annex, id, was: [], now: [], altered: true, doubts: [] });
       t[k].push(e);
     }
   };
   put(readEdits(decree), 'was'); put(readEdits(c.act), 'now');
   const unsure = new Map<string, string[]>();
+  // A change to the decree-law that could not be made may concern an edit that now looks untouched.
+  const failed = c.log.filter(l => !l.ok && (l.edit.article || l.doubts.some(d => /^istruzione/.test(d)))), top = (e: Edit) => e.path.find(s => s.kind === 'comma')?.num, own = (e: Edit) => /^(?:comma )?(\d+(?:-[a-z]+)?(?:\.\d+)*)\b/.exec(e.from.path)?.[1];
   for (const l of c.log) if (l.doubts.length && l.edit.article) unsure.set(l.edit.article, [...(unsure.get(l.edit.article) ?? []), ...l.doubts]);
   const out: Turn[] = [];
   for (const t of map.values()) {
     t.altered = t.was.map(sig).join() !== t.now.map(sig).join();
-    if (!t.altered) { out.push(t); continue; }
+    if (!t.altered) {
+      for (const l of failed) if (t.now.some(e => e.from.article === l.edit.article && (!top(l.edit) || !own(e) || top(l.edit) === own(e))))
+        t.doubts.push(`testo convertito dell'art. ${l.edit.article}: ${l.doubts[0] ?? 'modifica non applicata'}`);
+      t.doubts = [...new Set(t.doubts)]; out.push(t); continue;
+    }
     for (const a of new Set([...t.was, ...t.now].map(e => e.from.article))) for (const d of unsure.get(a) ?? []) t.doubts.push(`testo convertito dell'art. ${a}: ${d}`);
     t.doubts = [...new Set(t.doubts)];
     out.push(t);
