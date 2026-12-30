@@ -2,7 +2,7 @@ import { applyOp, readArticles, resolve, settle } from './apply.ts';
 import { Citations } from './cite.ts';
 import { readEdits, type Edit, type Step, type UnitKind } from './directives.ts';
 import { clone, LATIN, node, NUM, type Act, type Article, type Node } from './model.ts';
-import { OPEN_END, Q, QRE } from './quotes.ts';
+import { closed, Q, QRE } from './quotes.ts';
 import { buildTree, normNum } from './structure.ts';
 
 /**
@@ -251,7 +251,6 @@ function readPart(src: string, urn: string, out: DecreeEdit[]) {
         const ways = [main, ...(other && other.length === main.length ? [other] : [])].map((es, k) =>
           at[k]!.inner ? { path: at[k]!.path, inner: es[i]!.path } : { path: es[i]!.path });
         const same = ways.length === 2 && !ways[0]!.inner && !ways[1]!.inner;
-        if (e.op && (e.op.t === 'insertUnit' && e.op.kind !== 'period' || e.op.t === 'replaceUnit' && e.op.units[0]!.kind !== 'period')) e.op.text = OPEN_END(e.op.text);
         out.push({ at: same ? [ways[0]!] : ways, edit: { ...e, id: `conv:${out.length + 1}`, from, clause: show(squash(piece)), target, article: e.article ?? article, path: ways[0]!.path,
           doubts: [...e.doubts, ...(m.broken ? ['virgolette non bilanciate'] : [])] } });
       });
@@ -343,11 +342,8 @@ export function convert(decree: Act, edits: DecreeEdit[]): Converted {
     if (!op || !id) { put({ ok: false, doubts: edit.doubts.length ? [] : ['istruzione non compresa'] }); continue; }
     const cur = get(id);
     if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
-      const fresh = readArticles(op.text, '').find(a => a.id === id);
+      const fresh = readArticles(closed(op.text), '').find(a => a.id === id);
       if (!fresh) { put({ ok: false, doubts: ['articolo non leggibile nel testo nuovo'] }); continue; }
-      // The heading is copied with the full stop that the annex prints.
-      const r = fresh.nodes[0];
-      if (r?.kind === 'rubric' && op.text.replace(/\s+/g, ' ').includes(`${r.text}.`)) r.text += '.';
       if (op.t === 'insertUnit' && cur) { put({ ok: false, doubts: ['articolo gia\' presente'] }); continue; }
       const m = /(dopo|prima del)\s?l'articolo (\S+)/i.exec(edit.clause.split('«')[0]!);
       const anchor = m && normNum(m[2]!), i = act.articles.findIndex(a => !a.annex && a.id === (get(last)?.id && log[log.length - 1]?.edit.clause === edit.clause ? last : anchor));

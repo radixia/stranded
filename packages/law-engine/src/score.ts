@@ -150,14 +150,15 @@ export function plan(xml: string, published: string): Plan {
 
 type Text = Act | 'missing' | 'later';
 type Load = (urn: string, date: string) => Promise<Text>;
-export function loader(n: Normattiva): Load {
+/** `only` names the articles needed of an act, when nothing else of it will be read. */
+export function loader(n: Normattiva, only?: Map<string, Set<string>>): Load {
   const cache = new Map<string, Text>();
   return async (urn, date) => {
     const k = `${urn}@${date}`;
     const have = cache.get(k);
     if (have) { cache.delete(k); cache.set(k, have); return have; }
     let v: Text;
-    try { v = parseAkn(await n.akn(await n.resolve(urn), date)); } catch (e) {
+    try { v = parseAkn(await n.akn(await n.resolve(urn), date), only?.get(urn)); } catch (e) {
       if (e instanceof MissingError) v = 'missing'; else if (e instanceof NotCachedError) v = 'later'; else throw e;
     }
     // Budget laws are large: keep only the few texts in use.
@@ -193,9 +194,13 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
     if (texts && typeof after !== 'string') u.trace = { title: after.title, before: canon(before), mine: canon(mine), official: canon(pickArt(after, u.annex, u.article)), edits };
   };
   const { act, start, groups, left, doubted } = plan(await n.original(key), key.gu);
-  const units: Unit[] = [], load = loader(n);
+  const law = conversionOf(act), units: Unit[] = [], ids = new Map<string, Set<string>>();
+  for (const g of groups) (ids.get(g.urn) ?? ids.set(g.urn, new Set()).get(g.urn)!).add(g.id);
+  const decree = /decreto\.legge/.test(act.type || act.urn);
+  // A conversion, or a decree-law that lapses, needs other articles too.
+  const load = loader(n, law || decree ? undefined : ids);
   groups.sort((a, b) => a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0);
-  const decree = /decreto\.legge/.test(act.type || act.urn), turned = decree ? convertedOn(act, officialEdits(await n.original(key))) : undefined;
+  const turned = decree ? convertedOn(act, officialEdits(await n.original(key))) : undefined;
   if (turned && turned > n.cutoff && left[LEFT.converted]) { left[LEFT.late] = left[LEFT.converted]!; delete left[LEFT.converted]; }
   for (const g of groups) {
     // Deferred past the conversion: the text first published never took effect.
@@ -214,7 +219,6 @@ export async function scoreAct(n: Normattiva, key: ActKey, texts = false): Promi
     const r = applyAll(b, g.edits); keep(u, after, b, r.article, r.edits);
     judge(u, b, r.article, pickArt(after, g.annex, g.id), r.edits.flatMap(x => x.doubts));
   }
-  const law = conversionOf(act);
   if (law) await scoreConversion(n, act, law, start, await n.original(key), load, units, left, keep);
   else if (decree && !turned) await scoreLapse(n, act, load, units);
   return { act: act.urn, start, units, left };

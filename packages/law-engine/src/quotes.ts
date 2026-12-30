@@ -4,12 +4,8 @@ export interface Masked {
   /** Quotes whose end had to be guessed, because the act opens or closes them wrongly. */
   bad: Set<number>;
 }
-/** Mark in edited text: no sentence starts here for the edits that follow. Removed at the end. */
-export const JOIN = '\u2060';
-/** Mark text that the editors copy as printed, without adding a full stop. */
-export const OPEN_END = (s: string) => /[.;:,!?\]\s]$/.test(s) ? s : s + JOIN;
 /** Close a whole new unit as the editors do when the act leaves its full stop outside the quotes. */
-export const closed = (s: string) => /[.;:,!?\]\u2060]\s*$|[.;]\s*[)"»]\s*$/.test(s) ? s : `${s.trimEnd()}.`;
+export const closed = (s: string) => /[.;:,!?\]]\s*$|[.;]\s*[)"»]\s*$/.test(s) ? s : `${s.trimEnd()}.`;
 export const Q = (i: number) => `\u27e6${i}\u27e7`;
 export const QRE = '\u27e6(\\d+)\u27e7';
 

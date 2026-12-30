@@ -2,7 +2,7 @@ import { clauseDoubts, resultDoubts } from './checks.ts';
 import type { Edit, Op, Step } from './directives.ts';
 import { clone, elide, node, type Article, type Node } from './model.ts';
 import { ART_HEAD, ART_SPLIT, artId } from './novella.ts';
-import { closed, JOIN } from './quotes.ts';
+import { closed } from './quotes.ts';
 import { ABBR, buildTree, unitLines } from './structure.ts';
 
 export interface Applied { ok: boolean; doubts: string[] }
@@ -12,6 +12,7 @@ const squash = (s: string) => elide(s.replace(/\s+/g, ' ').trim());
  * Instructions count sentences and paragraphs as they stood before the act.
  * JOIN hides the sentence breaks of new text, so "il sesto periodo" still means the old sixth.
  */
+const JOIN = '\u2060';
 const hideBreaks = (s: string) => s.replace(/([.]["»)]*) (?=["«(]*[A-ZÈÀ\[])/g, `$1${JOIN} `);
 const tidy = (s: string) => squash(s).replace(/ ([,;.:)»])/g, '$1').replace(/([(«]) /g, '$1');
 
@@ -441,7 +442,7 @@ export function applyAll(before: Article | undefined, edits: Edit[]): ArticleRes
     const op = e.op;
     if (!op) r = fail(e.doubts[0] ?? 'istruzione non compresa');
     else if (op.t === 'insertUnit' && op.kind === 'article' || op.t === 'replaceUnit' && op.units[0]!.kind === 'article') {
-      const arts = readArticles(op.text, e.target?.annex ?? '');
+      const arts = readArticles(closed(op.text), e.target?.annex ?? '');
       const mine = arts.find(x => x.id === e.article);
       if (mine) {
         const there = cur && !/^\W*ARTICOLO (?:ABROG|SOPPR)/.test(cur.raw.join(' '));

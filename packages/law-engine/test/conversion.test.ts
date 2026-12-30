@@ -30,8 +30,8 @@ test('a conversion law names its decree-law and the decrees it drops', () => {
 test('a run-on annex keeps its place from one clause to the next', () => {
   const r = run("All'articolo 1: al comma 1, le parole: «al tramonto» sono sostituite dalle seguenti: «alle sette»; al comma 2: alla lettera a), dopo le parole: «un registro» sono inserite le seguenti: «numerato»; alla lettera b), la parola: «lampada» e' sostituita dalla seguente: «lanterna»; dopo il comma 2 e' inserito il seguente: «2-bis. Il registro e' pubblico». Dopo l'articolo 1 e' inserito il seguente: «Art. 1-bis (Moli). - 1. I moli sono puliti».");
   assert.deepEqual(r.doubts, []);
-  assert.equal(r.text('1'), "1. I fari sono accesi alle sette. 2. I guardiani tengono: a) un registro numerato; b) una lanterna. 2-bis. Il registro e' pubblico 3. Restano ferme le altre norme.");
-  assert.equal(r.text('1-bis'), '(Moli). 1. I moli sono puliti');
+  assert.equal(r.text('1'), "1. I fari sono accesi alle sette. 2. I guardiani tengono: a) un registro numerato; b) una lanterna. 2-bis. Il registro e' pubblico. 3. Restano ferme le altre norme.");
+  assert.equal(r.text('1-bis'), '(Moli) 1. I moli sono puliti.');
   assert.deepEqual(r.act.articles.map(a => a.id), ['1', '1-bis', '2', '3']);
 });
 test('the heading and a unit named after a comma are not mistaken for that comma', () => {
