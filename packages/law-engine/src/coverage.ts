@@ -32,7 +32,7 @@ export type Signal =
   /** The act amended is itself an amending act. */
   | 'carried';
 export interface Finding { signal: Signal; from: { article: string; path: string }; text: string; target?: ActRef; article?: string; why: string;
-  /** For 'carried': how the older provision touches the third act. */ inner?: Signal | 'edit' }
+  /** For 'carried': how the older provision touches the third act. */ inner?: Signal | 'edit' | 'start' }
 /** An article of an act, as named in a text. */
 export interface Ref {
   act: ActRef; article?: string; at: number; end: number;
@@ -269,7 +269,11 @@ function look(act: Act, art: Article, edits: Edit[], cites: Citations, out: Find
   }
 }
 
-const doubt = (f: Finding, i: number): Edit => ({ id: `${f.from.article}:s${i + 1}`, from: f.from, clause: f.text, target: f.target, article: f.article, path: [], doubts: [f.why] });
+const doubt = (f: Finding, i: number, edits: Edit[]): Edit => {
+  // A doubt on an article that is edited too belongs to the day of that edit.
+  const same = edits.find(e => e.op && e.article === f.article && e.target?.urn === f.target?.urn);
+  return { id: `${f.from.article}:s${i + 1}`, from: f.from, clause: f.text, target: f.target, article: f.article, path: [], ...(same?.effective ? { effective: same.effective } : {}), doubts: [f.why] };
+};
 /**
  * What an act orders and what it may order besides: the edits, then one doubt for each finding, as an edit without an operation.
  * `text`, if at hand, gives an act as in force the day before, to see where an edit has to be carried on.
@@ -280,7 +284,7 @@ export function readAll(act: Act, text?: (urn: string) => Act | undefined): Edit
     const k = JSON.stringify([f.from, f.target?.urn, f.article, f.why]);
     if (!found.has(k)) found.set(k, f);
   }
-  return [...edits, ...[...found.values()].map(doubt)];
+  return [...edits, ...[...found.values()].map((f, i) => doubt(f, i, edits))];
 }
 
 /** The labels of a place in an act, from its commas down. */
@@ -290,16 +294,27 @@ const steps = (path: string) => path.toLowerCase().split(' ').map(x => x.replace
  * `text` gives an act as in force the day before; when it has none, nothing can be told.
  */
 export function carried(edits: Edit[], text: (urn: string) => Act | undefined): Finding[] {
-  type Inner = { by: Signal | 'edit'; path: string[]; text: string; target: ActRef; article?: string };
-  const out: Finding[] = [], arts = new Map<string, { act: Act; commas: Node[] } | undefined>(), done = new Map<string, Inner[]>();
+  const out: Finding[] = [], arts = new Map<string, { act: Act; whole: Act; commas: Node[] } | undefined>(), done = new Map<string, Inner[]>();
   for (const e of edits) {
     if (!e.target?.urn || !e.article || !e.op) continue;
-    // An article, comma or letter added whole says new things of its own, and touches no older instruction.
+    const target = e.target, tell = (x: Inner) => {
+      if (!out.some(f => f.from.article === e.from.article && f.from.path === e.from.path && f.target?.urn === x.target.urn && f.article === x.article))
+        out.push({ signal: 'carried', from: e.from, text: e.clause, target: x.target, article: x.article, why: WHY.carried, inner: x.by });
+    };
+    const fresh = 'text' in e.op ? e.op.text : '';
+    // The day on which the amending act itself starts: all it orders moves with it.
+    if (STARTS.test(fresh)) { const act = text(target.urn); if (act) for (const x of whole(act)) if (x.target?.urn && (x.article || x.op?.t === 'repealAct') && x.target.urn !== target.urn) tell({ by: 'start', path: [], text: fresh, target: x.target, article: x.article }); }
+    // What is added or rewritten whole may itself give orders about a third act.
+    if (e.op.t === 'insertUnit' || e.op.t === 'replaceUnit') {
+      const raw = fresh.split('\n').map(x => x.trim()).filter(Boolean);
+      for (const x of within({ urn: target.urn, type: '', title: '', published: '', closing: '', articles: [] }, e.article, raw)) if (x.target.urn !== target.urn) tell(x);
+    }
+    // And then it touches no older instruction.
     if (e.op.t === 'insertUnit' && e.op.kind !== 'period') continue;
-    const target = e.target, k = `${target.urn}|${target.annex}|${e.article}`;
+    const k = `${target.urn}|${target.annex}|${e.article}`;
     if (!arts.has(k)) {
       const act = text(target.urn), art = act?.articles.find(a => a.id === e.article && (!target.annex || a.annex.toUpperCase().startsWith(target.annex)));
-      arts.set(k, act && art ? { act: { ...act, articles: [] }, commas: buildTree(art.raw).filter(n => n.kind === 'comma') } : undefined);
+      arts.set(k, act && art ? { act: { ...act, articles: [] }, whole: act, commas: buildTree(art.raw).filter(n => n.kind === 'comma') } : undefined);
     }
     const held = arts.get(k); if (!held) continue;
     const units = e.op.t === 'repealUnit' || e.op.t === 'replaceUnit' ? e.op.units.filter(u => u.kind !== 'article') : [];
@@ -311,24 +326,34 @@ export function carried(edits: Edit[], text: (urn: string) => Act | undefined): 
         const id = `${k}|${held.commas.indexOf(c)}`;
         let inner = done.get(id);
         if (!inner) {
-          const raw = lines(c), one: Act = { ...held.act, articles: [{ annex: '', id: e.article, label: '', nodes: [], raw, notes: [] }] };
-          const its = readEdits({ ...one, articles: one.articles.map(a => ({ ...a, nodes: buildTree(raw) })) });
-          inner = [...its.map(x => ({ by: 'edit' as const, path: x.from.path, text: x.clause, target: x.target, article: x.article })), ...secondLook(one, its).map(x => ({ by: x.signal, path: x.from.path, text: x.text, target: x.target, article: x.article }))]
-            // Amounts and quotas move all the time without touching the act they come from.
-            .filter(x => /^(?:edit|term|scope|derogation)$/.test(x.by) && x.article && x.target?.urn && x.target.urn !== target.urn).map(x => ({ ...x, path: steps(x.path), target: x.target! }));
+          const raw = lines(c);
+          inner = within(held.act, e.article, raw).filter(x => x.target.urn !== target.urn);
+          // The day on which the amending act itself starts: all it orders moves with it.
+          if (STARTS.test(raw.join(' '))) inner = [...inner, ...whole(held.whole).filter(x => x.target?.urn && (x.article || x.op?.t === 'repealAct') && x.target.urn !== target.urn)
+            .map(x => ({ by: 'start' as const, path: [], text: raw.join(' '), target: x.target!, article: x.article }))];
           done.set(id, inner);
         }
         const below = labels.slice(first === undefined ? 0 : 1).map(s => s.num);
         for (const x of inner) {
           if (!below.every((n, i) => n.startsWith('#') || x.path[i + 1] === undefined || x.path[i + 1] === n)) continue;
           if (words && !bare(x.text).includes(bare(words))) continue;
-          if (!out.some(f => f.from.article === e.from.article && f.from.path === e.from.path && f.target?.urn === x.target.urn && f.article === x.article))
-            out.push({ signal: 'carried', from: e.from, text: e.clause, target: x.target, article: x.article, why: WHY.carried, inner: x.by });
+          tell(x);
         }
       }
     }
   }
   return out;
 }
+type Inner = { by: Signal | 'edit' | 'start'; path: string[]; text: string; target: ActRef; article?: string };
+/** What a few lines of an article order about other acts. */
+function within(act: Act, id: string, raw: string[]): Inner[] {
+  const one: Act = { ...act, articles: [{ annex: '', id, label: '', nodes: buildTree(raw), raw, notes: [] }] }, its = readEdits(one);
+  return [...its.map(x => ({ by: 'edit' as const, path: x.from.path, text: x.clause, target: x.target, article: x.article })), ...secondLook(one, its).map(x => ({ by: x.signal, path: x.from.path, text: x.text, target: x.target, article: x.article }))]
+    // Amounts and quotas move all the time without touching the act they come from.
+    .filter(x => /^(?:edit|term|scope|derogation)$/.test(x.by) && x.article && x.target?.urn).map(x => ({ ...x, path: steps(x.path), target: x.target! }));
+}
+const STARTS = /(?<![\p{L}])(?:(?:il|del|dal) presente decreto|(?:la|della|dalla) presente legge)(?![^.;]{0,20} di cui)[^.;]{0,120}(?<![\p{L}])(?:entra(?:no)? in vigore|si applica(?:no)?|ha(?:nno)? effetto|acquista(?:no)? efficacia)(?![\p{L}])[^.;]{0,80}(?:\d{4}|giorn|mes[ei]|ann[oi])/iu;
+const read = new WeakMap<Act, Edit[]>();
+const whole = (act: Act): Edit[] => { let r = read.get(act); if (!r) read.set(act, r = readEdits(act)); return r; };
 const bare = (s: string) => s.replace(/[\s«»“”"‹›]/g, '');
 const lines = (n: Node): string[] => [`${n.label} ${n.text}`.trim(), ...n.kids.flatMap(lines), ...(n.tail ? [n.tail] : [])];

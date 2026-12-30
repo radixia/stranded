@@ -2,7 +2,8 @@ import { officialEdits, parseAkn } from './akn.ts';
 import { applyAll } from './apply.ts';
 import { canon, firstDiff, type Diff } from './compare.ts';
 import { addDays, entryIntoForce, type Start } from './dates.ts';
-import { readEdits, type Edit } from './directives.ts';
+import { carried, readAll } from './coverage.ts';
+import type { Edit } from './directives.ts';
 import { MissingError, NotCachedError, type ActKey, type Normattiva } from './fetcher.ts';
 import type { Act, Article } from './model.ts';
 
@@ -49,7 +50,7 @@ export function plan(xml: string, published: string): Plan {
     if (seen.has(k)) continue; seen.add(k);
     at(o.toUrn, o.toAnnex, o.toArticle).ordered += count(o.note);
   }
-  const edits = readEdits(act);
+  const edits = readAll(act);
   for (const e of edits) if (e.op?.t === 'repealAct' || e.everywhere)
     for (const g of [...groups.values()]) if (g.urn === e.target?.urn) g.edits.push({ ...e, article: g.id });
   for (const e of edits) if (e.target && e.article) {
@@ -83,6 +84,15 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     }
     return cache.get(k)!;
   };
+  const published = new Map<string, Act | undefined>();
+  const first = async (urn: string) => {
+    if (!published.has(urn)) {
+      let v: Act | undefined;
+      try { v = parseAkn(await n.original(await n.resolve(urn))); } catch (e) { if (!(e instanceof MissingError || e instanceof NotCachedError)) throw e; }
+      published.set(urn, v);
+    }
+    return published.get(urn);
+  };
   groups.sort((a, b) => a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0);
   for (const g of groups) {
     const u: Unit = { act: act.urn, target: g.urn, annex: g.annex, article: g.id, date: g.last,
@@ -90,6 +100,9 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     units.push(u);
     if (g.last > n.cutoff) { u.status = 'unscorable'; u.reasons = ['in vigore dopo la data limite']; continue; }
     const before = await load(g.urn, addDays(g.first, -1)), after = await load(g.urn, g.last);
+    // An amending act not yet in force has no text for the day before: what it orders is read as published.
+    const amended = typeof before === 'object' ? before : g.edits.length && before === 'missing' ? await first(g.urn) : undefined;
+    for (const f of carried(g.edits, () => amended)) if (f.target && !doubted.has(f.target.urn)) doubted.set(f.target.urn, f.why);
     if (before === 'later' || after === 'later') { u.status = 'unscorable'; u.reasons = ['non ancora scaricato']; continue; }
     if (after === 'missing') { u.status = 'unscorable'; u.reasons = ['testo ufficiale non disponibile']; continue; }
     if (!g.edits.length) {
@@ -107,6 +120,8 @@ export async function scoreAct(n: Normattiva, key: ActKey): Promise<ActScore> {
     else if (mine && mine === off) u.status = 'exact';
     else { u.status = u.flagged ? 'wrong-flagged' : 'wrong-silent'; u.diff = firstDiff(mine, off); }
   }
+  // An edit may have to be carried into an act whose units were already looked at.
+  for (const u of units) if (u.status === 'missed' && !u.flagged && doubted.has(u.target)) { u.flagged = true; u.reasons = [doubted.get(u.target)!]; }
   return { act: act.urn, start, units };
 }
 
