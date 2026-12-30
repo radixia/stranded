@@ -12,18 +12,23 @@ export const g = (cwd: string, ...args: string[]) =>
   git(cwd, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args)
 const lines = (text: string) => text.split('\0').filter(Boolean)
 
+// Runs `size` actions at once. The lowest rank that waits goes next, and equal ranks go in turn.
 export class Limit {
   private used = 0
-  private readonly waiting: (() => void)[] = []
+  private readonly waiting: { rank: number; go: () => void }[] = []
   constructor(private readonly size: number) {}
-  async run<T>(action: () => Promise<T>, first = false) {
-    if (this.used >= this.size) await new Promise<void>((r) => this.waiting[first ? 'unshift' : 'push'](r))
+  async run<T>(action: () => Promise<T>, rank = 1) {
+    if (this.used >= this.size)
+      await new Promise<void>((go) => {
+        const after = this.waiting.findIndex((other) => other.rank > rank)
+        this.waiting.splice(after < 0 ? this.waiting.length : after, 0, { rank, go })
+      })
     else this.used++
     try {
       return await action()
     } finally {
       const next = this.waiting.shift()
-      if (next) next()
+      if (next) next.go()
       else this.used--
     }
   }

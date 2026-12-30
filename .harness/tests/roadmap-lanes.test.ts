@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { git, head } from '../src/git.js'
 import { discard, temp } from '../src/process.js'
 import { render } from '../src/roadmap/cli.js'
+import { Limit } from '../src/roadmap/checkout.js'
 import { Engine, Halt, type Deps, type Worker } from '../src/roadmap/engine.js'
 import { Journal, readJournal } from '../src/roadmap/journal.js'
 import { demoFeatures, simulatedWorker } from '../src/roadmap/simulate.js'
@@ -389,4 +390,32 @@ test('the report shows queue time, idle agents, the longest chain and the cost p
   ]))
   assert.equal(unknown.costPerLandedUsd, null)
   assert.match(render(unknown), /Cost per landed feature unknown/)
+})
+
+// Many features start at once, and each needs its setup first.
+test('checks of finished work go before the setup of features that have not started', () => product(async (s) => {
+  const ids = Array.from({ length: 12 }, (_, i) => 'f' + i)
+  s.settings.checks = 1
+  s.config.setup = [['node', '-e', 'setTimeout(() => {}, 100)']]
+  let begun = 0
+  let before = -1
+  const normal = simulatedWorker({ poor: 0 })
+  const engine = await start(s, ids.map((id) => one(id)), {
+    worker: async (role, ...rest) => {
+      if (role === 'developer') begun++
+      return normal(role, ...rest)
+    },
+    watch: (event) => void (event.type === 'feature.queued' && before < 0 && (before = begun)),
+  })
+  const r = await engine.run()
+  assert.equal(r.landed, 12, r.detail)
+  assert.ok(before <= 4, before + ' features had started before the first one was ready to land')
+}))
+
+test('a limit serves the lowest rank first, and equal ranks in turn', async () => {
+  const limit = new Limit(1)
+  const order: string[] = []
+  const job = (name: string, rank?: number) => limit.run(async () => void order.push(name), rank)
+  await Promise.all([job('running'), job('c1', 2), job('b1'), job('a1', 0), job('c2', 2), job('a2', 0), job('b2')])
+  assert.deepEqual(order, ['running', 'a1', 'a2', 'b1', 'b2', 'c1', 'c2'])
 })

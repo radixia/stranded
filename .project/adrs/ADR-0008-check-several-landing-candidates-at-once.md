@@ -57,7 +57,8 @@ Measured with simulated agents, a combined check that sleeps for 5 seconds, 48 f
 
 One run each with 200 features and 5% failing took 255 s with one lane and 137 s with four. It ran 44 and 61 combined checks. Of the 61, 25 were discarded.
 
-- Two lanes helped in every case. At 15% failing, four lanes were no faster than two and ran half as many checks again.
+- A check that does real work showed no measurable gain. Three months of Hono with a scripted developer, its real setup, build and test suite, and 4 processors took 15.8 and 15.1 minutes with one lane, 14.7 and 15.4 with two. In that version, checks of finished work also waited behind the setup of features that had not started. That is corrected, and the comparison has not been repeated.
+- In the simulation, two lanes helped in every case. At 15% failing, four lanes were no faster than two and ran half as many checks again.
 - Lanes do not help when the queue is mostly empty, when features wait for each other in a chain, or when checks already use the whole machine. A check that sleeps hides that last case.
 - Candidates form as features finish, so more lanes can mean smaller batches and more paid reviews. At 15% there were 8, 9 and 10 landing reviews.
 - A discarded check finishes its current command before it stops, and keeps its lane until then.
