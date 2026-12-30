@@ -273,6 +273,7 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `developer` | `gates.backend.commands` | Checks on each feature before it can land. |
 | `landing` | `gates.verifier.commands` | Checks on every combined commit. |
 | `testCheck` | required | Runs the test files that separate agents write, with `{files}` where their paths go: `[node, --test, '{files}']` or `[npx, vitest, run, '{files}']`. With `false`, every developer writes the tests of their own feature. |
+| `browser` | none | For a product with web pages. See [Pages](#pages) below. |
 | `additive` | none | Files that features only add lines to, as `.gitattributes` patterns. Git keeps the lines of both sides instead of reporting a conflict. The combined commit is still checked. |
 | `protect` | see below | Files that no feature may change, as globs from the repository root. |
 
@@ -291,8 +292,10 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `tests` | Only for roles that write tests: which of those files `check` can run. Without it, all of them |
 | `check` | Only for roles that write tests: the command for its files, if not `testCheck` |
 | `sealed` | Only for roles that write tests: `true` keeps its tests from the developers |
+| `browser` | Only for roles with `sealed`: `true` runs its tests against the running product |
+| `screens` | Only for roles that review: `true` makes it compare pictures of the pages with their mockups |
 
-Stranded comes with `architect`, `developer`, `reviewer`, three roles that write tests and three optional roles that are off: `product-owner`, `functional-analyst` and `ux-designer`. To change one, put a file with the same name in the `roles` folder next to your `harness.yaml`. A new name adds a role.
+Stranded comes with `architect`, `developer`, `reviewer`, four roles that write tests and three optional roles that are off: `product-owner`, `functional-analyst` and `ux-designer`. To change one, put a file with the same name in the `roles` folder next to your `harness.yaml`. A new name adds a role.
 
 Advisers speak before the architect writes a specification. When several roles review, all must accept, both for a single feature and for a landing, so each one adds paid calls. The controller enforces the steps, read-only access and `writes`, whatever the instructions say. Apart from tests, roles cannot yet limit what an agent can read, nor which tools it has. A run records the hash of each file it used. The single `stranded run` does not use these files.
 
@@ -310,7 +313,41 @@ Developers never see acceptance tests. Until every feature has landed, these are
 
 Three limits. The code of a feature runs in the same checkout as the hidden tests that check it, so code written to read and print them in disguise is left to the reviewer to find. On macOS, folder names stay visible, but not what is in them. Another program that you start outside Stranded is not restricted.
 
-These roles add paid calls: at least three for each feature, and two for each new version of its code. They use the reviewer's route unless you set others. There are no browser tests yet.
+These roles add paid calls: at least three for each feature, and two for each new version of its code. They use the reviewer's route unless you set others.
+
+<a id="pages"></a>**Pages.** For a product with web pages, say in the `roadmap` section how to build and start it, and install `@playwright/test` in the project:
+
+```yaml
+  browser:
+    build: [npx, next, build]
+    start: [npx, next, start, -p, '{port}']   # the port is also in PORT
+    # check: [npx, playwright, test, '{files}'] is the default. The address is in BASE_URL.
+    mockups: design/mockups
+    tokens: design/tokens.css
+```
+
+Stranded then builds and starts the product for each feature and each landing, in the sandbox, and does three things:
+
+1. It runs browser tests. A fourth agent, `browser-tester`, writes them in `tests/browser/` from the specification and the mockups. Like acceptance tests, they stay hidden from developers. Leave this folder out of the project's own test command, because these tests need the running product.
+2. It compares pages with their approved mockups: elements by role and name, texts, the HTTP status, errors in the page, sideways scrolling, and colours. A colour must be in `tokens` or in the mockup.
+3. It shows pictures of page and mockup to the reviewers with `screens: true`, or else to the `reviewer`, who judge layout, spacing and emphasis. The same pair is not shown again once it was accepted. If a reviewer cannot tell whether a difference was intended, the feature lands, the report names the pictures, and `--merge` leaves `main` alone for you to decide.
+
+A mockup is a self-contained HTML page. A YAML file next to it says which page it shows:
+
+```yaml
+page: /orders
+features: [orders]                 # compared once these features are there
+sizes: [[1280, 800], [375, 812]]   # the default
+states:
+  - { name: list, mockup: orders.html }
+  - name: error
+    mockup: orders-error.html
+    respond: { '**/api/orders': { status: 500 } }
+```
+
+Mark example content in a mockup with `data-sample`, so that the real content may differ. `respond` answers requests that the page makes in the browser. A state that depends on the server alone needs an address of its own, in `page`. A mockup can also be a PNG file, but then only the reviewers compare it. No feature may change the mockups or the tokens. The starting commit must match the mockups whose features it already has.
+
+The check does not measure fonts, sizes and spacing. Reviewers see the first 4,000 pixels of a page. To see it work on a small Next.js shop, with scripted agents, run `npx --prefix .harness playwright-core install chromium` and `npm --prefix .harness run practice` in a clone of Stranded.
 
 **Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude in headless mode reports its cost. Strands and AgentCore report tokens, so they need a `price`. Codex, Antigravity and Herdr report neither. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of every role, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. To test your estimate, a route starts with two calls at once and gets four more for each finished call. Where a runner reports no cost, and no tokens that a `price` turns into one, nothing is learned from that: for such a route the limit counts calls times your estimate and nothing more. The report says how much of the cost is only estimated. A call that ends without saying what it cost is counted at its reservation. Without `maxCost`, the limit is not a guarantee. Calls already running can cross it, by the sum of what each costs above its reservation: ten calls that reserved $1 and cost $3 can end $20 above the limit.
 

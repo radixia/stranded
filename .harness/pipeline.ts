@@ -16,8 +16,8 @@ import type { Worker } from './src/roadmap/engine.js'
 export { pipeline, verdict } from './src/pipeline.js'
 
 const templates = () => (existsSync(join(dir, 'records')) ? join(dir, 'records') : join(dir, '../.project/templates'))
-const worker = (config: Config, { roles }: Settings): Worker => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features, hide) =>
-  runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: ['develop', 'test'].includes(roles[role].steps[0]), instructions: roles[role].instructions, maxCost, price, hide }, cwd, prompt)
+const worker = (config: Config, { roles }: Settings): Worker => (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, features, hide, images) =>
+  runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: ['develop', 'test'].includes(roles[role].steps[0]), instructions: roles[role].instructions, maxCost, price, hide, images }, cwd, prompt)
 
 async function plan(args: string[]) {
   // An agent can pipe answers. Only a person sits at a terminal.

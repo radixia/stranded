@@ -80,12 +80,13 @@ roadmap:
   testCheck: [node, --test, '{files}'] # runs the tests that separate agents write, or false
   # developer: [[npm, test]]
   # landing: [[npm, test]]
+  # browser: { build: [npx, next, build], start: [npx, next, start, -p, '{port}'], mockups: design/mockups, tokens: design/tokens.css }
   # additive: [CHANGELOG.md]
 ```
 
 Who each agent is comes from the files in `roles/`: instructions, steps, models and number of agents. A file of the same name in a `roles` folder next to your settings replaces the one that comes with Stranded, and a new name adds a role. Product owner, functional analyst and UX designer are included but turned off.
 
-The tests of a feature come from three other agents, not from its developer. The acceptance tests stay hidden from developers until the roadmap has landed. Set `testCheck` to the command that runs a test file in your project, or to `false` to let developers write their own tests. The folders are `tests/unit`, `tests/integration` and `tests/acceptance`, and the files in `roles/` can change them.
+The tests of a feature come from three other agents, not from its developer. The acceptance tests stay hidden from developers until the roadmap has landed. Set `testCheck` to the command that runs a test file in your project, or to `false` to let developers write their own tests. The folders are `tests/unit`, `tests/integration` and `tests/acceptance`, and the files in `roles/` can change them. With `browser`, a fourth agent writes browser tests in `tests/browser`, and pages are compared with their mockups.
 
 `protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs, ADRs, guardrails and roadmap files, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 

@@ -1,0 +1,4 @@
+{ "name": "practice-shop", "private": true, "type": "module",
+  "scripts": { "build": "next build", "start": "next start", "test": "node --test test/*.test.mjs" },
+  "dependencies": { "next": "16.5.3", "react": "19.2.7", "react-dom": "19.2.7" },
+  "devDependencies": { "@playwright/test": "1.63.0" } }

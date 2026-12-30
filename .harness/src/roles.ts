@@ -16,6 +16,10 @@ export type RoleFile<R> = {
   writes?: string[]; tests?: string[]; check?: string[]
   // It writes from the specification without seeing the feature's code, and developers never see its tests.
   sealed?: boolean
+  // Its tests run against the built product. It only takes part if the settings say how to start that.
+  browser?: boolean
+  // It also compares pictures of the pages with their mockups. Without such a role, the reviewer does.
+  screens?: boolean
 }
 // The command that runs some test files, with {files} where their paths go.
 export const testCommand = z.array(z.string().min(1)).min(2)
@@ -32,6 +36,8 @@ export function readRole<S extends z.ZodType>(id: string, text: string, route: S
     tests: z.array(z.string().min(1)).min(1).optional(),
     check: testCommand.optional(),
     sealed: z.boolean().optional(),
+    browser: z.boolean().optional(),
+    screens: z.boolean().optional(),
     routes: z.array(route).min(1).optional(),
   })
   try {
@@ -46,11 +52,13 @@ export function readRole<S extends z.ZodType>(id: string, text: string, route: S
       if (!fields.enabled) throw Error('this role cannot be turned off')
     } else if (fields.steps.includes('test') ? fields.steps.length > 1 : fields.steps.some((step) => step !== 'advise' && step !== 'review'))
       throw Error('an added role can only advise and review, or only write tests')
+    if (fields.screens && !fields.steps.includes('review')) throw Error('screens is for roles that review')
     if (fields.steps[0] === 'test') {
       if (!fields.writes) throw Error('say with writes where its tests go')
+      if (fields.browser && (!fields.sealed || fields.check)) throw Error('a role with browser needs sealed: true, and its check is in the browser settings')
     } else {
       if (fields.writes && id !== 'developer') throw Error('only the developer writes files, and roles that write tests')
-      if (fields.tests || fields.check || fields.sealed) throw Error('tests, check and sealed are for roles that write tests')
+      if (fields.tests || fields.check || fields.sealed || fields.browser) throw Error('tests, check, sealed and browser are for roles that write tests')
     }
     return { id, ...fields, routes: fields.routes as z.infer<S>[] | undefined, instructions, sha: sha256(text) }
   } catch (error) {

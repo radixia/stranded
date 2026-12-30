@@ -124,7 +124,7 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 - [x] Build `stranded plan`: from a brief, a PRD, ADRs or a list of features to an approved roadmap file, with guardrails. Tested with scripted agents only.
 - [ ] Plan one practice product with real models and check a sample of the ADRs that the guardrails accepted.
 - [x] Write tests with separate agents. Developers cannot read the acceptance tests, and a test that passes without the feature goes back. Tested with scripted agents only.
-- [ ] Test features with an interface in a browser and compare them with their mockups, first with Next.js.
+- [x] Test features with an interface in a browser and compare them with their mockups, first with Next.js. Tested with scripted agents only.
 - [ ] Finish one roadmap with local workers and again with AgentCore workers, changing only the settings file.
 - [ ] Deploy the worker to a separate AWS account with a budget alarm. Run one step, then ten.
 - [ ] Agree on a budget, then run a small roadmap with paid models on a practice repository. Record time, cost and results.

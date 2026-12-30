@@ -1,0 +1,4 @@
+:root { --ink: #1b1f3b; --paper: #ffffff; --accent: #0b6e4f; --alert: #b3261e }
+* { box-sizing: border-box }
+body { margin: 0; font: 16px/1.5 sans-serif; color: var(--ink); background: var(--paper) }
+main { max-width: 640px; margin: 0 auto; padding: 24px }

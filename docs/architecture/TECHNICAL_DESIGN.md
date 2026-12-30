@@ -215,6 +215,14 @@ Tests of a `sealed` role must not reach the developers. Git objects are shared b
 
 `test` in the engine runs the hidden tests of every feature that a commit contains, after its other checks, so they also guard landings. The failure that goes to the developer has no line that contains a line of a hidden test. The author gets the full text. The last commit of a complete roadmap adds the files, through the same checks and compare-and-swap as a landing.
 
+### Pages in a browser
+
+[browser.mjs](../../.harness/tools/browser.mjs) runs as one sandboxed command. It builds the product, starts it on a free port, runs the browser tests with the project's own Playwright, and compares pages with their mockups in the same browser. `testApart` in the engine calls it once for each commit, with the hidden browser tests of the features in that commit and the mockups whose features are all there. [mockups.ts](../../.harness/src/roadmap/mockups.ts) reads the mockups from the starting commit of the run, and `protect` covers their folder and the tokens.
+
+The comparison takes elements by role and name from the accessibility tree, and colours from the computed styles. It reports to the developer in full, because mockups are no secret. A failed browser test is reported like any hidden test.
+
+Pictures go to `.harness/.runs/<run>/screens/<commit>`. The controller copies only regular PNG files there, because the product ran in the folder they come from. `screens.reviewed` records the hash of each pair that a reviewer accepted, so an unchanged page costs no second call. It also records what a reviewer left to the owner, which stops the merge into `main`. Pictures reach `strands` and `agentcore` as image blocks, Codex through `--image`, and other command line agents as files in the step's scratch folder.
+
 [plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
 
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.

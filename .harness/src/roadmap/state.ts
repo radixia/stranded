@@ -28,6 +28,8 @@ export type Event =
   | { type: 'tests.sealed'; feature: string; role: string; check: string[]; files: Record<string, string> }
   // This commit has the tests that other agents wrote for it, with the number of test files of each role.
   | { type: 'tests.written'; feature: string; revision: string; files: Record<string, number> }
+  // Pairs of page and mockup, by the hash of both pictures, that a reviewer accepted or left to the owner.
+  | { type: 'screens.reviewed'; commit: string; pairs: string[]; unclear?: string; names?: string[] }
   | { type: 'work.failed'; feature: string; kind: Kind; route: string; detail: string; patch?: string }
   | { type: 'feature.queued'; feature: string; revision: string; base: string; route: string }
   // One run of setup and the landing checks on one commit. Without a command, everything passed.
@@ -94,6 +96,8 @@ export type State = {
   tip: string
   baseChecked: boolean
   features: Map<string, FeatureState>
+  screens: Set<string>
+  unclear: { commit: string; text: string; names: string[] }[]
   queue: string[]
   prepared?: { candidate: string; onto: string; features: string[] }
   steps: number
@@ -181,6 +185,7 @@ export function apply(state: State, event: Recorded) {
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
         passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0,
         capacity: { agents: event.agents, developers: event.developers, openFeatures: event.openFeatures },
+        screens: new Set(), unclear: [],
         features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0, queuedMs: 0 }])),
       })
       break
@@ -251,6 +256,10 @@ export function apply(state: State, event: Recorded) {
       break
     case 'work.resolving':
       feature(event.feature).resolving = event.files
+      break
+    case 'screens.reviewed':
+      for (const sha of event.pairs) state.screens.add(sha)
+      if (event.unclear) state.unclear.push({ commit: event.commit, text: event.unclear, names: event.names ?? [] })
       break
     case 'tests.sealed': {
       const f = feature(event.feature)
@@ -440,6 +449,7 @@ export function summary(state: State) {
     records: state.records,
     // Test files of landed features that agents other than their developers wrote.
     testFiles: tests,
+    unclearScreens: state.unclear,
     landings: state.landings,
     splits: state.splits,
     returns: state.returns,

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { stringify } from 'yaml'
 import { applyPatch, pack, unpack } from '../src/agentcore/checkout.js'
@@ -128,6 +128,21 @@ test('a writable step brings back edits, usage and nothing else', () =>
     assert.equal(await ping(worker.endpoint), 'Healthy')
     assert.ok(!worker.log().includes('changed') && !worker.log().includes('README'), 'the log names no content')
   }, { '.gitignore': '*.log\n' }))
+
+test('pictures reach the agent in order', () =>
+  checkout(async (cwd) => {
+    const folder = temp()
+    try {
+      const images = ['one', 'two'].map((name) => join(folder, name + '.png'))
+      for (const path of images) writeFileSync(path, 'picture ' + basename(path, '.png'))
+      const { output } = await runStep(
+        { ...base, agentcore: { ...settings, endpoint: worker.endpoint } }, { label: 'review', spec, writable: false, images }, cwd, scripted([]),
+      )
+      assert.equal(output, 'picture one,picture two')
+    } finally {
+      discard(folder)
+    }
+  }))
 
 test('a read-only step cannot write', () =>
   checkout(async (cwd) => {

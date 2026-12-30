@@ -2,8 +2,8 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { APIConnectionError as AnthropicConnectionError } from '@anthropic-ai/sdk'
 import {
-  AfterModelCallEvent, Agent, BeforeModelCallEvent, ContextWindowOverflowError, MaxTokensError, ModelNetworkError, ModelRetryStrategy,
-  ModelThrottledError, tool, type Model,
+  AfterModelCallEvent, Agent, ImageBlock, BeforeModelCallEvent, ContextWindowOverflowError, MaxTokensError, ModelNetworkError, ModelRetryStrategy,
+  ModelThrottledError, TextBlock, tool, type Model,
 } from '@strands-agents/sdk'
 import { AnthropicModel } from '@strands-agents/sdk/models/anthropic'
 import { OpenAIModel } from '@strands-agents/sdk/models/openai'
@@ -157,13 +157,15 @@ type Options = {
   cap?: { maxCost: number; price: { input: number; output: number } }
   // Who the agent is. The rules every agent follows stay in front.
   instructions?: string
+  // PNG files that belong to the prompt.
+  images?: Uint8Array[]
 }
 export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: boolean, options: Options = {}) =>
   interruptible((interrupt) => work(spec, cwd, prompt, writable, options, interrupt))
 
 async function work(
   spec: Spec, cwd: string, prompt: string, writable: boolean,
-  { model, region, execute, signal, cap, instructions }: Options, interrupt: AbortSignal,
+  { model, region, execute, signal, cap, instructions, images = [] }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
   const agent = new Agent({
@@ -198,7 +200,7 @@ async function work(
   try {
     // The process is about to end: do not wait for a tool or a provider that ignores the signal.
     const interrupted = new Promise<never>((_, reject) => interrupt.addEventListener('abort', () => reject(interrupt.reason)))
-    const response = await Promise.race([interrupted, agent.invoke(prompt, {
+    const response = await Promise.race([interrupted, agent.invoke(images.length ? [...images.map((bytes) => new ImageBlock({ format: 'png', source: { bytes } })), new TextBlock(prompt)] : prompt, {
       limits: { turns: 60 },
       cancelSignal: AbortSignal.any([time.signal, interrupt, ...(signal ? [signal] : [])]),
     })])

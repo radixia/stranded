@@ -49,6 +49,8 @@ const route = spec.extend({
 })
 export type Route = z.infer<typeof route> & { name: string }
 const places = z.number().int().min(1).max(1000)
+const testArgv = z.array(z.string().min(1)).min(1)
+const folder = z.string().regex(/^(?!\/)(?!(?:.*\/)?\.\.?(?:\/|$)).*[^/]$/, 'give a path inside the project')
 export const roadmap = z.strictObject({
   // One number is shared by every role. With one for each role, none can take the places of another.
   agents: z.union([places, z.record(z.string(), places)]).default(4),
@@ -69,6 +71,17 @@ export const roadmap = z.strictObject({
   // Runs the test files that separate agents write. With false, every developer writes the tests of their own feature.
   testCheck: z.union([z.literal(false), testCommand]).optional(),
   landing: commands.min(1).optional(),
+  // For a product with web pages. Each combined commit is built and started, and looked at in a browser.
+  browser: z.strictObject({
+    build: testArgv.optional(),
+    // With {port} where the port goes. It is also in the variable PORT.
+    start: testArgv,
+    // Runs browser test files, with {files} where their paths go. The address is in BASE_URL.
+    check: testCommand.default(['npx', 'playwright', 'test', '{files}']),
+    // A folder with mockups, and a file with the colours of the design system.
+    mockups: folder.optional(),
+    tokens: folder.optional(),
+  }).optional(),
   // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
   // Git keeps the lines of both sides there, and the combined commit is checked like any other.
   additive: z.array(z.string().regex(/^[^\s#!"][^\s"]*$/)).default([]),
@@ -241,8 +254,9 @@ export function roadmapSettings(config: Config) {
   const settings = config.roadmap ?? roadmap.parse({})
   const found = loadRoles(config.roleFolders, route)
   const { testCheck } = settings
-  const roles = Object.fromEntries(Object.entries(found).filter(([, r]) => testCheck !== false || r.steps[0] !== 'test')
-    .map(([id, r]) => [id, r.steps[0] === 'test' ? { ...r, check: r.check ?? (testCheck || undefined) } : r])) as typeof found
+  const { browser } = settings
+  const roles = Object.fromEntries(Object.entries(found).filter(([, r]) => r.steps[0] !== 'test' || (testCheck !== false && (!r.browser || browser)))
+    .map(([id, r]) => [id, r.steps[0] === 'test' ? { ...r, check: r.check ?? (r.browser ? browser!.check : testCheck || undefined) } : r])) as typeof found
   for (const id of Object.keys(settings.routes)) if (!roles[id]) throw Error('routes: ' + id + ' is not a role that is turned on')
   // The settings file decides, then the role's own file, then the role that usually takes this step.
   const routes = (role: string, fallback: Role): Route[] => {
@@ -263,6 +277,8 @@ export function roadmapSettings(config: Config) {
   }
   const checked = {
     ...settings,
+    // Approved like a specification.
+    protect: [...settings.protect, ...(browser?.mockups ? [browser.mockups + '/**'] : []), ...(browser?.tokens ? [browser.tokens] : [])],
     roles,
     routes: {
       architect: routes('architect', 'architect'),
