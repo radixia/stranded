@@ -22,6 +22,10 @@ const AFTER_CLOSE = /^\s*(?:[;.,]?\s*(?:\n|$)|(?:,? ?(?:e'|è|sono) (?:sostituit
  * never closed, ends where the instruction plainly goes on, and is reported in `bad`.
  */
 export function mask(src: string): Masked {
+  // "le parole: »testo»": the opening mark printed the wrong way round.
+  src = src.replace(/(?<=\b(?:parol[ae]|seguent[ei]|periodo):? )»(?=[^\s»;.,][^«»]*»)/g, '«')
+    // Guillemets made of two single marks, "‹‹testo››" or "<<testo>>".
+    .replace(/‹\u200b?‹|<<(?=\S)/g, '«').replace(/›\u200b?›|(?<=\S)>>/g, '»');
   const quotes: string[] = [], bad = new Set<number>();
   let text = '', i = 0, ended = -1, printed = 0;
   const take = (from: number, to: number, ok: boolean) => {
@@ -46,7 +50,7 @@ export function mask(src: string): Masked {
     }
     if (c !== '«' && c !== '“' && c !== '"' || c === '"' && /[^\s(:'«]/.test(src[i - 1] ?? ' ') && /[\s;,.]/.test(src[i + 1] ?? ' ')) { text += c; i++; continue; }
     let e = end(src, i);
-    if (e.at < 0) { const lax = end(src, i, true); if (lax.at >= 0 && !NEXT_ORDER.test(src.slice(i, lax.at))) e = lax; }
+    if (e.at < 0) { const lax = end(src, i, true); if (lax.at >= 0 && !NEXT_ORDER.test(src.slice(i, lax.at + 40))) e = lax; }
     if (e.at >= 0) { take(i + 1, e.at, e.ok); i = ended = e.at + 1; continue; }
     const rest = src.slice(i + 1), m = NEXT_ORDER.exec(rest);
     const near = NEXT_ITEM.exec(rest.slice(0, m?.index)), stop = i + 1 + (near ? near.index : m ? m.index : rest.length);

@@ -49,6 +49,8 @@ export const node = (kind: Kind, num: string, label: string, text = '', kids: No
 export const LATIN = '(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|duodecies|terdecies|quaterdecies|quinquiesdecies|quindecies|sexiesdecies|sexdecies|septiesdecies|septdecies|octiesdecies|octodecies|noviesdecies|novodecies|vicies|semel|unvicies|duovicies|tervicies|quatervicies|quinquiesvicies|sexiesvicies|septiesvicies|octiesvicies|noviesvicies|tricies|\\w+(?:decies|vicies|tricies))(?![a-z])';
 /** Letters after "zz": "aaa", "rrr". */
 export const TRIPLE = [...'abcdefghijklmnopqrstuvwxyz'].map(c => c.repeat(3)).join('|');
+/** The letters of a list: "a", "bb", "ccc". */
+export const LETTERS = `[a-z]{1,2}|${TRIPLE}`;
 /** "5", "25-octies.1", "1-bis" */
 export const NUM = `\\d+(?:[ -](?:${LATIN})(?:\\d(?!\\d))?)?(?:\\.\\d+)*(?:-(?:${LATIN}))?`;
 

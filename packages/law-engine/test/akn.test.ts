@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseAkn } from '../src/akn.ts';
+import { readEdits } from '../src/directives.ts';
+import type { Node } from '../src/model.ts';
+import { mask } from '../src/quotes.ts';
+import { buildTree } from '../src/structure.ts';
+import { amend, article } from './amend.ts';
+
+// All texts are invented. A tree is written "1(a b) 2": numbers with what they hold.
+const shape = (ns: Node[]): string => ns.filter(n => n.kind !== 'rubric').map(n => n.num + (n.kids.length ? `(${shape(n.kids)})` : '')).join(' ');
+const read = (body: string, head = 'Registro', num = 'Art. 1.') => parseAkn(`<akomaNtoso><act><body><article eId="art_1"><num>${num}</num><heading>${head}</heading><paragraph><content><p>${body}</p></content></paragraph></article></body></act></akomaNtoso>`).articles[0]!;
+const tree = (body: string, head?: string) => shape(read(body, head).nodes);
+const ON = "All'articolo 5 della legge 1 marzo 2010, n. 99,";
+
+test('commas whose label is misprinted', () => {
+  assert.equal(tree('1. Uno. \n ((2)). Due. \n 3. Tre.'), '1 2 3');
+  assert.equal(tree('1. Uno. \n 2 Due. \n 3. Tre.'), '1 2 3');
+  assert.equal(tree('1. Uno. \n 2. gli elenchi restano. \n 3. Tre.'), '1 2 3');
+  assert.equal(tree('1. Uno. \n 1-bis. Due. \n 1-bis.1 Il gestore decide. \n 2. Tre.'), '1 1-bis 1-bis.1 2');
+  // The point that is missing stays missing in the text.
+  assert.equal(read('1. Uno. \n 2 Due.').nodes.at(-1)!.label, '2');
+});
+test('commas after the letters of an earlier comma, and commas lost between two', () => {
+  assert.equal(tree('1. Il registro contiene: \n a) il nome; \n b) la data. \n 2. Due. \n 3. Tre.'), '1(a b) 2 3');
+  assert.equal(tree('1. Uno. \n 2. Due. \n 6. Sei. \n 7. Sette. \n 8. Otto.'), '1 2 6 7 8');
+  assert.equal(tree('1. Uno. \n 1-bis. COMMA ABROGATO DAL D.L. 1 MARZO 2010, N. 99. (6)  1-ter. Il gestore decide. \n 2. Due.'), '1 1-bis 1-ter 2');
+});
+test('a quotation never closed does not swallow the commas after it', () => {
+  assert.equal(tree('1. Uno: "Il gestore versa. \n 2. Due. \n 3. Tre "breve".'), '1 2 3');
+});
+test('commas without numbers are told from broken lines', () => {
+  const long = 'Il gestore del registro '.repeat(9);
+  assert.equal(read(`${long}versa. \n ${long}decide. \n ${long}chiude.`).nodes.filter(n => n.kind === 'comma').length, 3);
+  assert.equal(read('Il gestore del\nregistro versa\nla somma.').nodes.filter(n => n.kind === 'comma').length, 1);
+});
+test('triple letters, and Roman numerals below a letter', () => {
+  assert.equal(shape(buildTree(['1. Si intende per:', 'zz) uno;', 'aaa) due;', 'bbb) tre.'])), '1(zz aaa bbb)');
+  assert.equal(shape(buildTree(['1. Si intende per:', 'a) elenco:', 'i) uno;', 'ii) due;', 'b) tre.'])), '1(a(i ii) b)');
+  assert.equal(shape(buildTree(['1. Si intende per:', 'g) uno;', 'h) due:', 'i) tre.'])), '1(g h i)');
+});
+test('a new article printed whole in its heading is divided', () => {
+  const a = read('(( ))', '(( (Registro dei soci) \n \n 1. Il gestore tiene il registro. \n 2. Il registro resta.))');
+  assert.equal(shape(a.nodes), '1 2');
+});
+test('marks of quotation of other kinds', () => {
+  for (const [a, b] of [['‹‹', '››'], ['<<', '>>']]) assert.deepEqual(mask(`le parole: ${a}uno${b} sono soppresse`).quotes, ['uno']);
+  const law = ['1. Il gestore versa la somma annua.'];
+  assert.match(amend(law, [`1. ${ON} comma 1, le parole: ‹‹somma annua›› sono sostituite dalle seguenti: ‹‹quota mensile››.`]).text, /la quota mensile\.$/);
+  assert.match(amend(law, [`1. ${ON} al comma 1, le parole: »somma annua» sono sostituite dalle seguenti: «quota mensile».`]).text, /la quota mensile\.$/);
+});
+test('instructions with small misprints', () => {
+  const law = ['1. Il gestore versa la somma annua.', '2. Resta fermo.'];
+  assert.match(amend(law, [`1. ${ON} comma 1, dopo la parola: «gestore» sono inseritele seguenti: «del registro».`]).text, /gestore del registro versa/);
+  assert.match(amend(law, [`1. ${ON} il comma 2 e' sostituito dal seguente; «2. Tutto cambia.».`]).text, /2\. Tutto cambia\.$/);
+});
+test('a reference to be understood otherwise changes no text, and says so', () => {
+  const edits = readEdits({ urn: '', type: '', title: '', published: '2020-01-01', closing: '', articles: [article('1', ["1. Ogni riferimento al Ministero dei ponti contenuto nella legge 1 marzo 2010, n. 99, deve intendersi riferito al Ministero delle strade."])] });
+  assert.ok(edits.every(e => e.doubts.length > 0), JSON.stringify(edits));
+});

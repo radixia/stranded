@@ -63,7 +63,7 @@ const SPAN = (n: number) => `(?:(?!(?<![\\p{L}'])(?:e'|è|sono|ha|hanno|si|puo'|
 const IS = `(?:e'|è|sono|viene|vengono|resta|restano) (?:\\p{L}+(?:mente)? |altresi',? |cosi' ){0,3}`;
 /** A new subject, such as "le disposizioni del presente decreto", takes the verb away from the reference. */
 const OWN = `(?![^;]{0,400}?(?<![\\p{L}])(?:present[ei] (?:decreto|legge|articolo|comma)|(?:disposizion|norm|misur)\\p{L}+ di cui (?:al|ai) comm)[^;]{0,200}?(?:VERB))`;
-const after = (verb: string, n = 400) => new RegExp(`^${OWN.replace('VERB', verb)}${SPAN(n)}(?<![\\p{L}'])(?:${verb})(?![\\p{L}])`, 'iu');
+const after = (verb: string, n = 700) => new RegExp(`^${OWN.replace('VERB', verb)}${SPAN(n)}(?<![\\p{L}'])(?:${verb})(?![\\p{L}])`, 'iu');
 const before = (verb: string, n = 160) => new RegExp(`(?<![\\p{L}'])(?:${verb})(?![\\p{L}])${SPAN(n)}$`, 'iu');
 const MOVED = `(?:prorogat|differit|rinviat|sospes|posticipat|anticipat|spostat|riapert|prolungat|rifissat|rimess)[aeio]`;
 const SET = `(?:incrementat|ridott|rideterminat|rifinanziat|elevat|aumentat|diminuit|innalzat|abbassat|raddoppiat|dimezzat|stabilit|fissat|integrat|definanziat|ampliat|abbattut|ridefinit)[aeio]`;
@@ -135,7 +135,7 @@ export function refs(t: string, cites: Citations): Ref[] {
   for (const a of acts) {
     const act = { urn: a.urn, annex: a.annex }, own: Ref[] = [];
     const s = t.slice(from, a.at);
-    let state: 'art' | 'one' | 'many' | '' = '', plural = false, group: { id: string; at: number }[] = [], last = 0;
+    let state: 'art' | 'one' | 'many' | '' = '', plural = false, over = false, group: { id: string; at: number }[] = [], last = 0;
     const groups: { ids: { id: string; at: number }[]; end: number; start: number }[] = [];
     for (const m of s.matchAll(TOKEN)) {
       const g = m.groups!;
@@ -146,7 +146,10 @@ export function refs(t: string, cites: Citations): Ref[] {
         if (state === 'art' && groups.length && LINK.test(s.slice(last, m.index))) { group.push({ id: normNum(g.num), at: from + m.index }); groups[groups.length - 1]!.end = m.index + m[0].length; if (!plural) state = ''; }
         // "agli articoli 1, 2, ad esclusione del comma 4, 3 e 5": after one comma the articles go on.
         else if (state === 'one') state = plural ? 'art' : '';
-      }
+        // "agli articoli 23, commi 1, 3 e 7, e 24": a list closed by "e" is over, and a second "e" goes back to the articles.
+        else if (state === 'many' && plural && over && /^, (?:e|ed) $/.test(s.slice(last, m.index)) && groups.length) { group.push({ id: normNum(g.num), at: from + m.index }); groups[groups.length - 1]!.end = m.index + m[0].length; state = 'art'; }
+        over = state === 'many' && / (?:e|ed) $/.test(s.slice(last, m.index));
+      } else over = false;
       last = m.index + m[0].length;
     }
     // From the act backwards, as long as one list of articles leads to the next.

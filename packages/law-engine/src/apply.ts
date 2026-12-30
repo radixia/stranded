@@ -80,6 +80,8 @@ export function resolve(a: Article, path: Step[]): Spot | string {
     let n: Node | undefined;
     if (s.kind === 'comma') {
       n = child(a.nodes, s);
+      // "primo comma" of an article whose first comma is repealed: the first one left. `unsure` says so.
+      if (n && gone(n) && /^#[1-9]/.test(s.num)) n = commas(a).filter(c => !c.fresh && !gone(c))[+s.num.slice(1) - 1] ?? n;
       if (!n && /^\d+$/.test(s.num) && commas(a).every(c => !c.num)) n = commas(a)[+s.num - 1];
       list = a.nodes;
     } else {

@@ -2,7 +2,7 @@ import { mergeAnnex } from './annex-read.ts';
 import type { Slot } from './annex.ts';
 import { Citations, refOf, type ActRef } from './cite.ts';
 import { clauseDate, readDate } from './dates.ts';
-import { LATIN, type Act, type Article, type Node } from './model.ts';
+import { LATIN, LETTERS, type Act, type Article, type Node } from './model.ts';
 import { articleIds, withHeads } from './novella.ts';
 import { places, rank, type Place } from './places.ts';
 import { mask, QRE } from './quotes.ts';
@@ -93,9 +93,9 @@ const WORDS = new RegExp(`(?<pos>(?<![\\p{L}])(?:dopo|prima(?: di| del(?:la|le|l
   + `|,? ?(?<fin>(?:e )?(?:(?:sino|fino) )?(?:(?:alla|a) fine|al termine))(?: (?<of>(?:del|dello|della|dell') ?(?:\\p{L}+ )?(?:periodo|comma|lettera|numero|alinea|articolo)))?)?(?<every>${EVERY})?(?<rest>[^\u27e6]*)$`, 'iu');
 const KW = `(?:parol|cifr|espression|segn|sigl|period|comm|letter|numer|articol|capovers|alinea|rubric|punt|cap[oi]|titol|sezion|voc|tabell|allegat|trattin|import|valor|dat[ae])\\p{L}*`;
 /** What follows "sostituito": "dal seguente: Q". */
-const BY = new RegExp(`^,? ?(?:rispettivamente,? ?)?(?:,? ?(?:da|del|della|delle|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?:? ?(?<row>${TEXTS})`, 'iu');
+const BY = new RegExp(`^,? ?(?:rispettivamente,? ?)?(?:,? ?(?:da|del|della|delle|dal|dallo|dalla|dall'|dai|dagli|dalle|con|con il|con la|con le|con i|col|coi) ?)?(?:seguent[ei])?,? ?(?<kw>${KW})?(?: seguent[ei])?,? ?[:;]? ?(?<row>${TEXTS})`, 'iu');
 /** What follows "aggiunto": ", in fine, il seguente periodo: Q". */
-const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultimo|all'inizio))?,? ?(?:anche |altresi',? |rispettivamente,? )?(?:(?:il|lo|la|l'|i|gli|le|un|una) ?)?(?:ulterior[ei] )?(?:seguent[ei])?,? ?(?<kw>${KW})?(?<lab> [^\u27e6;:]{1,60}?)?(?: ?seguent[ei])?,?(?<f2> ?(?:in fine|infine|alla fine),?)?:? ?(?<row>${TEXTS})(?<f3>,? (?:in fine|infine))?`, 'iu');
+const NEW = new RegExp(`^(?<f1>,? ?(?:in fine|infine|alla fine|in calce|da ultimo|all'inizio))?,? ?(?:anche |altresi',? |rispettivamente,? )?(?:(?:il|lo|la|l'|i|gli|le|un|una) ?)?(?:ulterior[ei] )?(?:seguent[ei])?,? ?(?<kw>${KW})?(?<lab> [^\u27e6;:]{1,60}?)?(?: ?seguent[ei])?,?(?<f2> ?(?:in fine|infine|alla fine),?)?[:;]? ?(?<row>${TEXTS})(?<f3>,? (?:in fine|infine))?`, 'iu');
 const AFTER_VERB = new RegExp(`^,? ?(?:altresi'|inoltre)?,? ?(?:(?:il|lo|la|i|gli|le) |l')`, 'i');
 /** A condition that narrows the instruction: nothing here can apply it. */
 const ONLY_IF = /(?<![\p{L}])(?:limitatamente|ad eccezione|fatt[oaie] salv[oaie]|salvo|tranne|eccetto|nella parte in cui|per la parte|nei limiti)(?![\p{L}])/iu;
@@ -105,6 +105,10 @@ const RENUMBERS = /(?:e'|è|sono) (?:conseguentemente )?(?:rinumerat|ridenominat
 /** "L'autorizzazione di spesa di cui all'articolo 5 ... e' incrementata": the law changes, its text does not. */
 const EFFECT = /(?:autorizzazion[ei]|indennita'|misur[ae]|valor[ei]|assegn[oi]|compens[oi]|contribut[oi]|contingent[ei]|trattament[oi]|limit[ei]|fond[oi]|dotazion[ei]|stanziament[oi]|risorse|spes[ae]|termin[ei]|import[oi])[^;:]{0,160}?(?:di cui|previst[aeio]|fissat[aeio]|stabilit[aeio]|iscritt[aeio])[^;]*?(?:e'|è|sono) (?:\p{L}+ )?(?:incrementat|rideterminat|ridott|prorogat|differit|rifinanziat|integrat|elevat|fissat)[aeio](?![\p{L}])/iu;
 
+/** "ogni riferimento al Ministero A, ovunque ricorra, deve intendersi riferito all'Agenzia B": the words stay as they are. */
+const REFERS = /(?<![\p{L}])(?:riferiment[oi]|richiam[oi])(?![\p{L}])[^;:]{0,300}?(?:si |deve |devono |va |vanno |e'? |sono )(?:da )?(?:\p{L}+ )?(?:intend\p{L}*|intes[oiae]) (?:\p{L}+ )?(?:riferit|sostituit|effettuat|fatt)?[oiae]?(?![\p{L}])/iu;
+/** "il termine previsto dall'articolo 8, gia' prorogato dall'articolo 1 della legge B, e' prorogato": what an earlier law did to it. */
+const EARLIER = /,? gia' \p{L}+[aeio] [^;]*?(?=, (?:e'|è|sono) )/giu;
 /** The last thing before the verb that an EFFECT is about. */
 function nearest(t: string): string {
   let s = EFFECT.exec(t)?.[0] ?? t;
@@ -145,6 +149,7 @@ export function readEdits(act: Act): Edit[] {
 }
 
 const SPACED = new RegExp(`(\\d-(?:${LATIN}))\\. (?=\\d{1,2}, comm)`, 'gi');
+const GLUED = new RegExp(`(?<=[:;.\\u27e7]|; e|, e) (?=(?:\\d+(?:-\\w+)?\\.|(?:${LETTERS})(?:-\\w+)?\\)|\\d+(?:-\\w+)?\\)) ?\\S)`, 'g');
 const ALPHA = 'abcdefghilmnopqrstuvz';
 /** "2" then "3" or "2-bis"; "b" then "c" or "b-bis"; "z" then "aa". */
 function follows(prev: string, next: string): boolean {
@@ -187,7 +192,7 @@ export function unglue(lines: string[]): { lines: string[]; nested: Set<number> 
     const push = (t: string) => { if (low) nested.add(out.length); out.push(t); low = false; };
     const l0 = labelOf(line);
     if (l0) enter(l0.kind === 'letter' ? level(l0.num, l0.rest, opened) ?? 'letter' : l0.kind, l0.num, l0.rest);
-    for (const m of line.matchAll(/(?<=[:;.\u27e7]|; e|, e) (?=(?:\d+(?:-\w+)?\.|[a-z]{1,2}(?:-\w+)?\)|\d+(?:-\w+)?\)) ?\S)/g)) {
+    for (const m of line.matchAll(GLUED)) {
       const l = labelOf(line.slice(m.index + 1)); if (!l || !l.rest) continue;
       const before = line[m.index - 1]!;
       let kind: string = l.kind, ok: boolean;
@@ -213,7 +218,10 @@ type Words = { old: string; near?: string; pos?: string; to?: string; toEnd?: 'p
 function readArticle(art: Article, cites: Citations, out: Edit[]) {
   const m = mask(art.raw.join('\n'));
   // "all'articolo 9-ter. 2, comma 1"
-  m.text = m.text.replace(SPACED, '$1.');
+  m.text = m.text.replace(SPACED, '$1.')
+    // "sono inseritele seguenti", "dopo le parole: A inserire le seguenti: B"
+    .replace(/((?:inserit|aggiunt|sostituit|soppress)[aeio])(?=(?:l[aei]|il|i|gli|dal|dalle|dalla|dai) seguent)/g, '$1 ')
+    .replace(/(?<=\u27e7,? )(inser|aggiung)(?:ire|ere)(?= (?:l[ae]|il|i|gli) seguent)/g, (_, w: string) => `sono ${w === 'inser' ? 'inserite' : 'aggiunte'}`);
   const show = (s: string) => s.replace(new RegExp(QRE, 'g'), (_, i: string) => `«${m.quotes[+i]}»`).trim();
   const q = (i: string) => m.quotes[+i] ?? '';
   /** The place of the comma before, for "al medesimo articolo". */
@@ -324,13 +332,18 @@ function readArticle(art: Article, cites: Citations, out: Edit[]) {
       }
     }
     const rest = s.slice(from);
+    if (!any && !hasKids && REFERS.test(rest)) {
+      const told = at(cur, rest.slice(0, rest.search(REFERS))).filter(x => x.c.target && x.c.article);
+      for (const { c } of told) put(path, rest, c, undefined, ['riferimenti da intendere ad altro soggetto o atto: il testo non cambia']);
+      if (told.length) return cur;
+    }
     if (!any && !hasKids && ctxs[0]!.repeal) { const r = repealed(rest, '', ctxs, path, ctxs[0]!.repeal, true); if (r) return r; }
     // A quotation that swallowed the verb behind it.
     const quoted = ORDERS_TEXT.test(rest), broken = !quoted && !any && !hasKids && quotesIn(rest).some(i => m.bad.has(+i));
     if ((LOOKS_LIKE_EDIT.test(rest) && quoted || broken || RENUMBERS.test(rest) || !any && EFFECT.test(rest)) && !(hasKids && !any)) {
       const why = broken ? 'virgolette non bilanciate' : quoted ? 'istruzione non compresa' : RENUMBERS.test(rest) ? 'rinumerazione non eseguita' : 'importo o termine cambiato senza modificare il testo';
       // "In attuazione dell'articolo 2, il fondo di cui all'articolo 5 e' incrementato": only what stands with the verb.
-      const near = quoted || broken || RENUMBERS.test(rest) ? rest : nearest(rest);
+      const near = quoted || broken || RENUMBERS.test(rest) ? rest : nearest(rest.replace(EARLIER, ''));
       const where = quoted || broken || RENUMBERS.test(rest) ? at(cur, rest) : at([{ path: [] }], near.replace(/di cui (?=al)|previst[aeio] (?=dal)/g, '').replace(/(?<![\p{L}])dal(?=l|(?: ))/gu, 'al'));
       const told = new Set<string>();
       for (const { c } of where) if (!told.has(JSON.stringify([c.target, c.article])) && told.add(JSON.stringify([c.target, c.article])) && (quoted || broken || c.target && c.article)) put(path, rest, c, undefined, [why]);
