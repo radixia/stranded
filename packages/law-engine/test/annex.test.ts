@@ -46,6 +46,11 @@ test('repealing some tables of an act leaves the rest of the act alone', () => {
   assert.equal(e!.article, 'tabella-c');
 });
 test('"allegato tecnico" is not an annex numbered "te"', () => assert.equal(annexKey('Allegato tecnico').includes('-te'), false));
+test('an article of rules printed in an annex, named with the annex after it', () => {
+  const r = amend(article('1', ['1. Norma vecchia.'], 'Allegato 2 Norme di attuazione'), ["1. All'articolo 1, comma 1, delle norme di attuazione, di cui all'allegato 2 del decreto legislativo 1 marzo 2010, n. 99, la parola «vecchia» e' sostituita dalla seguente: «nuova»."]);
+  assert.equal(r.edits[0]!.article, '1'); assert.equal(r.edits[0]!.target?.annex, 'allegato-2');
+  assert.match(r.text, /Norma nuova/);
+});
 test('a table to be worked out from quantities is handed to a person', () => {
   const r = amend(A2, ["1. La dotazione organica di cui alla tabella A allegata al decreto legislativo 1 marzo 2010, n. 99, e' incrementata di cinque unita'."]);
   assert.equal(r.edits[0]!.article, 'tabella-a');

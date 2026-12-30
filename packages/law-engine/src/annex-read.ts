@@ -92,6 +92,8 @@ export function join(base: Spot, found: Loc[], t: string): Spot {
     const link = t.slice(prev.end, f.at), wide = f.kind === 'part' || f.kind === 'section' || f.kind === 'title';
     const up = /(?:^|[ ,)])(?:del|della|dello|dell'|dei|degli|delle|nel|nell'|nella) ?(?:(?:medesim|citat|predett|stess)[oa] )?$/.test(link) && RANK[f.kind] < 6 && (RANK[f.kind] < RANK[prev.kind] || wide && link.length < 24)
       || /^\)? (?:al|alla|all'|allo) ?$/.test(link) && RANK[f.kind] < 6
+      // "all'articolo 1 delle norme di attuazione, di cui all'allegato 2"
+      || f.kind === 'doc' && /\bdel(?:le|la|lo|l')? ?(?:norme|disposizioni|codice|regolamento|testo unico|tariffa)\b[^;.]{0,60}?,? di cui all[a']? ?$/i.test(link)
       // "il quadro X della tabella 2": the table is the annex, the other a part of it.
       || f.kind === 'doc' && prev.kind === 'doc' && INSIDE.test(prev.word) && f.word !== prev.word && /^ (?:del|della|dell') ?$/.test(link)
       || /^\)?, ?$/.test(link) && wide && prev.kind !== 'doc' && prev.kind !== 'article' && RANK[f.kind] < RANK[prev.kind];
