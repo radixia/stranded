@@ -459,9 +459,10 @@ The runner needs `cli: strands`, `provider: bedrock` and a Bedrock model or infe
 
 ### What is not proven yet
 
-- Nothing has run on real AWS. The AgentCore runner has been tested against workers on the same machine and a simulated service.
-- No paid model has been called in a roadmap run. All agents were simulated, which says nothing about the quality of real results.
-- There are no speed or cost figures from real use.
+- The AgentCore runner has never run on AWS. It has been tested against workers on the same machine and a simulated service.
+- Roadmap runs with paid models have been small: three runs, at most nine features and four agents at once. In the latest, three features of a small library were built with Claude Haiku 4.5 on Amazon Bedrock for every role, by two agents. Two landed. The third was built and waited for its review when the limit of $3.80 stopped the run at $3.68. The run had to be resumed six times, mostly for defects it found in Stranded, and these are fixed. So its cost and time say little about a normal run. All larger runs used simulated agents.
+- One small paid check has run: Strands on Amazon Bedrock with Claude Haiku 4.5. Two short tasks cost $0.0007 and $0.0039. A long one with `maxCost: 0.03` was stopped at $0.0447, after the turn that crossed the limit. The amounts are tokens times `price`. In the roadmap run, the tokens matched the AWS metrics exactly up to the first pause. At the end, one call that had been interrupted was missing, less than 1% of the tokens. The bill itself has not been compared.
+- There are no speed or cost figures from a real project.
 
 Start with a few small features, a spending limit and no `--merge`.
 

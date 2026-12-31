@@ -45,6 +45,8 @@ export async function run(
   { signal, failed }: Extra = {},
 ) {
   const running = exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
+  // Nobody will type anything. Some programs, such as Pi, wait for the end of their input first.
+  running.child.stdin?.end()
   try {
     return (await running).stdout.trim()
   } catch (error) {
@@ -59,7 +61,7 @@ export async function run(
     // Output that stops mid-line can end inside a password, where no pattern would recognise it.
     const cut = e.signal || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
     const shown = (output = '') =>
-      clip(redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env), 2000)
+      clip(problems(redact(cut ? output.slice(0, output.lastIndexOf('\n') + 1) : output, env), 2000), 2000)
     const message = [file, e.signal || e.code, shown(e.stdout), shown(e.stderr)].filter(Boolean).join('\n')
     const timedOut = !!e.killed && !signal?.aborted && e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
     throw failed?.(message, { stdout: e.stdout ?? '', stderr: e.stderr ?? '', timedOut }) ?? Error(message)
@@ -146,6 +148,11 @@ export function clip(text: string, max: number) {
   const head = Math.ceil(keep / 2)
   return text.slice(0, head) + note(text.length - keep) + text.slice(text.length - (keep - head))
 }
+
+// Tests that passed would push the one that failed out of a shortened log. Knows the output of Node's test runner.
+export const problems = (log: string, max: number) =>
+  log.length <= max ? log
+    : log.replace(/^( *)# Subtest: .*\n\1ok .*\n(?:\1  ---\n(?:\1  .*\n)*?\1  \.\.\.\n)?/gm, '').replace(/^ *✔ .*\n/gm, '')
 
 // Lets actions through in order while their weights fit in `size`. One that never fits runs alone.
 export class Gate {

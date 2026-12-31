@@ -164,7 +164,7 @@ test('an author that never writes a usable test stops its feature and no other',
 test('a role with nothing to test says so, and one that says nothing is asked again', () => product(async (s) => {
   testers(s, 'integration-tester')
   let calls = 0
-  const r = await (await start(s, [one('a')], { worker: team({ 'integration-tester': () => (++calls === 1 ? 'Done.' : 'No tests: it touches one part.') }) })).run()
+  const r = await (await start(s, [one('a')], { worker: team({ 'integration-tester': () => (++calls === 1 ? 'Done.' : 'I looked at the code first.\n\nNo tests: it touches one part.') }) })).run()
   assert.equal(r.landed, 1, r.detail)
   assert.equal(calls, 2)
 }))
@@ -177,6 +177,28 @@ test('a wrong hidden test goes back to its author after the developer has failed
       prompts.push(prompt)
       if (n > 1) assert.ok(existsSync(join(cwd, 'tests/acceptance/a.test.mjs')), 'it finds its earlier tests')
       write(cwd, 'tests/acceptance/a.test.mjs', testFile('a', n === 1 ? 5 : right('a')))
+    },
+  })
+  const r = await (await start(s, [one('a')], { worker })).run()
+  assert.equal(r.landed, 1, r.detail)
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[1], /This came back/)
+}))
+
+test('a wrong test goes back to its author when the developer changes that test and not the code', () => product(async (s) => {
+  // The second one has no files yet when the change to the first is taken back.
+  testers(s, 'unit-tester', 'integration-tester')
+  const prompts: string[] = []
+  const worker = team({
+    'after developer': ({ cwd }, n) => { if (n > 1) write(cwd, 'tests/unit/a.test.mjs', testFile('a', 7)) },
+    // It wants to help with the test of the other role, which is not its to change.
+    'integration-tester': ({ cwd }, n) => {
+      if (n > 1) write(cwd, 'tests/unit/a.test.mjs', testFile('a', 8))
+      return 'No tests: it touches one part.'
+    },
+    'unit-tester': ({ cwd, prompt }, n) => {
+      prompts.push(prompt)
+      write(cwd, 'tests/unit/a.test.mjs', testFile('a', n === 1 ? 5 : right('a')))
     },
   })
   const r = await (await start(s, [one('a')], { worker })).run()
