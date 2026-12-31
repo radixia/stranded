@@ -54,6 +54,7 @@ export type Event =
   | { type: 'landing.returned'; feature: string; onto: string; kind: Kind; detail: string; files?: string[] }
   | { type: 'landing.prepared'; candidate: string; onto: string; features: string[] }
   | { type: 'landing.landed'; candidate: string; onto: string; features: string[] }
+  | { type: 'review.noted'; commit: string; features: string[]; notes: string[] }
   | { type: 'feature.failed'; feature: string; detail: string }
   | { type: 'feature.retried'; feature: string }
   | { type: 'run.finished'; outcome: 'complete' | 'incomplete' | 'paused'; detail: string; merged?: string }
@@ -75,6 +76,8 @@ export type FeatureState = Feature & {
   testFiles?: Record<string, number>
   base?: string
   feedback?: string
+  // Why reviewers refused it so far, oldest first.
+  refusals?: string[]
   // Files this feature is resolving a conflict in. Others that conflict there wait for it.
   resolving?: string[]
   returns: number
@@ -110,6 +113,8 @@ export type State = {
   features: Map<string, FeatureState>
   screens: Set<string>
   unclear: { commit: string; text: string; names: string[] }[]
+  // What reviewers accepted but want the owner to know.
+  notes: { features: string[]; note: string }[]
   // By version: everything it did so far, and what was decided. More runs add up, and none replaces another.
   tried: Record<string, Tried>
   verdicts: Record<string, Verdict>
@@ -228,7 +233,7 @@ export function apply(state: State, event: Recorded) {
         scores: {}, landings: 0, splits: 0, returns: 0, startedAt: event.at, humanMs: 0, downMs: 0,
         passed: new Set(), landingChecks: 0, discardedChecks: 0, discardedReviews: 0, flaky: {}, queueMs: 0, idleMs: 0,
         capacity: { agents: event.agents, developers: event.developers, openFeatures: event.openFeatures },
-        screens: new Set(), unclear: [], tried: {}, verdicts: {}, places: {}, evaluated: new Map(), current: {}, judges: {}, runs: 0,
+        screens: new Set(), unclear: [], notes: [], tried: {}, verdicts: {}, places: {}, evaluated: new Map(), current: {}, judges: {}, runs: 0,
         features: new Map(event.features.map((f) => [f.id, { ...f, status: 'waiting', failures: {}, attempts: 0, returns: 0, queuedMs: 0 }])),
       })
       break
@@ -328,6 +333,7 @@ export function apply(state: State, event: Recorded) {
     case 'work.failed': {
       const f = feature(event.feature)
       f.feedback = event.detail
+      if (event.kind === 'review') (f.refusals ??= []).push(event.detail)
       f.patch = event.patch ?? f.patch
       f.unchecked = false
       f.attempts++
@@ -394,6 +400,10 @@ export function apply(state: State, event: Recorded) {
       state.landings++
       delete state.prepared
       break
+    case 'review.noted':
+      for (const note of event.notes)
+        if (!state.notes.some((n) => n.note === note)) state.notes.push({ features: event.features, note })
+      break
     case 'feature.failed': {
       const f = feature(event.feature)
       // It was built and reviewed before, so a retry starts with its checks and not with its developer.
@@ -409,7 +419,7 @@ export function apply(state: State, event: Recorded) {
     case 'feature.retried': {
       const f = feature(event.feature)
       const status = f.approved ? 'approved' : f.text ? 'proposed' : 'waiting'
-      Object.assign(f, { status, failures: {}, attempts: 0, returns: 0, detail: undefined })
+      Object.assign(f, { status, failures: {}, attempts: 0, returns: 0, detail: undefined, refusals: undefined })
       break
     }
     case 'run.finished':
@@ -518,6 +528,7 @@ export function summary(state: State) {
     // Test files of landed features that agents other than their developers wrote.
     testFiles: tests,
     unclearScreens: state.unclear,
+    notes: state.notes,
     landings: state.landings,
     splits: state.splits,
     returns: state.returns,

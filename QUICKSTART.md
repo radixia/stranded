@@ -329,6 +329,8 @@ Before a feature starts, the controller compares the free space with the largest
 
 Stranded comes with `architect`, `developer`, `reviewer`, five roles that write tests and three optional roles that are off: `product-owner`, `functional-analyst` and `ux-designer`. To change one, put a file with the same name in the `roles` folder next to your `harness.yaml`. A new name adds a role.
 
+Reviewers refuse a change that breaks its specification or something that worked before, or that lets an outsider reach data or run code. Other concerns become notes in the report, for you to decide on. After a refusal, the next reviewers and the developer see the earlier reviews. If reviewers want opposite things, the feature stops and the report says what you have to decide.
+
 Advisers speak before the architect writes a specification. When several roles review, all must accept, both for a single feature and for a landing, so each one adds paid calls. The controller enforces the steps, read-only access and `writes`, whatever the instructions say. Apart from tests, roles cannot yet limit what an agent can read, nor which tools it has. A run records the hash of each file it used. The single `stranded run` does not use these files.
 
 **Tests.** The developer of a feature does not write the tests that judge it. Three other agents do, each in its own checkout:

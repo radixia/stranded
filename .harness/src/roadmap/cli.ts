@@ -90,6 +90,8 @@ export function render(s: Summary) {
     lines.push('Unreliable checks, which failed and then passed on the same commit:', ...flaky.map(([command, n]) => '  ' + n + ' × ' + plain(command).split('\n')[0].slice(0, 160)))
   const patches = s.features.filter((f) => f.patch)
   if (patches.length) lines.push('Refused changes to protected files, for you to decide on:', ...patches.map((f) => '  ' + f.patch))
+  if (s.notes.length)
+    lines.push('Notes of reviewers, which did not stop anything:', ...s.notes.map((n) => '  ' + n.features.slice(0, 3).join(', ') + ': ' + plain(n.note).replace(/\s+/g, ' ').slice(0, 300)))
   if (s.unclearScreens.length)
     lines.push('Pages that may differ from their mockups, for you to decide on:', ...s.unclearScreens.flatMap((u) => ['  ' + plain(u.text).split('\n')[0].slice(0, 300), '    ' + u.names.join(', ') + ', in screens/' + u.commit + ' in the folder of the run']))
   return lines.join('\n')
