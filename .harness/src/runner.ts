@@ -321,7 +321,8 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
 // `instructions` say who the agent is. They are its system prompt where the runner has one.
 // `images` are pictures that belong to the prompt, in this order.
 // `hide` are folders of this machine that it must not read. A worker in AWS never has them.
-export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string; hide?: string[]; images?: string[] } & Cap
+export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string; hide?: string[]; images?: string[]; timeout?: number } & Cap
+// `timeout` replaces the usual 15 minutes of a command line agent, in milliseconds.
 // `paneStart` is how long a Herdr pane may take to run its first command.
 type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore' | 'ollama'> & { paneStart?: number }
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
@@ -336,7 +337,7 @@ export async function runStep(config: StepConfig, step: Step, cwd: string, promp
 }
 
 async function perform(
-  config: StepConfig, { label, spec, writable, instructions, maxCost, price, hide = [], images = [] }: Step, cwd: string, prompt: string,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, price, hide = [], images = [], timeout }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
   checkCap(label, { ...spec, maxCost, price })
   const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
@@ -348,12 +349,12 @@ async function perform(
     checkSpec(label, spec, config.agentcore)
     return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap, instructions, images: images.map((path) => readFileSync(path)) }, cwd)
   }
-  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost, hide, images }, cwd, prompt, interrupt))
+  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost, hide, images, timeout }, cwd, prompt, interrupt))
 }
 
 let swept = false
 async function external(
-  config: StepConfig, { label, spec, writable, instructions, maxCost, hide, images = [] }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, hide, images = [], timeout }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
 ): Promise<StepResult> {
   if (!swept) {
     swept = true
@@ -427,7 +428,7 @@ async function external(
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
     if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer, config.paneStart) }
     // Pi and Codex write every step of their work to stdout, Pi some of it more than once.
-    const output = await run(job, undefined, spec.cli === 'pi' || spec.cli === 'codex' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli), began: (pid) => occupy(scratch, pid) })
+    const output = await run(job, timeout, spec.cli === 'pi' || spec.cli === 'codex' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli), began: (pid) => occupy(scratch, pid) })
     return spec.cli === 'claude' ? claudeResult(output) : spec.cli === 'pi' ? piResult(output) : spec.cli === 'codex' ? codexResult(output) : { output }
   } finally {
     discardOwn(scratch)

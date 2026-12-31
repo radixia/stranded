@@ -40,7 +40,7 @@ Neither an agent nor a check of its code can read the input folder, with `hidden
 - **Cost.** `reported` comes from the runner and `computed` from tokens and your prices. If one call has no usage, the cost is `unknown`. A computed cost counts cached input at a tenth of the input price, which can differ from the price list.
 - **Tokens.** Some runners cannot tell cached input apart. It is then part of the input.
 - **Spending limit.** One agent is only checked between its calls, so a call can go over the limit. While costs are unknown, `--call-cost` is counted for each call.
-- **15 minutes per call.** The headless runner ends longer calls. That affects one agent with all features more than developers with one feature each. Its next call continues the work, and uses up a follow-up.
+- **No 15-minute limit.** Agent calls may last until the time limit of the run in both modes, unlike in a normal roadmap run.
 - **Time limit.** Agents end at the limit. A check that is already running may finish first. Final `npm test` and scoring are not part of the wall-clock time.
 - **Different work.** Stranded also pays for reviews. The single agent has none, and nobody checks its features one by one. `Features landed` therefore exists for Stranded only: compare the hidden scores.
 - **Specifications.** Writing and approving them is not measured, for either side.

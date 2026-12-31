@@ -87,7 +87,7 @@ export function cost(calls: Call[], callCost: number, price?: Route['price']) {
 export const specs = 'docs/benchmark/specs'
 const scorer = 'hidden/score.mjs'
 export const approval = 'The specifications were written and accepted before the run. This script approves them by itself, and no person looks at them during it.'
-const timeout = 'The headless runner ends every agent call after 15 minutes. Work in the checkout is kept, and the next call continues it.'
+const timeout = 'Agent calls may last until the time limit of the run, instead of the usual 15 minutes.'
 const list = z.array(z.strictObject({
   id: z.string(), title: z.string(), requirement: z.string().optional(), spec: z.string().optional(), dependsOn: z.array(z.string()).default([]),
 }))

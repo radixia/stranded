@@ -109,7 +109,7 @@ export const stranded = (given: Options, log: (text: string) => void = () => {},
     const worker: Worker = (role, { name: _name, cost: _cost, maxCost, price, ...spec }, cwd, prompt, ids, hidden, images) =>
       step(config, {
         label: role + ' ' + ids.slice(0, 3).join(' '), spec, writable: ['develop', 'test'].includes(settings.roles[role].steps[0]),
-        instructions: settings.roles[role].instructions, maxCost, price, hide: hidden, images,
+        instructions: settings.roles[role].instructions, maxCost, price, hide: hidden, images, timeout: Math.max(1000, stop.until - Date.now()),
       }, cwd, prompt)
     const engine = await Engine.start(config, settings, 'Benchmark', features, runs, {
       // Each of these has its specification ready, so no architect is asked and nothing rewrites it.
@@ -169,7 +169,7 @@ export const single = (given: Options, log: (text: string) => void = () => {}, s
       let failure: unknown
       const call: Call = { role: 'single', ms: 0 }
       try {
-        call.usage = (await step(config, { label: 'single', spec: o.spec, writable: true, price: o.price, hide }, app, prompt)).usage
+        call.usage = (await step(config, { label: 'single', spec: o.spec, writable: true, price: o.price, hide, timeout: Math.max(1000, stop.until - Date.now()) }, app, prompt)).usage
       } catch (error) {
         failure = error
         call.error = problem(error)
