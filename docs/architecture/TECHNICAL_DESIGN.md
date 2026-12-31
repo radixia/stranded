@@ -208,7 +208,7 @@ With `lanes` above 1, up to that many candidates are checked at once. Each is bu
 - Only a conflict with the tip sends a feature back. A conflict with a candidate that may never land just makes the feature wait.
 - Candidates live in memory. After a crash they are gone, and the journal and the branch agree as with one lane.
 
-[ADR-0008](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md) proposes this and has measurements.
+[ADR-0008](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md) records this decision and has measurements.
 
 With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
 
