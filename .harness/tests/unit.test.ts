@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { configure, dir } from '../src/config.js'
 import { cliArgs } from '../src/runner.js'
 import { verdict } from '../src/pipeline.js'
+import { problems } from '../src/process.js'
 import { fsTool } from '../src/strands-coder.js'
 
 test('external targets keep the harness root and load product-specific gates', () => {
@@ -37,6 +38,14 @@ test('only an unambiguous exact QA decision for the reviewed commit passes', () 
   ])
     assert.equal(verdict(raw, sha), false)
   assert.equal(verdict(pass, 'b'.repeat(40)), false)
+})
+
+test('a long test log keeps the test that failed', () => {
+  const entry = (state: string, n: number, more = '') => '# Subtest: case ' + n + '\n' + state + ' ' + n + ' - case ' + n + '\n  ---\n  duration_ms: 1\n' + more + '  ...\n'
+  const bad = entry('not ok', 31, "  error: 'expected 2'\n")
+  const many = (from: number) => Array.from({ length: 30 }, (_, i) => entry('ok', from + i)).join('')
+  assert.equal(problems('TAP version 13\n' + many(1) + bad + many(32) + '# fail 1\n', 2000), 'TAP version 13\n' + bad + '# fail 1\n')
+  assert.equal(problems(many(1), 1e6), many(1))
 })
 
 test('coherent role profiles and validated overrides', () => {

@@ -9,7 +9,7 @@ import { AnthropicModel } from '@strands-agents/sdk/models/anthropic'
 import { OpenAIModel } from '@strands-agents/sdk/models/openai'
 import { APIConnectionError as OpenAIConnectionError } from 'openai'
 import { z } from 'zod'
-import { dir, type Spec } from './config.js'
+import { dir, ollamaUrl, type Spec } from './config.js'
 import { Gate, interruptible, isolated, priced, StepError, unused, type Usage } from './process.js'
 
 export const fsTool = resolve(dir, 'tools/fs.sh')
@@ -65,8 +65,11 @@ export function workspaceTools(
 
 // The provider SDKs also retry by themselves. Two layers multiply the requests to a service that already has
 // too many, so only Retries below does it.
-async function createModel(spec: Spec, region?: string): Promise<Model> {
+async function createModel(spec: Spec, region?: string, ollama = ollamaUrl()): Promise<Model> {
   const clientConfig = { maxRetries: 0 }
+  // Without a key of its own, the client would send the one for OpenAI to this server.
+  if (spec.provider === 'ollama')
+    return new OpenAIModel({ api: 'chat', modelId: spec.model, apiKey: 'ollama', clientConfig: { ...clientConfig, baseURL: ollama + '/v1' } })
   if (spec.provider === 'openai') return new OpenAIModel({ modelId: spec.model, clientConfig })
   // Every turn sends the whole conversation again. From the cache, that costs a tenth.
   const cacheConfig = { strategy: 'auto' } as const
@@ -154,7 +157,7 @@ export function clock(work = WORK) {
 }
 
 type Options = {
-  model?: Model; region?: string; execute?: Execute; signal?: AbortSignal
+  model?: Model; region?: string; ollama?: string; execute?: Execute; signal?: AbortSignal
   cap?: { maxCost: number; price: { input: number; output: number } }
   // Who the agent is. The rules every agent follows stay in front.
   instructions?: string
@@ -166,11 +169,11 @@ export const runStrands = (spec: Spec, cwd: string, prompt: string, writable: bo
 
 async function work(
   spec: Spec, cwd: string, prompt: string, writable: boolean,
-  { model, region, execute, signal, cap, instructions, images = [] }: Options, interrupt: AbortSignal,
+  { model, region, ollama, execute, signal, cap, instructions, images = [] }: Options, interrupt: AbortSignal,
 ): Promise<StepResult> {
   const time = clock()
   const agent = new Agent({
-    model: model ?? (await createModel(spec, region)),
+    model: model ?? (await createModel(spec, region, ollama)),
     tools: [...workspaceTools(cwd, writable, spec.customHarness, execute, time.waited)],
     systemPrompt:
       'Work only in this checkout. The controller handles Git and runs the test suite. Follow the requested response format.' +
@@ -191,7 +194,9 @@ async function work(
     if (spec.provider === 'openai' || !(cacheReadInputTokens || cacheWriteInputTokens)) return { inputTokens, outputTokens }
     return { inputTokens, outputTokens, cacheReadTokens: cacheReadInputTokens ?? 0, cacheWriteTokens: cacheWriteInputTokens ?? 0 }
   }
-  const usage = () => (unused(used()) && unknown ? undefined : used())
+  const usage = (): Usage | undefined =>
+    // Nobody sends a bill for a model on a machine of your own.
+    spec.provider === 'ollama' ? { ...used(), costUsd: 0 } : unused(used()) && unknown ? undefined : used()
   let capped = false
   // The SDK has limits on tokens, but input and output have different prices.
   if (cap)

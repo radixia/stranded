@@ -147,7 +147,7 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
         'Review the combined implementation against ' +
           specPath +
           '. Verify the acceptance criteria. ' +
-          'Report failures as text. Only on full success return exactly this JSON object: ' +
+          'Report failures as text. Only on full success, your whole last message must be exactly this JSON object, without explanations, headings or a code block: ' +
           JSON.stringify({ verdict: 'pass', commit }),
       )
       await clean(cwd, commit)

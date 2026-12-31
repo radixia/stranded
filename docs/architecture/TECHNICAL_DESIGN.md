@@ -97,6 +97,7 @@ The bundled [harness.yaml](../../.harness/harness.yaml) is for developing Strand
 | `setup` | Commands that run before development in each checkout and before integration checks. The list may be empty. |
 | `gates.<role>.commands` | Nonempty list of argument arrays. The controller runs each program in sequence in the role's checkout. |
 | `maxRetries` | Between 0 and 10 additional attempts. A value of 2 allows up to three development attempts. QA retries apply to the verdict, not the integration commands. |
+| `ollama` | Optional. `url` is the address of the Ollama server, without `/v1`. |
 | `agentcore` | Optional. `runtimeArn`, `region`, and optionally `qualifier` or a local `endpoint`. Required by the `agentcore` runner. |
 | `roadmap` | Optional limits, routes, checks and protected files for roadmap runs. The [quickstart](../../QUICKSTART.md#settings) lists every field. |
 
@@ -107,9 +108,11 @@ The `--profile` flag overrides the active profile. A role-specific setting such 
 | Headless | Claude and Antigravity receive the prompt with `-p`. Codex uses `exec`. The controller captures stdout. Claude answers in JSON, which adds tokens and cost. | Login from a temporary home and separation of final answers from diagnostic messages. |
 | Herdr | The [launcher](../../.harness/start-herdr.sh) opens the session. The controller creates a workspace, uses the returned pane and waits for CLI exit. The architect and QA save their response to the designated temporary file. | Leaving plan mode, early closure and custom session selection. |
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
+| Pi | `cli: pi` with `headless` or `herdr`, and provider `anthropic`, `openai` or `ollama`. The controller reads the JSON events, which carry tokens and cost. Pi loads no extensions or settings from the checkout. In a review it has no edit tools, and the sandbox is read-only. | Checked with Pi 1.12.0 against a stand-in server, without a model. `maxCost` is refused, because Pi has no option that stops at an amount. |
+| Ollama | `provider: ollama` with `runner: strands` or `cli: pi`. The address is `ollama.url` in the settings, by default `http://127.0.0.1:11434`. It costs nothing in the budget. | Checked against a stand-in server only. Give the model a context window that holds a whole step: Ollama cuts longer prompts. |
 | AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
-Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
+Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer (256 MiB for Pi, which writes all its events to stdout). The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
 
 ## 4. Decisions and failure cases
 
@@ -118,6 +121,8 @@ QA approval currently requires one canonical JSON string. This example uses an i
 ```json
 {"verdict":"pass","commit":"0123456789abcdef0123456789abcdef01234567"}
 ```
+
+Some models put an explanation before that object. In a roadmap run, a second call then reads the explanation and has to answer with the bare object. If it names a failure, a doubt or something not verified, the review is a refusal.
 
 The controller trims surrounding whitespace and compares the text to the expected string for C. Reordered keys, extra internal whitespace, comments, duplicate fields or a different commit ID invalidate the attempt.
 
@@ -291,7 +296,8 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 - A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
-- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
+- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. Runs with paid models have been small: three runs, at most nine features and four agents at once. In the latest, three features of a small library were built with Claude Haiku 4.5 on Amazon Bedrock for every role, by two agents. Two landed. The third was built and waited for its review when the limit of $3.80 stopped the run at $3.68. There are no speed or cost figures from a real project.
+- `maxCost` has stopped one real call: Claude Haiku 4.5 on Amazon Bedrock through Strands, at $0.0447 with a cap of $0.03. `budgetUsd` has paused a real run three times, each time below the limit: at $0.65 of $1, and at $3.42 and $3.68 of $3.80.
 
 ## 10. Steps on AgentCore
 

@@ -231,13 +231,23 @@ export const beyond = async (cwd: string, before: string, after: string, allowed
 export const matching = async (cwd: string, before: string, after: string, patterns: string[], filter = '') =>
   lines(await g(cwd, 'diff', '--name-only', '--no-renames', ...(filter ? ['--diff-filter=' + filter] : []), '-z', before, after, '--',
     ...patterns.map((p) => ':(top,glob)' + p)))
+// By name, because Git refuses the whole checkout if one of several patterns has no files yet.
+async function putBack(cwd: string, paths: string[]) {
+  const changed = lines(await g(cwd, 'diff', '--name-only', '--no-renames', '-z', '--', ...paths))
+  if (changed.length) await g(cwd, 'checkout', '--', ...changed.map((file) => ':(top,literal)' + file))
+}
 // Take back what a worker just did to these files. The index still has them as they were, also in an open merge.
 export async function undo(cwd: string, patterns: string[], except: string[]) {
   await flat(cwd)
-  const paths = ['--', ...patterns.map((p) => ':(top,glob)' + p), ...except.map((file) => ':(top,exclude,literal)' + file)]
-  if (await g(cwd, 'diff', '--name-only', ...paths)) await g(cwd, 'checkout', ...paths)
+  const paths = [...patterns.map((p) => ':(top,glob)' + p), ...except.map((file) => ':(top,exclude,literal)' + file)]
+  await putBack(cwd, paths)
   // Not through links: Git removes those themselves.
-  if (await g(cwd, 'ls-files', '--others', '--directory', ...paths)) await g(cwd, 'clean', '-ffdq', ...paths)
+  if (await g(cwd, 'ls-files', '--others', '--directory', '--', ...paths)) await g(cwd, 'clean', '-ffdq', '--', ...paths)
+}
+// Take back what a worker just did to files of others. New files stay, so that it can be told about them.
+export async function undoOthers(cwd: string, own: string[]) {
+  await flat(cwd)
+  await putBack(cwd, [':(top)', ...own.map((p) => ':(top,exclude,glob)' + p)])
 }
 export async function forbidden(cwd: string, before: string, after: string, protect: string[], own: string) {
   const patterns = protect.filter((p) => !p.includes('#')).map((p) => ':(top,glob)' + p)
