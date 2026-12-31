@@ -24,6 +24,8 @@ npm --prefix .harness ci --ignore-scripts
 | Goal | Start here |
 | --- | --- |
 | Install the harness, select a profile and run the CLI | [Quickstart](QUICKSTART.md) |
+| Build a list of approved features in one run | [Roadmap guide](QUICKSTART.md#build-a-roadmap) · [Example file](docs/examples/roadmap.yaml) |
+| Run agent steps in AWS | [AgentCore guide](.harness/agentcore/README.md) |
 | Track milestones and acceptance criteria | [Implementation plan](docs/IMPLEMENTATION_PLAN.md) |
 | Create requirements, record decisions and track issues | [Project workflow and templates](docs/PROJECT_WORKFLOW.md) |
 | Understand the graph, Git revisions, runners and sandbox | [Technical design](docs/architecture/TECHNICAL_DESIGN.md) |
@@ -69,6 +71,9 @@ stranded/
 │   ├── .env.example              Environment variable names
 │   ├── start-herdr.sh            Interactive session launcher
 │   ├── src/                      Graph, configuration, runners, processes and Git
+│   │   ├── roadmap/              Roadmap runs, their journal and the landing queue
+│   │   └── agentcore/            Client and worker for steps in AWS
+│   ├── agentcore/                Worker image, AWS policies and deployment guide
 │   ├── hooks/                    File path checks
 │   ├── tools/                    File operations for native agents
 │   ├── templates/                Starter configuration and README for generated projects
@@ -77,6 +82,7 @@ stranded/
 └── docs/
     ├── IMPLEMENTATION_PLAN.md    Milestones and acceptance criteria
     ├── PROJECT_WORKFLOW.md       Record contents, naming and status changes
+    ├── examples/                 An example roadmap file
     └── architecture/             Harness design and operational contracts
 ```
 
@@ -84,6 +90,18 @@ stranded/
 
 The [Strands graph](.harness/src/pipeline.ts) starts from a clean branch. The controller records the approved specification in the target project's `docs/architecture/current-spec.md` and creates a temporary worktree for each developer. Once both roles pass their checks, QA integrates the revisions and reviews the resulting commit.
 
-Pass `--merge` to update the base branch as well. The controller permits a fast-forward to the verified commit only if the base is unchanged. Pushing remains a manual step.
+Pass `--merge` to update the base branch as well. Runs on the same repository take turns to land. If the base has moved, the controller merges the verified commit onto the new base, repeats setup, checks and review on that exact commit, and then fast-forwards. It tries this up to five times. If it cannot land, the base stays as it is and the verified branch remains. Pushing remains a manual step.
+
+## Building a roadmap
+
+`stranded roadmap run roadmap.yaml` builds a list of features in one run. You approve every specification. Features that do not depend on each other are built at the same time, then land in batches on a local branch, `stranded/roadmap-<id>`. Every commit that lands has passed the checks and a review in a fresh checkout. A stopped run continues with `stranded roadmap resume`. With `--merge`, the base branch moves once, at the end, if every feature has landed.
+
+After a build, try it without any model call:
+
+```sh
+node dist/stranded.mjs roadmap demo
+```
+
+The [roadmap guide](QUICKSTART.md#build-a-roadmap) covers the file, the commands and the settings. Roadmap runs are new. [PRD-0004](.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) defines them. They have been tested with simulated agents on Linux and macOS. They have not been used with paid models or on real AWS, and there are no speed or cost figures from real use.
 
 The sandbox restricts writes but allows network access and reads of files accessible to the user. Run only trusted projects and commands.

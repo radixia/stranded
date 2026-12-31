@@ -10,27 +10,118 @@ export const roles = ['architect', 'backend', 'ui', 'verifier'] as const
 export type Role = (typeof roles)[number]
 const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
 const spec = z.strictObject({
-  runner: z.enum(['herdr', 'headless', 'strands']),
+  runner: z.enum(['herdr', 'headless', 'strands', 'agentcore']),
   cli: z.enum(['claude', 'codex', 'agy', 'strands']),
   model: name,
-  provider: z.enum(['anthropic', 'openai']).optional(),
+  provider: z.enum(['anthropic', 'openai', 'bedrock']).optional(),
   customHarness: z.string().min(1).optional(),
   account: name.optional(),
   effort: z.enum(['low', 'medium', 'high', 'xhigh']).optional(),
   planMode: z.boolean().optional(),
 })
 export type Spec = z.infer<typeof spec>
+
+// A local worker speaks plain HTTP without authentication, so it must stay on this machine.
+const loopback = z.string().refine((value) => {
+  const url = URL.canParse(value) ? new URL(value) : undefined
+  return url?.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
+    url.href === url.origin + '/'
+}, 'endpoint must be a plain http://127.0.0.1:PORT address of a local worker')
+const agentcore = z
+  .strictObject({
+    runtimeArn: z.string().regex(/^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\d{12}:runtime\/[a-zA-Z][a-zA-Z0-9_-]*$/),
+    region: z.string().regex(/^[a-z]{2,}(-[a-z0-9]+)+$/),
+    qualifier: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/).optional(),
+    endpoint: loopback.optional(),
+  })
+  .refine((value) => value.runtimeArn.split(':')[3] === value.region, 'agentcore: region and runtimeArn disagree')
+export type AgentCore = z.infer<typeof agentcore>
 const commands = z.array(z.array(z.string().min(1)).min(1))
 const gate = z.strictObject({ commands: commands.min(1), maxRetries: z.number().int().min(0).max(10) })
+// A route is one way to run a step. `price` is in USD per million tokens, `cost` a rough USD estimate per call.
+const route = spec.extend({
+  name: name.optional(),
+  cost: z.number().nonnegative().optional(),
+  price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
+})
+export type Route = z.infer<typeof route> & { name: string }
+export const roadmap = z.strictObject({
+  agents: z.number().int().min(1).max(1000).default(4),
+  checks: z.number().int().min(1).max(256).default(2),
+  batch: z.number().int().min(1).max(64).default(8),
+  attempts: z.number().int().min(1).max(50).default(6),
+  climbAfter: z.number().int().min(1).max(10).default(2),
+  faults: z.number().int().min(0).max(20).default(5),
+  budgetUsd: z.number().positive().optional(),
+  routes: z
+    .strictObject({
+      // Checks tell when a developer's route is not good enough. Nothing does that for the other two.
+      architect: z.array(route).length(1).optional(),
+      developer: z.array(route).min(1).optional(),
+      reviewer: z.array(route).length(1).optional(),
+    })
+    .default({}),
+  developer: commands.min(1).optional(),
+  landing: commands.min(1).optional(),
+  // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
+  // Git keeps the lines of both sides there, and the combined commit is checked like any other.
+  additive: z.array(z.string().regex(/^[^\s#!"][^\s"]*$/)).default([]),
+  // Globs from the repository root that workers must leave alone.
+  protect: z
+    .array(z.string().min(1))
+    .default(['docs/architecture/specs/**', '.harness/**', '.github/**', '**/.gitattributes', '.gitmodules', '**/.npmrc',
+      // Instructions that the reviewing agent would load from the checkout.
+      '**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '**/.claude/**', '**/.codex/**', '**/.gemini/**', 'package.json#scripts']),
+})
 const schema = z.strictObject({
   session: name,
   activeProfile: name,
   mainBranch: name,
   profiles: z.record(name, z.record(z.enum(roles), spec)),
   accounts: z.record(name, z.string()),
+  agentcore: agentcore.optional(),
   setup: commands,
   gates: z.strictObject({ backend: gate, ui: gate, verifier: gate }),
+  roadmap: roadmap.optional(),
 })
+
+// Bedrock names are ARNs or start with a vendor, sometimes after a region group such as "eu.".
+const bedrock =
+  /^arn:aws[a-z-]*:bedrock:|^(?:[a-z-]+\.)?(?:ai21|amazon|anthropic|cohere|deepseek|google|meta|minimax|mistral|moonshotai|nvidia|openai|qwen|writer|zai)\./
+const inferProvider = (model: string) =>
+  /^gpt-|^o[134]-/.test(model)
+    ? 'openai'
+    : /^claude-/.test(model)
+      ? 'anthropic'
+      : bedrock.test(model)
+        ? 'bedrock'
+        : undefined
+export const nativeRunner = (runner: string) => runner === 'strands' || runner === 'agentcore'
+
+// One set of rules for every place that names a runner, CLI, model and provider.
+export function checkSpec(label: string, value: unknown, settings?: AgentCore): Spec {
+  const checked = spec.parse(value)
+  const { runner, cli, model, provider } = checked
+  const native = nativeRunner(runner)
+  const inferred = inferProvider(model)
+  if (native !== (cli === 'strands')) throw Error(label + ': conflicting CLI and runner')
+  if (native && (!provider || /^(opus|sonnet|haiku)$/.test(model) || /^gemini-/.test(model)))
+    throw Error(label + ': supply a supported full native model ID and provider')
+  if (native && inferred && provider !== inferred) throw Error(label + ': model and provider disagree')
+  if (
+    !native &&
+    ((inferred && cli !== { openai: 'codex', anthropic: 'claude', bedrock: '' }[inferred]) ||
+      (/^gemini-/.test(model) && cli !== 'agy'))
+  )
+    throw Error(label + ': supply a matching CLI and model')
+  if (runner === 'agentcore') {
+    if (!settings) throw Error(label + ': the agentcore runner needs an agentcore section in the settings')
+    // The worker signs in with its IAM role. Other providers would need an API key in the cloud.
+    if (provider !== 'bedrock') throw Error(label + ': the agentcore runner needs provider bedrock and a Bedrock model ID')
+    if (checked.customHarness) throw Error(label + ': the agentcore runner does not support a custom harness')
+  }
+  return checked
+}
 export const usage = 'stranded run [--repo PATH] [--profile NAME] [--merge] "feature"'
 export function configure(args: string[]) {
   const options = Object.fromEntries(
@@ -68,8 +159,14 @@ export function configure(args: string[]) {
     const runner =
       flag('runner') ??
       values.runner ??
-      (requestedCli ? (requestedCli === 'strands' ? 'strands' : 'headless') : original.runner)
-    const native = runner === 'strands'
+      (requestedCli
+        ? requestedCli !== 'strands'
+          ? 'headless'
+          : nativeRunner(original.runner)
+            ? original.runner
+            : 'strands'
+        : original.runner)
+    const native = nativeRunner(runner)
     const cli =
       requestedCli ??
       (original.cli === 'strands' && !native
@@ -87,32 +184,20 @@ export function configure(args: string[]) {
     const model =
       flag('model') ??
       (native && Object.hasOwn(aliases, original.model) ? aliases[original.model] : original.model)
-    const inferred = /^gpt-|^o[134]-/.test(model)
-      ? 'openai'
-      : /^claude-/.test(model)
-        ? 'anthropic'
-        : undefined
-    const provider = flag('provider') ?? inferred ?? original.provider
-    if (native && (!provider || /^(opus|sonnet|haiku)$/.test(model) || /^gemini-/.test(model)))
-      throw Error(role + ': supply a supported full native model ID and provider')
-    if (native && inferred && provider !== inferred) throw Error(role + ': model and provider disagree')
-    if (
-      !native &&
-      (flag('provider') ||
-        (inferred && cli !== (inferred === 'openai' ? 'codex' : 'claude')) ||
-        (/^gemini-/.test(model) && cli !== 'agy'))
-    )
-      throw Error(role + ': supply a matching CLI and model')
-    nodes[role] = spec.parse({
+    const provider = flag('provider') ?? inferProvider(model) ?? original.provider
+    if (!native && flag('provider')) throw Error(role + ': supply a matching CLI and model')
+    const local = runner === 'strands' ? process.env.DEFAULT_CUSTOM_HARNESS : undefined
+    const settings = {
       ...original,
       runner,
       cli: native ? 'strands' : cli,
       model,
       provider: native ? provider : undefined,
       customHarness: native
-        ? values['custom-harness'] || original.customHarness || process.env.DEFAULT_CUSTOM_HARNESS
+        ? values['custom-harness'] || original.customHarness || local
         : undefined,
-    })
+    }
+    nodes[role] = checkSpec(role, settings, config.agentcore)
   }
   return {
     ...config,
@@ -126,3 +211,29 @@ export function configure(args: string[]) {
   }
 }
 export type Config = ReturnType<typeof configure>
+
+// Without a roadmap section, use the active profile and the existing gates.
+export function roadmapSettings(config: Config) {
+  const settings = config.roadmap ?? roadmap.parse({})
+  const routes = (role: 'architect' | 'developer' | 'reviewer', fallback: Role): Route[] => {
+    const list = (settings.routes[role] ?? [config.nodes[fallback]]).map((r) => {
+      const { name: _name, cost: _cost, price: _price, ...rest } = r as z.infer<typeof route>
+      checkSpec('roadmap ' + role, rest, config.agentcore)
+      const given = r as z.infer<typeof route>
+      return { ...given, name: given.name ?? [given.runner, given.model].join('-') }
+    })
+    if (new Set(list.map((r) => r.name)).size !== list.length) throw Error(role + ': give each route its own name')
+    return list
+  }
+  return {
+    ...settings,
+    routes: {
+      architect: routes('architect', 'architect'),
+      developer: routes('developer', 'backend'),
+      reviewer: routes('reviewer', 'verifier'),
+    },
+    developer: settings.developer ?? config.gates.backend.commands,
+    landing: settings.landing ?? config.gates.verifier.commands,
+  }
+}
+export type Settings = ReturnType<typeof roadmapSettings>

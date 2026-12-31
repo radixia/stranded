@@ -15,14 +15,16 @@ The **controller repository** contains the private `.harness/` package, its depe
 | [Builder](../../scripts/build.mjs) | Embed the runtime, profiles and generated project defaults in a Node executable. |
 | [Controller entry point](../../.harness/pipeline.ts) | Load the environment, handle help and initial checks, start the graph and report the outcome. |
 | [Configuration](../../.harness/src/config.ts) | Validate YAML, select a profile and resolve role overrides. |
-| [Graph](../../.harness/src/pipeline.ts) | Schedule six nodes, collect commit IDs, enforce checks and decide whether to create a branch. |
-| [Git](../../.harness/src/git.ts) | Check the base, create and remove worktrees, record revisions and apply the optional fast-forward. |
+| [Graph](../../.harness/src/pipeline.ts) | Schedule the six nodes of `stranded run`, collect commit IDs, enforce checks and decide whether to create a branch. |
+| [Roadmap runs](../../.harness/src/roadmap/) | Validate a roadmap, coordinate its features, land them in batches and resume. See [section 9](#9-roadmap-runs). |
+| [Git](../../.harness/src/git.ts) | Check the base, create and remove worktrees, record revisions, hold locks and apply the optional fast-forward. |
 | [Runner](../../.harness/src/runner.ts) | Route each role, build CLI arguments and manage Herdr sessions and temporary credentials. |
-| [Native agents](../../.harness/src/strands-coder.ts) | Select Anthropic or OpenAI and expose the tools allowed for the role. |
+| [Native agents](../../.harness/src/strands-coder.ts) | Select Anthropic, OpenAI or Bedrock and expose the tools allowed for the role. |
+| [AgentCore runner](../../.harness/src/agentcore/) | Send a step to a worker in AWS and apply the patch it returns. See [section 10](#10-steps-on-agentcore). |
 | [Processes](../../.harness/src/process.ts) | Run asynchronous commands, bound output and apply the sandbox to designated operations. |
 | [Hook](../../.harness/hooks/fence-worktree.mjs) and [file tool](../../.harness/tools/fs.mjs) | Check paths before file operations. The [fs.sh wrapper](../../.harness/tools/fs.sh) starts the file tool. |
 
-The controller's [manifest](../../.harness/package.json) declares its dependencies and its [lockfile](../../.harness/package-lock.json) pins them. The `setup` commands install product dependencies in the backend, UI and QA worktrees. Setup must be repeatable in fresh checkouts.
+The controller's [manifest](../../.harness/package.json) declares its dependencies and its [lockfile](../../.harness/package-lock.json) pins them. The `setup` commands install product dependencies in the backend, UI and QA worktrees, and in each worktree that rechecks a run after the base moved. Setup must be repeatable in fresh checkouts.
 
 ## 2. Workflow and Git revisions
 
@@ -38,7 +40,10 @@ flowchart TD
     U -->|Revision U| Q
     Q -->|Valid verdict for C| P["publish · Local branch at C"]
     Q -->|Verification failed| X
-    P -->|--merge and unchanged base| M["Fast-forward B to C"]
+    P -->|--merge and unchanged base| M["Fast-forward the base branch to the verified commit"]
+    P -->|--merge and moved base| R["Merge C onto the new base and verify that commit"]
+    R -->|Valid verdict| M
+    R -->|Conflict or verification failed| K["Stop. Keep the verified branch"]
 ```
 
 The letters represent commit IDs. The graph permits two concurrent nodes and at most six node executions. Developer retries happen within each development node.
@@ -47,7 +52,7 @@ The letters represent commit IDs. The graph permits two concurrent nodes and at 
 2. **Proposal and decision.** The architect works on a copy of B. The controller rejects an empty response, a NUL character or a proposal larger than 100,000 bytes. Only `y`, case-insensitive, authorizes development. The controller records the text in the target project's `docs/architecture/current-spec.md` and reads the Git version back. S can equal B if the file was already identical.
 3. **Revisions D and U.** Both roles start from S in separate worktrees. After each attempt, the controller records changes, checks that the specification is unchanged and runs the role's tests. A failed test returns a diagnostic excerpt to the role if retries remain. After success, the checkout must be clean and point to the tested revision.
 4. **Candidate C.** QA waits for both revisions. If both equal S, the graph stops. A fresh checkout of S merges D and then U locally. The controller records C, runs setup and integration checks, then verifies that HEAD and the working tree remain unchanged. The reviewer receives C's full commit ID.
-5. **Local publication.** The controller creates `stranded/<id>` at C. With `--merge`, it rechecks the branch and clean base, verifies that B is an ancestor of C and fast-forwards to the same commit. If promotion fails, the verified branch can remain available. The controller never pushes.
+5. **Local publication.** The controller creates `stranded/<id>` at C. With `--merge`, runs on the same repository take turns to land. The controller rechecks the branch and clean base, verifies that the base is an ancestor of C and fast-forwards to the same commit. If the base has moved since B, the controller first merges C onto the new base in a fresh worktree and repeats setup, integration checks and review on that exact commit. It then moves `stranded/<id>` to the new commit and fast-forwards. It repeats this at most five times if the base keeps moving. Every run writes `current-spec.md`, so the merge keeps the landing run's approved text for that file. Any other conflict or a failed check stops the landing and leaves the base untouched. The error names the conflicting files and the verified branch, which remains available. The controller never pushes.
 
 Worktrees use detached HEADs under `~/.codex/worktrees/stranded-<id>/<role>/<repository>`. The controller attempts to remove only worktrees it created during the run. An abrupt interruption can leave resources to inspect with `git worktree list`.
 
@@ -64,16 +69,19 @@ The bundled [harness.yaml](../../.harness/harness.yaml) is for developing Strand
 | `setup` | Commands that run before development in each checkout and before integration checks. The list may be empty. |
 | `gates.<role>.commands` | Nonempty list of argument arrays. The controller runs each program in sequence in the role's checkout. |
 | `maxRetries` | Between 0 and 10 additional attempts. A value of 2 allows up to three development attempts. QA retries apply to the verdict, not the integration commands. |
+| `agentcore` | Optional. `runtimeArn`, `region`, and optionally `qualifier` or a local `endpoint`. Required by the `agentcore` runner. |
+| `roadmap` | Optional limits, routes, checks and protected files for roadmap runs. The [quickstart](../../QUICKSTART.md#settings) lists every field. |
 
 The `--profile` flag overrides the active profile. A role-specific setting such as `--ui-runner` overrides `--runner`. Changing a CLI can also select a runner if none was explicitly chosen. The role prefixes are `arch`, `backend`, `ui` and `qa`.
 
 | Mode | Input and output | Live checks still needed |
 | --- | --- | --- |
-| Headless | Claude and Antigravity receive the prompt with `-p`. Codex uses `exec`. The controller captures stdout. | Login from a temporary home and separation of final answers from diagnostic messages. |
+| Headless | Claude and Antigravity receive the prompt with `-p`. Codex uses `exec`. The controller captures stdout. Claude answers in JSON, which adds tokens and cost. | Login from a temporary home and separation of final answers from diagnostic messages. |
 | Herdr | The [launcher](../../.harness/start-herdr.sh) opens the session. The controller creates a workspace, uses the returned pane and waits for CLI exit. The architect and QA save their response to the designated temporary file. | Leaving plan mode, early closure and custom session selection. |
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
+| AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
-Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and a 15-minute cancellation signal. Herdr waits up to one hour for interactive completion.
+Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and a 15-minute cancellation signal. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
 
 ## 4. Decisions and failure cases
 
@@ -91,7 +99,7 @@ The controller trims surrounding whitespace and compares the text to the expecte
 | A development check fails | The role can try again within its retry budget. | Record the command, duration and outcome. |
 | A merge conflicts or an integration check fails | Publication stops. | Retain a diagnostic summary after cleanup. |
 | QA explicitly rejects the change or returns a malformed response | The bundled and generated configurations disable QA retries. A custom positive retry count can retry either response. | Make explicit rejection final. Retry only recoverable errors against the same C. |
-| The base changes before fast-forward | The final check blocks promotion if it detects the change. | Coordinate concurrent runs and report the existing verified branch. |
+| The base changes before fast-forward | The controller merges the verified commit onto the new base, then verifies and lands that new commit. A conflict or failed check stops the landing and reports the verified branch. | None. |
 | The process stops abruptly | Normal cleanup may not finish. | Propagate cancellation and report remaining resources. |
 
 ## 5. Isolation and sensitive data
@@ -100,6 +108,9 @@ The controller trims surrounding whitespace and compares the text to the expecte
 - macOS uses `sandbox-exec` and Linux uses `bwrap`. Runs must stop when the required mechanism is unavailable. The sandbox permits network access and reads of files the user can access. Use only trusted projects, configurations and executables.
 - The Claude hook checks paths before file operations. The native file tool rejects absolute paths, parent traversal, symlinks and environment files. It reads ordinary files up to 256 KiB. The shared process helper currently trims surrounding whitespace from file contents.
 - Each CLI receives a temporary home. The controller can copy selected authentication files and pass provider keys. Temporary Herdr launch scripts can contain environment values until they start. Keep temporary directories private and keep `.env` out of Git.
+- Processes receive a short list of variables. It includes the standard proxy, npm proxy and certificate settings. The controller removes proxy passwords and other logins from error output before it shows, stores or sends it to an agent.
+- The controller runs Git outside the sandbox. It turns off hooks, file monitors and recorded conflict resolutions. It refuses a Git repository inside a checkout, and a Git filter or merge driver that runs a file from the checkout.
+- Locks are files under `stranded/` in the repository's common Git directory. SQLite takes the lock from the operating system, which releases it when the process ends. Nothing else is stored in these files. Never delete them while a run is active.
 
 ## 6. Sample product contract
 
@@ -138,3 +149,73 @@ The source checkout contains everything required to bootstrap a build after inst
 5. **Test both sides.** The [smoke test](../../.harness/tests/smoke.ts) runs outside the graph's gates. It exercises a change to the CLI and its payload, packs the verified revision and installs it into a separate prefix. It then initializes another Git project and tests the generated controller with simulated agents. Keeping this test outside the gates avoids recursively launching the workflow.
 
 Installing a newer CLI leaves existing harnesses unchanged. Compare a freshly generated directory against the committed copy before adopting an update. [ADR-0002](../../.project/adrs/ADR-0002-build-the-cli-from-the-repository-harness.md) records the trade-offs.
+
+## 9. Roadmap runs
+
+`stranded roadmap` builds many features in one run. It does not use the graph in section 2. The [quickstart](../../QUICKSTART.md#build-a-roadmap) covers its use, and [ADR-0006](../../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md) records the choices.
+
+| Module | Responsibility |
+| --- | --- |
+| [model.ts](../../.harness/src/roadmap/model.ts) | Validate the roadmap file and name the specification files. |
+| [journal.ts](../../.harness/src/roadmap/journal.ts) | Append events, read them back and refuse a second controller. |
+| [state.ts](../../.harness/src/roadmap/state.ts) | Compute the state of a run from its events, choose a route and build the report. |
+| [engine.ts](../../.harness/src/roadmap/engine.ts) | Run steps and checks, land features and resume. |
+| [checkout.ts](../../.harness/src/roadmap/checkout.ts) | Manage worktrees, merges, conflicts and protected files. |
+| [cli.ts](../../.harness/src/roadmap/cli.ts) and [simulate.ts](../../.harness/src/roadmap/simulate.ts) | Commands, approval in the terminal and the simulated agents of the demo. |
+
+### Journal and state
+
+Each run has one file, `.harness/.runs/<run>/journal.jsonl`, with one JSON event per line and a sequence number. The controller writes each event to disk before it acts on it. State is always computed from the events. A last line that was cut off is dropped. A damaged or missing line stops the run.
+
+A feature is `waiting`, `proposed`, `approved`, `queued`, `landed`, `failed` or `rejected`. The report shows a feature as `blocked` when something it depends on failed or was rejected.
+
+On resume, the controller removes its leftover worktrees and compares the journal with Git. If the branch holds a landing that was prepared but not recorded, it adds the missing event. If someone else moved the branch, it stops. Settings are read again.
+
+### Building a feature
+
+1. The specification is read from the starting commit or written by the architect. A person approves its exact text, which the journal stores with its SHA-256.
+2. When everything it depends on has landed, the feature gets a detached worktree on the newest tip. The controller commits the approved specification and runs setup.
+3. The developer step edits the files. The controller commits the result and keeps it at `refs/stranded/<run>/<feature>`.
+4. The controller refuses the commit if it changes a protected file or the specification, or implements nothing. Otherwise it runs setup, the `developer` checks and a review of that exact commit.
+5. A failure goes back to the developer with the error. A pass puts the feature in the landing queue.
+
+### Landing
+
+Only one loop moves the integration branch.
+
+1. It compares every queued feature with the tip, using `git merge-tree`. This needs Git 2.38 or later. A feature that conflicts goes back to its developer, but only one at a time for each contested file. It lands next once it is resolved.
+2. It merges up to `batch` of the others on the tip in a fresh checkout. It runs setup, the `landing` checks and a review on that exact commit, even for a single feature. A developer's own checkout can hold files that Git ignores, so it is never used for landing.
+3. After a pass, it records the intended move, updates the branch only if its tip has not changed, and records the landing.
+4. If the checks fail, it runs them for each feature alone, several at once. Features that fail alone go back, and the others are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
+5. A failure other than a conflict counts against the route that built the feature.
+
+With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
+
+### Routes, faults and cost
+
+For each developer step, the controller computes the expected cost of a passing result from each route, using the pass rate seen in this run. An untried route counts as one half. After `climbAfter` failures of one feature on a route, that feature moves to a later one. The architect and the reviewer have exactly one route.
+
+An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt.
+
+The cost of a call is the one its runner reports, then tokens times `price`, then the route's `cost`. A failed call is billed at `cost`. Calls cut off by a crash are added at their estimate on resume. Before each step, the controller adds the estimates of running calls to the amount spent, and pauses if the next one would cross `budgetUsd`.
+
+### Limits
+
+- One controller on one machine runs a roadmap. Losing the machine loses the run and its local branches.
+- The journal format has no version number yet. Finish or abandon open runs before updating the harness.
+- Pass rates start from nothing in every run.
+- A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
+- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
+
+## 10. Steps on AgentCore
+
+The `agentcore` runner sends one step to the same native agent, running in a Bedrock AgentCore session. The controller, Git and every check stay local. The [AgentCore guide](../../.harness/agentcore/README.md) covers settings, deployment and permissions, and [ADR-0007](../../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) the choice, which is still proposed.
+
+- **Submit and poll.** The controller sends the step with a job ID, then asks for its state until it is done. No request stays open for the length of the step, so the 15-minute limit on one AgentCore request does not apply. Sending the same job again does not start it twice.
+- **One session per step.** The controller stops the session when the step ends. A worker that hears nothing for 3 minutes cancels its job.
+- **What is sent.** The files committed at `HEAD`, the prompt and the model name. Git data, untracked files and environment files stay behind. A request holds up to 100 MB, which leaves about 75 MB for the compressed checkout.
+- **What comes back.** An answer, token counts and, for a step that may write, a patch of up to 10 MB. The controller treats it as untrusted. It refuses changes to links, submodules, `.git`, environment files, ignored files or anything outside the checkout. A roadmap run then applies its own protected file rules.
+- **What contains the agent.** In AWS, the session's microVM. The agent has only the file tool and cannot run commands or tests. A worker on this machine uses the write sandbox and accepts local connections only.
+- **Protocol.** Controller and worker refuse messages of another protocol version. The version of the image itself is not compared, so deploy a new image when you update the harness.
+
+The tests use workers on the same machine and a simulated service. Nothing has run on real AWS, and no automated test builds the container image.
