@@ -6,7 +6,7 @@ decision_date: "2026-12-29"
 decision_makers: [aletheia]
 supersedes: []
 superseded_by: null
-related: [PRD-0001, PRD-0003, ISSUE-0001, ISSUE-0003]
+related: [PRD-0001, PRD-0003, ISSUE-0001, ISSUE-0004]
 ---
 
 # ADR-0001 — Keep acceptance checks outside developer worktrees

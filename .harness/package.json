@@ -5,12 +5,15 @@
   "scripts": {
     "start": "tsx pipeline.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test --test-concurrency=2 --test-timeout=240000 tests/*.test.ts",
     "test:unit": "tsx --test tests/unit.test.ts",
-    "smoke": "tsx tests/smoke.ts"
+    "smoke": "tsx tests/smoke.ts",
+    "stress": "tsx tests/roadmap-stress.ts",
+    "practice": "tsx practice/next.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.109.1",
+    "@aws-sdk/client-bedrock-agentcore": "3.1195.0",
     "@strands-agents/sdk": "1.29.0",
     "openai": "6.49.0",
     "yaml": "2.9.1",
@@ -18,6 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "playwright-core": "1.63.0",
     "tsx": "4.23.16",
     "typescript": "5.9.3"
   },

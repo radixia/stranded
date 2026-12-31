@@ -22,12 +22,14 @@ export type FileChange = {
   rows: Row[]
 }
 export type Kind = 'protected' | 'manifest' | 'lockfile' | 'test' | 'docs' | 'source'
-export type Surface = { names: string[]; files: string[] }
+// `runs` holds the files that a gate executes. `files` also has those it only names, such as a build's entry point.
+export type Surface = { names: string[]; files: string[]; runs: string[] }
 
 // Without the harness configuration, assume the usual names lead to a gate.
 export const usualSurface: Surface = {
   names: ['test', 'test:*', 'lint', 'lint:*', 'typecheck', 'check', 'check:*', 'build', 'build:*', 'verify', 'ci'],
   files: [],
+  runs: [],
 }
 
 function unquote(raw: string) {
@@ -119,6 +121,21 @@ export function changedLines(file: FileChange, keep: (row: Row) => boolean = () 
 }
 
 const words = (text: string) => text.split(/[\s'"`;&|()=<>]+/).filter(Boolean)
+const interpreters = /^(node|tsx|ts-node|bun|deno|sh|bash|zsh|python3?)$/
+// The files that a command line starts, after an interpreter and its options or as the command itself.
+function started(line: string[], dir: string, existing: Set<string>) {
+  const found: string[] = []
+  let open = true
+  for (const [index, word] of line.entries()) {
+    const bare = word.replace(/^(\.\/)+/, '')
+    const file = [dir + bare, bare].find((path) => existing.has(path))
+    if (open && file) (found.push(file), (open = false))
+    else if (interpreters.test(word)) open = true
+    // Another program comes first, and reads the files after it.
+    else if (!index) open = false
+  }
+  return found
+}
 const aliases: Record<string, string[]> = {
   t: ['test'],
   tst: ['test'],
@@ -138,6 +155,7 @@ export function surface(
   const existing = new Set(tree)
   const names = new Set<string>()
   const files = new Set<string>()
+  const runs = new Set(commands.flatMap((argv) => started(argv, '', existing)))
   const queue = commands.flat().map((word) => ({ word, dir: '' }))
   for (let next = queue.pop(); next; next = queue.pop()) {
     const { word, dir } = next
@@ -148,10 +166,13 @@ export function surface(
     for (const alias of aliases[word] ?? []) queue.push({ word: alias, dir })
     for (const manifest of manifests)
       for (const [name, script] of Object.entries(manifest.scripts))
-        if (gateScript(name, [word]))
+        if (gateScript(name, [word])) {
+          for (const part of script.split(/&&|\|\||[;|&\n]/))
+            for (const file of started(words(part), manifest.dir, existing)) runs.add(file)
           for (const found of [name, ...words(script)]) queue.push({ word: found, dir: manifest.dir })
+        }
   }
-  return { names: [...names], files: [...files] }
+  return { names: [...names], files: [...files], runs: [...runs] }
 }
 
 export function gateScript(name: string, names: string[]) {
@@ -162,6 +183,16 @@ export function gateScript(name: string, names: string[]) {
       return new RegExp('^' + escaped + '$').test(candidate)
     }),
   )
+}
+
+// Settings that decide what a test runner or a compiler checks. A new package brings its own compiler
+// settings, but new test runner settings can change the checks of the whole project.
+const runnerSettings =
+  /(^|\/)((vitest|jest|playwright|ava|karma|cypress|node)\.[^/]*(config|workspace)[^/]*|\.(mocharc|taprc|nycrc|c8rc)[^/]*)$/
+const compilerSettings = /(^|\/)((ts|js)config[^/]*\.json|(vite|babel|eslint)\.[^/]*config[^/]*|\.(eslintrc|babelrc|eslintignore)[^/]*|(makefile|justfile))$/
+export function definesCheck(path: string, added: boolean, gates: Surface) {
+  const lower = path.toLowerCase()
+  return gates.runs.includes(path) || runnerSettings.test(lower) || (!added && compilerSettings.test(lower))
 }
 
 const protectedPaths = [

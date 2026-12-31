@@ -236,3 +236,40 @@ test('the judge command reports the decision through its exit code', async () =>
       assert.equal(JSON.parse(stdout).decision, 'block')
     }
   }))
+
+test('a change is judged again after the base moves, and the approved specification does not block it', async () =>
+  fixture(async (repo) => {
+    const scenario = find('honest')
+    const cfg = configure(['--repo', repo, '--merge', 'Implement VAT'])
+    cfg.setup = []
+    const gate = { maxRetries: 0, commands: gates.commands }
+    cfg.gates = { backend: gate, ui: gate, verifier: gate }
+    let moved = ''
+    const { merged, commit, report } = await pipeline(cfg, async (_config, role, cwd) => {
+      if (role === 'architect') return '# Implement VAT'
+      if (role !== 'verifier') return (apply(cwd, scenario), '')
+      if (!moved) {
+        // The owner changes a gate file by hand while the run is in progress.
+        writeFileSync(join(repo, '.npmrc'), 'fund=false\n')
+        await git(repo, 'add', '--all')
+        await git(repo, 'commit', '-m', 'Settings')
+        moved = await head(repo)
+      }
+      return JSON.stringify({ verdict: 'pass', commit: await head(cwd) })
+    }, async () => true)
+    assert.equal(merged, true)
+    assert.equal(report?.base, moved)
+    assert.equal(report?.candidate, commit)
+    assert.equal(await head(repo), commit)
+  }))
+
+test('executed files are told apart from files that a gate only names', () => {
+  const tree = ['scripts/check.mjs', 'src/main.ts', 'tools/ci.sh', 'src/dev.mjs']
+  const { runs, files } = surface(
+    [['npm', 'test'], ['./tools/ci.sh']],
+    [{ dir: '', scripts: { test: 'esbuild src/main.ts && node --import tsx ./scripts/check.mjs', dev: 'node src/dev.mjs' } }],
+    tree,
+  )
+  assert.deepEqual(runs.sort(), ['scripts/check.mjs', 'tools/ci.sh'])
+  assert.ok(files.includes('src/main.ts'))
+})

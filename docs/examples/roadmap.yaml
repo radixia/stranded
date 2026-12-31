@@ -1,0 +1,23 @@
+# An example roadmap for `stranded roadmap run`. Replace the features with your own.
+# See the "Build a roadmap" section of QUICKSTART.md for the rules and settings.
+name: Orders, first release
+# The approved PRDs behind these features. Their accepted ADRs are found by themselves.
+prds: [PRD-0001]
+features:
+  # With a requirement, an agent writes the specification. You read and approve it in the terminal.
+  - id: order-list
+    title: List the orders of one customer
+    requirement: |
+      Add a page that lists the orders of the signed-in customer, newest first, 20 per page.
+      Show a message when there are none.
+
+  # With a spec, Stranded uses a file that is already committed. You still approve it in the terminal.
+  - id: order-export
+    title: Export orders as CSV
+    spec: docs/specs/order-export.md
+
+  # Starts only after both features above have landed.
+  - id: order-export-button
+    title: Export from the order list
+    requirement: Add a button to the order list that downloads the CSV export of the orders shown.
+    dependsOn: [order-list, order-export]

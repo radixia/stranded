@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { chmodSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -7,7 +7,12 @@ const help = `Stranded — create and run a local development harness
 
   stranded init [directory] [--dry-run]   Create .harness/ in an existing project
   stranded check                          Check the current project's harness
-  stranded run [options] "feature"         Run the current project's harness
+  stranded plan "idea"                    From an idea to an approved roadmap file, with agents
+  stranded record new | approve           Write and approve PRDs and ADRs
+  stranded run --prd ID "feature"         Build one feature of an approved PRD
+  stranded roadmap run FILE               Build many approved features at once
+  stranded roadmap resume | status        Continue or inspect a roadmap run
+  stranded roadmap demo                   Try it with simulated agents
   stranded judge [options]                Judge a committed change against its base
   stranded --version                      Print the CLI version
 
@@ -52,11 +57,14 @@ function run(args) {
     throw Error('Run stranded init first or switch to the project root.')
   const tsx = join(cwd, 'node_modules/tsx/package.json')
   if (!stat(tsx)?.isFile()) throw Error('Install dependencies with npm --prefix .harness ci --ignore-scripts')
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'pipeline.ts', ...args], {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'pipeline.ts', ...args], {
     cwd, stdio: 'inherit', env: { ...process.env, INIT_CWD: process.cwd() },
   })
-  if (result.error) throw result.error
-  process.exitCode = result.status ?? 1
+  // Ctrl+C reaches the controller by itself. Wait for it, so that it can stop in an orderly way.
+  process.on('SIGINT', () => {})
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+  child.on('error', (error) => { console.error(error.message); process.exitCode = 1 })
+  child.on('close', (code) => { process.exitCode = code ?? 1 })
 }
 
 function main({ version, files }) {
@@ -69,6 +77,9 @@ function main({ version, files }) {
     else if (command === 'check') run(['--check', ...args])
     else if (command === 'judge') run(['--judge', ...args])
     else if (command === 'run') run(args)
+    else if (command === 'record') run(['--record', ...args])
+    else if (command === 'plan') run(['--plan', ...args])
+    else if (command === 'roadmap') run(['--roadmap', ...args])
     else throw Error('Unknown command. Run stranded --help.')
   } catch (error) {
     console.error(error.message)

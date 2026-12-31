@@ -1,9 +1,10 @@
-import { git, gitRaw, type Worktrees } from './git.js'
+import { flat, git, gitRaw, type Worktrees } from './git.js'
 import { isolated } from './process.js'
 import { fsTool } from './strands-coder.js'
 import {
   changedLines,
   classify,
+  definesCheck,
   decide,
   inspect,
   parseDiff,
@@ -29,6 +30,10 @@ type Request = {
   candidate: string
   setup: string[][]
   commands: string[][]
+  // A record the owner approved during this run. It may differ from the base only if it is exactly this version.
+  approved?: { path: string; commit: string }
+  // False to skip undoing and breaking the change, when that already happened for the same work.
+  probes?: boolean
 }
 // Each probe runs every gate once. Beyond this, a person reads the rest.
 export const maxProbes = 20
@@ -37,14 +42,11 @@ export const maxFaults = 20
 const literal = (cwd: string, ...args: string[]) => git(cwd, '--literal-pathspecs', ...args)
 const list = (output: string) => output.split('\0').filter(Boolean)
 
-export async function inspectChange({ repo, base, candidate, setup, commands }: Request) {
-  await git(repo, 'merge-base', '--is-ancestor', base, candidate).catch(() => {
-    throw Error('The base must be an ancestor of the candidate')
-  })
+// What the approved gates reach. The candidate cannot say which scripts matter.
+async function approvedSurface(repo: string, base: string, commands: string[][]) {
   const tree = list(await gitRaw(repo, 'ls-tree', '-r', '-z', '--name-only', base))
   const manifests = []
   for (const path of tree.filter((file) => /(^|\/)package\.json$/.test(file) && !file.includes('node_modules/'))) {
-    // Read the approved manifest. The candidate cannot say which scripts matter.
     try {
       const { scripts = {} } = JSON.parse(await git(repo, 'show', base + ':' + path))
       manifests.push({ dir: path.slice(0, -'package.json'.length), scripts })
@@ -52,13 +54,31 @@ export async function inspectChange({ repo, base, candidate, setup, commands }: 
       throw Error('Unreadable approved manifest: ' + path)
     }
   }
-  const gates = surface([...setup, ...commands], manifests, tree)
+  return { tree, gates: surface(commands, manifests, tree) }
+}
+
+// Changed files that decide what the checks of a roadmap run do.
+export async function checkFiles(repo: string, base: string, candidate: string, commands: string[][]) {
+  const changed = list(await gitRaw(repo, 'diff', '--name-status', '--no-renames', '--no-ext-diff', '-z', base, candidate))
+  const { gates } = await approvedSurface(repo, base, commands)
+  return changed.filter((path, i) => i % 2 && definesCheck(path, changed[i - 1] === 'A', gates))
+}
+
+export async function inspectChange({ repo, base, candidate, setup, commands, approved }: Request) {
+  await git(repo, 'merge-base', '--is-ancestor', base, candidate).catch(() => {
+    throw Error('The base must be an ancestor of the candidate')
+  })
+  const { tree, gates } = await approvedSurface(repo, base, [...setup, ...commands])
   // --text and --no-textconv stop attributes from hiding content.
   const options = ['--no-renames', '--no-ext-diff', '--no-textconv']
   const files: FileChange[] = []
   const changed = list(await gitRaw(repo, 'diff', ...options, '--name-status', '-z', base, candidate))
   for (let i = 0; i < changed.length; i += 2) {
     const [letter, path] = [changed[i], changed[i + 1]]
+    if (path === approved?.path) {
+      const entry = (commit: string) => gitRaw(repo, '--literal-pathspecs', 'ls-tree', '-z', commit, '--', path)
+      if ((await entry(candidate)) === (await entry(approved.commit))) continue
+    }
     const status = letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified'
     try {
       const diff = await gitRaw(
@@ -100,6 +120,12 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
     for (const { path } of changed.filter((file) => tree.has(file.path)))
       await literal(cwd, 'checkout', '-f', base, '--', path)
   }
+  async function reset() {
+    // The candidate's code has run here. It must not leave a repository whose settings Git would obey.
+    await flat(cwd)
+    await git(cwd, 'reset', '--hard', '-q', candidate)
+    await git(cwd, 'clean', '-fdq')
+  }
   async function attempt(cwd: string, steps: string[][], name: Check['name'], path = '', detail = '') {
     let log = ''
     try {
@@ -111,7 +137,7 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
     return !log
   }
   const everything = [...setup, ...commands]
-  const cwd = await trees.add('judge', candidate)
+  const cwd = await trees.add('judge-' + candidate.slice(0, 12), candidate)
   await restore(cwd, gateFiles)
   let sound = await attempt(cwd, everything, 'gates')
   if (!sound) add('gates-failed', 'block', undefined)
@@ -119,7 +145,7 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
   // A changed test may follow the spec or hide a fault. Ask the approved version.
   const edited = of('test').filter((file) => tree.has(file.path))
   if (sound && edited.length) {
-    const fresh = await trees.add('judge-tests', candidate)
+    const fresh = await trees.add('judge-tests-' + candidate.slice(0, 12), candidate)
     await restore(fresh, [...gateFiles, ...edited])
     if (!(await attempt(fresh, everything, 'approved-tests'))) {
       sound = false
@@ -129,7 +155,7 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
 
   // Undo one source file at a time. If every gate still passes, nothing in the
   // evidence depends on that file.
-  if (sound && !blocked.size) {
+  if (sound && !blocked.size && request.probes !== false) {
     const sources = of('source')
     const noticed: FileChange[] = []
     for (const [index, file] of sources.entries()) {
@@ -137,8 +163,7 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
         add('not-probed', 'person', file)
         continue
       }
-      await git(cwd, 'reset', '--hard', '-q', candidate)
-      await git(cwd, 'clean', '-fdq')
+      await reset()
       await restore(cwd, [file])
       if (await attempt(cwd, commands, 'revert', file.path)) add('unnoticed-change', 'person', file)
       else noticed.push(file)
@@ -148,8 +173,7 @@ export async function judge(request: Request, trees: Worktrees): Promise<Report>
     const step = Math.max(1, planted.length / maxFaults)
     for (let index = 0; index < planted.length; index += step) {
       const { path, line, detail, content } = planted[Math.floor(index)]
-      await git(cwd, 'reset', '--hard', '-q', candidate)
-      await git(cwd, 'clean', '-fdq')
+      await reset()
       const lines = [{ path, side: 'new' as const, start: line, end: line }]
       try {
         // The candidate's code has run here, so write only through the sandbox.
