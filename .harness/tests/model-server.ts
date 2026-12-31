@@ -27,7 +27,7 @@ export type Options = {
   perSecond?: number
   retryAfter?: number
 }
-export type Seen = { at: number; provider: string; status: number; attempt: string; authorized: boolean }
+export type Seen = { at: number; provider: string; status: number; attempt: string; authorized: boolean; usage?: Usage }
 type Frame = [type: string, body: object]
 type Provider = {
   name: string
@@ -38,7 +38,7 @@ type Provider = {
   type: string
 }
 type Call = { id: string; name: string; input: string }
-type Usage = { fresh: number; cached: number; output: number }
+type Usage = { fresh: number; cached: number; written: number; output: number }
 
 const split = (text: string, chunks: number) => {
   const size = Math.max(1, Math.ceil(text.length / chunks))
@@ -71,7 +71,7 @@ const anthropic: Provider = {
     return [
       ['message_start', { message: {
         id: 'msg_test', type: 'message', role: 'assistant', model: 'stand-in', content: [], stop_reason: null, stop_sequence: null,
-        usage: { input_tokens: usage.fresh, cache_read_input_tokens: usage.cached, cache_creation_input_tokens: 0, output_tokens: 1 },
+        usage: { input_tokens: usage.fresh, cache_read_input_tokens: usage.cached, cache_creation_input_tokens: usage.written, output_tokens: 1 },
       } }],
       ...blocks.flatMap(({ start, deltas }, index): Frame[] => [
         ['content_block_start', { index, content_block: start }],
@@ -168,8 +168,8 @@ const bedrock: Provider = {
         ])),
     ['messageStop', { stopReason: typeof turn === 'string' ? 'end_turn' : 'tool_use' }],
     ['metadata', { usage: {
-      inputTokens: usage.fresh, outputTokens: usage.output, cacheReadInputTokens: usage.cached,
-      totalTokens: usage.fresh + usage.cached + usage.output,
+      inputTokens: usage.fresh, outputTokens: usage.output, cacheReadInputTokens: usage.cached, cacheWriteInputTokens: usage.written,
+      totalTokens: usage.fresh + usage.cached + usage.written + usage.output,
     }, metrics: { latencyMs: 1 } }],
   ],
   encode: eventStream,
@@ -195,10 +195,11 @@ export async function modelServer(options: Options = {}) {
     if (options.perSecond !== undefined && accepted.length >= options.perSecond)
       fault = { kind: 'status', status: 429, retryAfter: options.retryAfter ?? 1 }
     const status = fault?.kind === 'status' ? fault.status : 200
-    seen.push({
+    const entry: Seen = {
       at: now, provider: provider.name, status, attempt: String(req.headers['x-stainless-retry-count'] ?? ''),
       authorized: !!(req.headers['x-api-key'] || req.headers.authorization),
-    })
+    }
+    seen.push(entry)
     if (fault?.kind === 'refuse') return void res.destroy()
     if (fault?.kind === 'status') {
       const type = { 429: 'rate_limit_error', 529: 'overloaded_error' }[fault.status] ?? 'api_error'
@@ -220,10 +221,10 @@ export async function modelServer(options: Options = {}) {
       const reply = fault?.kind === 'nonsense' ? [{ id: 'tool_x' + number, name: 'no_such_tool', input: '{"half' }]
         : 'answer' in turn ? turn.answer : calls(turn.actions)
       const input = Math.ceil(body.length / 4)
-      const frames = provider.frames(reply, options.chunks ?? 4, {
-        fresh: cached ? Math.ceil(input / 10) : input, cached: cached ? input - Math.ceil(input / 10) : 0,
-        output: Math.ceil(JSON.stringify(reply).length / 4),
-      })
+      const part = cached ? Math.ceil(input / 20) : 0
+      const usage = { fresh: cached ? part : input, written: part, cached: cached ? input - 2 * part : 0, output: Math.ceil(JSON.stringify(reply).length / 4) }
+      entry.usage = usage
+      const frames = provider.frames(reply, options.chunks ?? 4, usage)
       res.writeHead(200, { 'content-type': provider.type })
       const middle = Math.floor(frames.length / 2)
       for (const [i, frame] of frames.entries()) {

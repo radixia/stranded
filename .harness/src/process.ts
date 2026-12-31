@@ -12,7 +12,15 @@ type Failure = { stderr?: string; stdout?: string; code?: string; signal?: strin
 
 // A failed agent step: what it used anyway, and why it ended. 'stopped' means that the agent ran and reached
 // a limit, so the same thing again would do the same. 'throttled' means that the service was too busy.
-type Details = { usage?: { inputTokens: number; outputTokens: number; costUsd?: number }; kind?: 'stopped' | 'throttled'; retryAfterMs?: number }
+// Cached tokens are not part of `inputTokens`. A runner that cannot tell them apart leaves them in there.
+export type Usage = { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd?: number }
+// In USD, with a price per million tokens. Writing to the cache for five minutes costs a quarter more than
+// sending the text, and reading a tenth. Some models read for less, so this never counts too little.
+export const priced = ({ inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0 }: Usage, price: { input: number; output: number }) =>
+  ((inputTokens + 1.25 * cacheWriteTokens + 0.1 * cacheReadTokens) * price.input + outputTokens * price.output) / 1e6
+export const unused = (u: Usage) => !u.inputTokens && !u.outputTokens && !u.cacheReadTokens && !u.cacheWriteTokens
+
+type Details = { usage?: Usage; kind?: 'stopped' | 'throttled'; retryAfterMs?: number }
 export class StepError extends Error {
   usage?: Details['usage']
   kind?: Details['kind']

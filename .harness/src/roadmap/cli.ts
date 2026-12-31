@@ -42,6 +42,12 @@ const chainLine = (chain: string[], total: number) =>
   'Longest chain of dependencies: ' + chain.length + ' of ' + total + ' features' +
   (chain.length > 1 ? ', which can only land one after the other: ' + (chain.length > 8 ? [...chain.slice(0, 4), '…', ...chain.slice(-3)] : chain).join(' → ') : '')
 
+// Why a feature failed, on one line. The last problem starts on a line of its own.
+const why = (detail: string) => {
+  const [first, ...rest] = plain(detail).split('\n').map((line) => line.trim()).filter(Boolean)
+  return (first?.endsWith(':') ? [first, rest.slice(0, 3).join(' / ')].join(' ') : first ?? '').slice(0, 300)
+}
+
 export function render(s: Summary) {
   const left = s.total - s.landed - s.failed - s.rejected - s.blocked
   const lines = [
@@ -78,7 +84,7 @@ export function render(s: Summary) {
   ]
   for (const f of s.features)
     if (['failed', 'rejected', 'blocked'].includes(f.status))
-      lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + plain(f.detail).split('\n')[0].slice(0, 160) : ''))
+      lines.push('  ' + f.status + '  ' + f.id + (f.detail ? '  ' + why(f.detail) : ''))
   const flaky = Object.entries(s.flakyChecks)
   if (flaky.length)
     lines.push('Unreliable checks, which failed and then passed on the same commit:', ...flaky.map(([command, n]) => '  ' + n + ' × ' + plain(command).split('\n')[0].slice(0, 160)))
@@ -138,7 +144,7 @@ function progress(log: (text: string) => void) {
     if (event.type === 'landing.discarded') log('× ' + event.features.join(', ') + ' will be checked again, because an earlier candidate failed')
     if (event.type === 'landing.returned') log('← ' + event.feature + ' goes back to its developer: ' + event.kind)
     if (event.type === 'landing.landed' && event.features.length) log('✓ ' + event.features.join(', ') + '  [' + landed + '/' + state.features.size + ']')
-    if (event.type === 'feature.failed') log('✗ ' + event.feature + ': ' + event.detail.split('\n')[0])
+    if (event.type === 'feature.failed') log('✗ ' + event.feature + ': ' + why(event.detail))
   }
 }
 

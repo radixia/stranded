@@ -1,6 +1,7 @@
+import type { Usage } from '../process.js'
+export type { Usage }
 import type { Feature } from './model.js'
 
-export type Usage = { inputTokens: number; outputTokens: number; costUsd?: number }
 // Where the cost of a call comes from: its runner, its tokens and a price, or only the `cost` in the settings.
 export type Source = 'reported' | 'computed' | 'estimated'
 export type Kind = 'checks' | 'evaluation' | 'review' | 'guard' | 'conflict'

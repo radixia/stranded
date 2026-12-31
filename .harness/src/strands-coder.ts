@@ -10,11 +10,10 @@ import { OpenAIModel } from '@strands-agents/sdk/models/openai'
 import { APIConnectionError as OpenAIConnectionError } from 'openai'
 import { z } from 'zod'
 import { dir, type Spec } from './config.js'
-import { Gate, interruptible, isolated, StepError } from './process.js'
+import { Gate, interruptible, isolated, priced, StepError, unused, type Usage } from './process.js'
 
 export const fsTool = resolve(dir, 'tools/fs.sh')
 export type Execute = (cwd: string, argv: string[], writable: boolean) => Promise<string>
-export type Usage = NonNullable<StepError['usage']>
 export type StepResult = { output: string; usage?: Usage }
 
 // Starting a process stops the whole controller for some milliseconds, and hundreds of sandboxes at once stop
@@ -69,12 +68,14 @@ export function workspaceTools(
 async function createModel(spec: Spec, region?: string): Promise<Model> {
   const clientConfig = { maxRetries: 0 }
   if (spec.provider === 'openai') return new OpenAIModel({ modelId: spec.model, clientConfig })
-  if (spec.provider !== 'bedrock') return new AnthropicModel({ modelId: spec.model, clientConfig })
+  // Every turn sends the whole conversation again. From the cache, that costs a tenth.
+  const cacheConfig = { strategy: 'auto' } as const
+  if (spec.provider !== 'bedrock') return new AnthropicModel({ modelId: spec.model, clientConfig, cacheConfig })
   region ??= process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION
   // Strands would silently pick us-west-2, which can break data residency rules.
   if (!region) throw Error('Set agentcore.region or AWS_REGION to use Bedrock')
   const { BedrockModel } = await import('@strands-agents/sdk/models/bedrock')
-  return new BedrockModel({ modelId: spec.model, region, clientConfig: { maxAttempts: 1 } })
+  return new BedrockModel({ modelId: spec.model, region, clientConfig: { maxAttempts: 1 }, cacheConfig })
 }
 
 type Reason = {
@@ -184,16 +185,18 @@ async function work(
     if (!error || judge(error).refused) unknown--
   })
   // Failed steps cost money too. Zero means that nothing was used, and undefined that we cannot tell.
-  const usage = () => {
-    const { inputTokens, outputTokens } = agent.metrics.accumulatedUsage
-    return inputTokens || outputTokens || !unknown ? { inputTokens, outputTokens } : undefined
+  const used = (): Usage => {
+    const { inputTokens, outputTokens, cacheReadInputTokens, cacheWriteInputTokens } = agent.metrics.accumulatedUsage
+    // OpenAI counts cached tokens in the input too, and here they get no discount.
+    if (spec.provider === 'openai' || !(cacheReadInputTokens || cacheWriteInputTokens)) return { inputTokens, outputTokens }
+    return { inputTokens, outputTokens, cacheReadTokens: cacheReadInputTokens ?? 0, cacheWriteTokens: cacheWriteInputTokens ?? 0 }
   }
+  const usage = () => (unused(used()) && unknown ? undefined : used())
   let capped = false
   // The SDK has limits on tokens, but input and output have different prices.
   if (cap)
     agent.addHook(BeforeModelCallEvent, (event) => {
-      const { inputTokens, outputTokens } = agent.metrics.accumulatedUsage
-      if ((inputTokens * cap.price.input + outputTokens * cap.price.output) / 1e6 < cap.maxCost) return
+      if (priced(used(), cap.price) < cap.maxCost) return
       capped = true
       event.cancel = 'at the cost limit'
     })

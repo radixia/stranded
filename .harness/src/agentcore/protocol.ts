@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 // What the controller and a worker say to each other in POST /invocations.
 // Both sides validate everything: neither trusts the other's bytes.
-export const VERSION = 4
+export const VERSION = 5
 export const SESSION_HEADER = 'x-amzn-bedrock-agentcore-runtime-session-id'
 
 // InvokeAgentRuntime takes at most 100,000,000 bytes, so the base64 checkout, prompt and
@@ -45,7 +45,10 @@ export type Request = z.infer<typeof request>
 export type Start = Extract<Request, { action: 'start' }>
 
 // Far more than an agent can use in its 60 turns. A worker must not be able to spend the budget with a number.
-const usage = z.strictObject({ inputTokens: z.number().int().min(0).max(2e8), outputTokens: z.number().int().min(0).max(2e7) })
+const input = z.number().int().min(0).max(2e8)
+const usage = z.strictObject({
+  inputTokens: input, outputTokens: z.number().int().min(0).max(2e7), cacheReadTokens: input.optional(), cacheWriteTokens: input.optional(),
+})
 export const MAX_RETRY_AFTER = 3_600_000
 const reply = { version: z.literal(VERSION), jobId }
 export const response = z.discriminatedUnion('status', [

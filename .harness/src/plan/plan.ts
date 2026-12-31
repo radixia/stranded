@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { configure, dir, placesOf, roadmapSettings, type Config, type Settings } from '../config.js'
 import { head, hold } from '../git.js'
 import { adrId, findRecord, newRecord, prdId, readable, recordFiles, setHeader, settle, writeRecord } from '../planning.js'
-import { StepError, redact } from '../process.js'
+import { StepError, priced, redact, unused, type Usage } from '../process.js'
 import { Checkouts, Limit } from '../roadmap/checkout.js'
 import { type Worker } from '../roadmap/engine.js'
 import { hidden, plain, readRoadmap } from '../roadmap/model.js'
@@ -133,9 +133,9 @@ export class Planner {
         this.state.calls[key] = reserved
         this.save()
         let cost: number | undefined
-        const price = (usage?: { inputTokens: number; outputTokens: number; costUsd?: number }) =>
-          usage?.costUsd ?? (usage && !usage.inputTokens && !usage.outputTokens ? 0
-            : usage && route.price ? (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6 : undefined)
+        const price = (usage?: Usage) =>
+          usage?.costUsd ?? (usage && unused(usage) ? 0
+            : usage && route.price ? priced(usage, route.price) : undefined)
         try {
           const { output, usage } = await this.deps.worker(role, route, this.cwd, prompt, ['plan'])
           cost = price(usage)

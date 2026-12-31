@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { dir, placesOf, type Config, type Route, type Settings } from '../config.js'
 import { filled, isCore, type Kind as StepKind } from '../roles.js'
 import { baseline, clean, head, locked, promote } from '../git.js'
-import { StepError, clip, discard, isolated, logins, redact } from '../process.js'
+import { StepError, clip, discard, isolated, logins, priced, redact, unused } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
 import { Checkouts, Conflict, Limit, beyond, conflicts, forbidden, g, isAncestor, keepLanded, keepPartial, matching, merge, record, some, undo, unresolved } from './checkout.js'
@@ -392,9 +392,8 @@ export class Engine {
         const cost = (usage?: Usage): { cost?: number; source?: Source } => {
           if (usage?.costUsd !== undefined) return { cost: usage.costUsd, source: 'reported' }
           // Nothing was used, for example because the call was refused outright.
-          if (usage && !usage.inputTokens && !usage.outputTokens) return { cost: 0, source: 'reported' }
-          if (usage && route.price)
-            return { cost: (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6, source: 'computed' }
+          if (usage && unused(usage)) return { cost: 0, source: 'reported' }
+          if (usage && route.price) return { cost: priced(usage, route.price), source: 'computed' }
           // It may have cost as much as was set aside for it, or as the dearest call since.
           const guess = this.reserved({ role, route: route.name, cost: reserved })
           return guess === undefined ? {} : { cost: guess, source: 'estimated' }

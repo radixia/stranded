@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Spec } from '../src/config.js'
-import { discard, StepError, temp } from '../src/process.js'
+import { discard, priced, StepError, temp, type Usage } from '../src/process.js'
 import { runStep } from '../src/runner.js'
 import { withEnv, type Fault } from './model-server.js'
 import { build, checkouts, claude, cloud, config, realWorker, served } from './runners-setup.js'
@@ -25,7 +25,7 @@ for (const where of ['strands', 'agentcore'] as const) {
   test('a failed ' + where + ' step reports its usage and why it ended', () =>
     checkouts(['adds-1'], async (at) => {
       for (const [fault, prompt, message, kind, retryAfterMs, maxCost] of [
-        [undefined, many, /Agent stopped: at the cost limit of \$0\.02 for one call/, 'stopped', undefined, 0.02],
+        [undefined, many, /Agent stopped: at the cost limit of \$0\.01 for one call/, 'stopped', undefined, 0.01],
         [undefined, many, /Agent stopped: limitTurns/, 'stopped', undefined],
         [{ kind: 'status', status: 401 }, build('adds-1'), /_error/, undefined, undefined],
         [{ kind: 'status', status: 429, retryAfter: 1800 }, build('adds-1'), /_error/, 'throttled', 1_800_000],
@@ -38,7 +38,7 @@ for (const where of ['strands', 'agentcore'] as const) {
             assert.equal(error.kind, kind)
             assert.equal(error.retryAfterMs, retryAfterMs)
             if (maxCost) {
-              const spent = (usage: { inputTokens: number; outputTokens: number }) => (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1e6
+              const spent = (usage: Usage) => priced(usage, price)
               const { usage } = error
               // The same prompt always costs the same per turn, or a little more as it grows.
               assert.ok(server.seen.length > 1 && server.seen.length < 60, server.seen.length + ' turns')
