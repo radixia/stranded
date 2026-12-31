@@ -104,6 +104,15 @@ test('a mix of failing, conflicting and dependent features ends', { timeout: 300
     return normal(role, ...rest) } })).run()
   assert.equal(r.landed, 20, JSON.stringify([r.outcome, r.failed, r.blocked, r.detail]))
 }))
+test('the report says why a feature failed', () => product(async (s) => {
+  s.settings.attempts = 2
+  const worker = but('developer', async () => {
+    throw new StepError('Agent stopped: out of time', { usage: { inputTokens: 1, outputTokens: 1 }, kind: 'stopped' })
+  })
+  const r = await (await start(s, [one('a')], { worker })).run()
+  assert.equal(r.failed, 1, r.detail)
+  assert.match(render(r), /failed  a  No passing result after 2 failed attempts.* Last problem: .*out of time/)
+}))
 test('a refused change to a protected file is kept as a patch for the owner', () => product(async (s) => {
   const worker = but('developer', async (role, route, cwd, prompt, features, normal) => {
     const answer = await normal(role, route, cwd, prompt, features)

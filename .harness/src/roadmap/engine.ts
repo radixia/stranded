@@ -6,9 +6,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { dir, placesOf, type Config, type Route, type Settings } from '../config.js'
 import { filled, isCore, type Kind as StepKind } from '../roles.js'
 import { baseline, clean, head, locked, promote } from '../git.js'
-import { StepError, clip, discard, isolated, logins, redact } from '../process.js'
+import { StepError, clip, discard, isolated, logins, priced, redact, unused } from '../process.js'
 import { verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
+import { Packages } from './packages.js'
 import { Checkouts, Conflict, Limit, beyond, conflicts, forbidden, g, isAncestor, keepLanded, keepPartial, matching, merge, record, some, undo, unresolved } from './checkout.js'
 import { Journal } from './journal.js'
 import { named, odd, Sealed, withoutLines, type Files } from './sealed.js'
@@ -61,6 +62,12 @@ class Unfit extends Rejection {
     super('evaluation', message)
   }
 }
+// A reviewer was stopped before it said anything, for example at its cost limit. The developer has nothing to correct.
+class NoVerdict extends Rejection {
+  constructor(role: string, problem: string) {
+    super('review', 'No verdict from ' + role + '. ' + problem)
+  }
+}
 // A combined commit on its way to the integration branch, built on the tip or on the lane before it.
 type Lane = {
   onto: string
@@ -88,6 +95,17 @@ async function every<T>(work: Promise<T>[]) {
   if (failed.length) throw failed.find((error) => !(error instanceof Rejection)) ?? failed[0]
   return results.map((r) => (r as PromiseFulfilledResult<T>).value)
 }
+// The answers of several reviewers. What one of them found counts, even if another was stopped.
+async function heard(work: Promise<string>[]) {
+  let silent: NoVerdict | undefined
+  const answers = await every(work.map((w) => w.catch((error) => {
+    if (!(error instanceof NoVerdict)) throw error
+    silent ??= error
+    return ''
+  })))
+  return { answers, silent }
+}
+const aside = ({ message }: NoVerdict) => 'Set aside with its work kept. Raise the limit that stopped the reviewer, then resume with --retry. Last problem:\n' + message
 // Text from agents and commands, for the journal, reports and prompts. Removing escapes can join a
 // password that was split by them, so look for logins before and after, and only then shorten.
 const excerpt = (error: unknown) =>
@@ -109,6 +127,7 @@ const capacity = (settings: Settings) => {
 export class Engine {
   private readonly checkouts: Checkouts
   private readonly sealed: Sealed
+  private readonly packages: Packages
   // What nobody may read, and what the authors of hidden tests may not read either.
   private hide: string[] = []
   private hideCode: string[] = []
@@ -146,6 +165,8 @@ export class Engine {
       if (!check && !scenarios)
         throw Error('Say how ' + id + " runs the tests it writes: testCheck: [node, --test, '{files}'] in the roadmap section of harness.yaml. With testCheck: false, developers write the tests of their own features")
     this.checkouts = new Checkouts(config.repo, state.run)
+    this.packages = new Packages(this.checkouts, config.setup, settings.packages, () => this.hideRun, (event) => this.emit({ type: 'packages.prepared', ...event }))
+    this.checkouts.reserve = { checkouts: settings.lanes, setups: settings.checks }
     this.sealed = new Sealed(config.repo, state.run, dirname(journal.file))
     const { shared, own } = placesOf(settings)
     const all = new Limit(shared ?? 1)
@@ -242,7 +263,7 @@ export class Engine {
       if (browser?.mockups) this.mockups = await readMockups(this.config.repo, state.base, browser.mockups)
       if (evaluations) await this.prepareEvaluations(evaluations)
       if (this.mockups.length || this.evaluations.length || this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
-        this.sealed.clear()
+        await this.sealed.clear()
         // Other steps keep the messages of their agents in temporary folders.
         this.hide = [...this.sealed.hidden(), tmpdir(), ...(this.evaluations.length ? this.envFiles() : [])]
         this.hideCode = [
@@ -292,7 +313,7 @@ export class Engine {
     } finally {
       await this.checkouts.clear().catch((error) => console.warn('Check temporary worktrees:', excerpt(error)))
       await this.relay?.close()
-      if (this.hide.length) this.sealed.clear()
+      if (this.hide.length) await this.sealed.clear()
       const kept = new Set(state.unclear.map((u) => this.screens(u.commit)))
       if (existsSync(this.screens(''))) for (const name of readdirSync(this.screens(''))) if (!kept.has(this.screens(name))) discard(this.screens(name))
       this.journal.close()
@@ -323,7 +344,7 @@ export class Engine {
     const begin = Date.now()
     await this.checkouts.use('base', this.state.base, async (cwd) => {
       try {
-        await this.install(cwd)
+        await this.install(cwd, this.state.base)
         const { landing, developer } = this.settings
         const known = new Set(landing.map((argv) => JSON.stringify(argv)))
         await this.commands(cwd, [...landing, ...developer.filter((argv) => !known.has(JSON.stringify(argv)))])
@@ -341,10 +362,11 @@ export class Engine {
     this.emit({ type: 'base.checked', ms: Date.now() - begin })
   }
   // Setup often downloads things, so a failure may pass by itself.
-  private async install(cwd: string) {
+  private async install(cwd: string, commit?: string) {
     for (let fault = 0; ; fault++)
       try {
-        return await this.commands(cwd, this.config.setup)
+        await this.checkouts.watched(cwd, () => this.packages.install(cwd, commit))
+        return await this.checkouts.measure(cwd)
       } catch (error) {
         await this.pause()
         if (fault >= Math.min(2, this.settings.faults)) throw error
@@ -392,9 +414,8 @@ export class Engine {
         const cost = (usage?: Usage): { cost?: number; source?: Source } => {
           if (usage?.costUsd !== undefined) return { cost: usage.costUsd, source: 'reported' }
           // Nothing was used, for example because the call was refused outright.
-          if (usage && !usage.inputTokens && !usage.outputTokens) return { cost: 0, source: 'reported' }
-          if (usage && route.price)
-            return { cost: (usage.inputTokens * route.price.input + usage.outputTokens * route.price.output) / 1e6, source: 'computed' }
+          if (usage && unused(usage)) return { cost: 0, source: 'reported' }
+          if (usage && route.price) return { cost: priced(usage, route.price), source: 'computed' }
           // It may have cost as much as was set aside for it, or as the dearest call since.
           const guess = this.reserved({ role, route: route.name, cost: reserved })
           return guess === undefined ? {} : { cost: guess, source: 'estimated' }
@@ -427,7 +448,7 @@ export class Engine {
       // The agent ran and gave up, for example at its turn limit. The same call would end the same way.
       if (failure.error instanceof StepError && failure.error.kind === 'stopped') {
         if (kind === 'specify' || kind === 'advise' || kind === 'test') throw Error(problem)
-        throw new Rejection(kind === 'review' ? 'review' : 'checks', problem)
+        throw kind === 'review' ? new NoVerdict(role, problem) : new Rejection('checks', problem)
       }
       if (fault === 0) succeeded = this.succeeded
       if (fault >= this.settings.faults) {
@@ -613,7 +634,8 @@ export class Engine {
         // Give the developer a working checkout, unless a manifest may still have conflict marks in it.
         if (!installed && !marked.length && !f.unchecked)
           await this.checks.run(async () => {
-            await this.install(cwd).catch((error) => {
+            // In an open merge, the manifests are not those of any commit yet.
+            await this.install(cwd, silent.length ? undefined : await head(cwd)).catch((error) => {
               throw error instanceof Halt ? error : new Halt('Setup keeps failing on unchanged code. ' + excerpt(error))
             })
           }, Rank.setup)
@@ -683,6 +705,7 @@ export class Engine {
           await this.review(cwd, revision, [f], 'feature')
           this.emit({ type: 'feature.queued', feature: f.id, revision, base, route: route.name })
         } catch (error) {
+          if (error instanceof NoVerdict) throw Error(aside(error))
           if (!(error instanceof Rejection)) throw error
           // Perhaps it only lacks something that landed during the attempt. Find out before blaming anyone.
           const tip = state.tip
@@ -697,7 +720,7 @@ export class Engine {
           this.emit({ type: 'work.failed', feature: f.id, kind: error.kind, route: route.name, detail: error.message, patch: error.patch })
         }
       }
-    }) } finally {
+    }, true) } finally {
       await sealing.catch(() => {})
     }
   }
@@ -801,11 +824,12 @@ export class Engine {
   // Tests by agents that see the specification and not the code. Says whether anything is new.
   private async seal(f: FeatureState, note?: string, again = false) {
     const roles = this.testers(true).filter((r) => (note ? !!r.scenarios === again : !f.sealed?.[r.id]))
+    const { tip } = this.state
     const changed = await every(roles.map(({ id, writes, tests = writes!, check, browser, scenarios }) =>
-      this.sealed.use(f.id, this.state.tip, async (cwd) => {
+      this.sealed.use(f.id, tip, async (cwd) => {
         await isolated(cwd, [fsTool, 'write', specFile(f.id), f.text + '\n'], true, this.hide)
         const start = await record(cwd, 'docs: record approved specification ' + f.id)
-        if (!scenarios) await this.checks.run(() => this.install(cwd), Rank.setup)
+        if (!scenarios) await this.checks.run(() => this.install(cwd, tip), Rank.setup)
         const old = f.sealed?.[id]?.files
         if (old) await this.sealed.place(cwd, old, 'Earlier tests')
         let files: Files = {}
@@ -1038,7 +1062,7 @@ export class Engine {
         await this.commands(cwd, [argv])
       }
       try {
-        await this.install(cwd)
+        await this.install(cwd, commit)
         await this.sealed.place(cwd, files, 'Tests kept from the developers')
         const shown: string[] = []
         for (const id of new Set(sets.map(([id]) => id))) {
@@ -1087,7 +1111,7 @@ export class Engine {
     const eyes = all.filter((r) => r.steps.includes('review') && r.screens)
     for (let i = 0; i < pairs.length; i += 8) {
       const some = pairs.slice(i, i + 8)
-      const answers = await every((eyes.length ? eyes : all.filter((r) => r.id === 'reviewer')).map(async ({ id }) => {
+      const { answers, silent } = await heard((eyes.length ? eyes : all.filter((r) => r.id === 'reviewer')).map(async ({ id }) => {
         const answer = await this.step(
           'review', id, this.settings.routes[id][0], cwd,
           [
@@ -1104,6 +1128,7 @@ export class Engine {
       const problems = answers.filter(Boolean)
       const unclear = problems.filter((text) => /^(?:[a-z0-9-]+: )?\W*Unclear:/i.test(text))
       if (problems.length > unclear.length) throw new Rejection('review', 'The pages do not look like their mockups:\n' + problems.join('\n\n'))
+      if (silent) throw silent
       this.emit({ type: 'screens.reviewed', commit, pairs: some.map((p) => p.sha), ...(unclear.length ? { unclear: unclear.join('\n\n'), names: some.map((p) => p.name) } : {}) })
     }
   }
@@ -1176,7 +1201,7 @@ export class Engine {
     let command = 'setup'
     try {
       // The change may have new dependencies, and the worker could write to the installed ones.
-      await this.install(cwd)
+      await this.install(cwd, commit)
       for (const argv of commands) {
         if (!wanted()) throw Error('Nobody needs this result any more')
         command = argv.join(' ')
@@ -1190,8 +1215,9 @@ export class Engine {
       await this.pause()
       this.outOfDisk(error, cwd)
       // If setup fails on the tip too, something outside is down, such as a registry.
+      const { tip } = this.state
       if (command === 'setup')
-        await this.checkouts.use('setup', this.state.tip, (tip) => this.install(tip)).catch(async (cause) => {
+        await this.checkouts.use('setup', tip, (at) => this.install(at, tip)).catch(async (cause) => {
           await this.pause()
           throw new Halt('Setup keeps failing on unchanged code. ' + excerpt(cause))
         })
@@ -1207,7 +1233,7 @@ export class Engine {
   private async review(cwd: string, commit: string, features: FeatureState[], what: string, lane?: Lane, flaky?: Failure) {
     const specs = features.length > 50 ? 'every file in ' + dirname(specFile('x')) : features.map((f) => specFile(f.id)).join(', ')
     const resolved = [...new Set(features.flatMap((f) => f.resolving ?? []))]
-    const refusals = await every(Object.values(this.settings.roles).filter((r) => r.steps.includes('review')).map(async ({ id }) => {
+    const { answers: refusals, silent } = await heard(Object.values(this.settings.roles).filter((r) => r.steps.includes('review')).map(async ({ id }) => {
       const answer = await this.step(
         'review', id, this.settings.routes[id][0], cwd,
         [
@@ -1232,6 +1258,7 @@ export class Engine {
     await clean(cwd, commit)
     const refused = refusals.filter(Boolean)
     if (refused.length) throw new Rejection('review', refused.join('\n\n'))
+    if (silent) throw silent
     await this.reviewScreens(cwd, commit, features, lane)
     await clean(cwd, commit)
   }
@@ -1435,7 +1462,8 @@ export class Engine {
   private async recover({ onto, features, alone }: Lane, rejection: Rejection): Promise<FeatureState[][]> {
     const { kind, message } = rejection
     if (features.length === 1) {
-      this.giveBack(features[0], onto, rejection)
+      if (rejection instanceof NoVerdict) this.emit({ type: 'feature.failed', feature: features[0].id, detail: aside(rejection) })
+      else this.giveBack(features[0], onto, rejection)
       return []
     }
     this.emit({ type: 'landing.split', onto, features: features.map((f) => f.id), kind, detail: message })

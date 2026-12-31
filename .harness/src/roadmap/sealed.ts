@@ -1,13 +1,14 @@
 // Tests that the developer of a feature must not see. They never enter the product's repository while anyone
 // still builds: every Git object there can be read from every checkout. Their authors and the checks that use
 // them work in repositories of their own, in folders that the sandbox of everyone else hides.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { head } from '../git.js'
 import { g } from './checkout.js'
+import { forget, unlayer } from './packages.js'
 
 // Paths and the SHA-256 of what is in them.
 export type Files = Record<string, string>
@@ -25,21 +26,25 @@ export class Sealed {
     for (const path of [this.work, this.store]) mkdirSync(path, { recursive: true })
     return [realpathSync(this.work), realpathSync(this.folder)]
   }
-  clear = () => rmSync(this.work, { recursive: true, force: true })
+  async clear() {
+    if (existsSync(this.work)) for (const name of readdirSync(this.work)) await unlayer(join(this.work, name))
+    rmSync(this.work, { recursive: true, force: true })
+  }
 
   // A repository with this one commit and none of the others.
   async use<T>(label: string, sha: string, action: (cwd: string) => Promise<T>) {
     const parent = join(this.work, label + '-' + randomBytes(6).toString('hex'))
-    const path = join(parent, basename(this.repo))
-    mkdirSync(path, { recursive: true })
+    mkdirSync(join(parent, basename(this.repo)), { recursive: true })
+    const path = realpathSync(join(parent, basename(this.repo)))
     try {
       await g(path, 'init', '--quiet', '--template=')
       for (const [key, value] of [['user.name', 'Stranded'], ['user.email', 'stranded@localhost'], ['commit.gpgSign', 'false']])
         await g(path, 'config', key, value)
       await g(path, '-c', 'protocol.version=2', 'fetch', '--quiet', '--no-tags', '--depth=1', this.repo, sha)
       await g(path, 'checkout', '--quiet', '--detach', sha)
-      return await action(realpathSync(path))
+      return await action(path)
     } finally {
+      await forget(path).catch(() => {})
       await rm(parent, { recursive: true, force: true }).catch(() => console.warn('Check temporary checkout:', path))
     }
   }

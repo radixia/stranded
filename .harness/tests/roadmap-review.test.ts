@@ -60,17 +60,33 @@ test('a review that runs out of turns splits the batch instead of being paid for
     assert.equal(r.returns, 0)
     assert.equal(sizes.filter((n) => n > 2).length, new Set(sizes.filter((n) => n > 2)).size, 'no batch is reviewed twice: ' + sizes)
   }))
-test('a review of a single feature that runs out of turns goes back to the developer, a developer that does counts as an attempt', () =>
+test('a developer that runs out of turns counts as an attempt', () =>
   product(async (s) => {
     s.settings.faults = 0
-    let developers = 0, reviews = 0
-    const r = await (await start(s, [one('a')], { worker: async (role, route, cwd, prompt, features) => {
-      if (role === 'developer' && ++developers === 1) throw stopped('Worker: turn limit')
-      if (role === 'reviewer' && ++reviews <= 2) if (reviews === 1 || prompt.startsWith('Review this combined')) throw stopped('Worker: turn limit')
-      return simulatedWorker({ poor: 0 })(role, route, cwd, prompt, features)
+    let developers = 0
+    const r = await (await start(s, [one('a')], { worker: but('developer', async (role, route, cwd, prompt, features, normal) => {
+      if (++developers === 1) throw stopped('Worker: turn limit')
+      return normal(role, route, cwd, prompt, features)
+    }) })).run()
+    assert.equal(r.landed, 1, r.detail)
+    assert.ok(developers >= 2)
+  }))
+test('a refusal goes back to the developer, even if another reviewer was stopped', () =>
+  product(async (s) => {
+    s.settings.budgetUsd = undefined
+    s.settings.roles = { ...s.settings.roles, security: { ...s.settings.roles.reviewer, id: 'security', steps: ['review'] } }
+    s.settings.routes.security = s.settings.routes.reviewer
+    const prompts: string[] = []
+    const normal = simulatedWorker({ poor: 0 })
+    const r = await (await start(s, [one('a')], { worker: async (...args) => {
+      if (args[0] === 'developer') prompts.push(args[3])
+      if (prompts.length === 1 && args[0] === 'reviewer') throw stopped('Worker: turn limit')
+      if (prompts.length === 1 && args[0] === 'security') return { output: 'The key is printed.' }
+      return normal(args[0] === 'security' ? 'reviewer' : args[0], ...(args.slice(1) as [any, any, any, any]))
     } })).run()
     assert.equal(r.landed, 1, r.detail)
-    assert.ok(developers >= 3)
+    assert.equal(prompts.length, 2)
+    assert.match(prompts[1], /security: The key is printed\./)
   }))
 
 test('a throttled model gets fewer calls at once and fails no feature, while others succeed', { timeout: 90_000 }, () =>

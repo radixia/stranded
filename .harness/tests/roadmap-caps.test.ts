@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { roadmap, roadmapSettings, type Route } from '../src/config.js'
 import { StepError } from '../src/process.js'
 import { Engine, type Deps, type Worker } from '../src/roadmap/engine.js'
+import { render } from '../src/roadmap/cli.js'
 import type { Journal } from '../src/roadmap/journal.js'
 import { simulatedWorker } from '../src/roadmap/simulate.js'
 import { but, events, one, product, start, yes, type Setup } from './roadmap-setup.js'
@@ -103,39 +104,54 @@ test('a refused call costs nothing, whatever the cap', () => product(async (s) =
   assert.equal(events(s, r.run).filter((e) => e.type === 'step.finished' && e.cost === 0).length, 3)
 }))
 
-for (const role of ['developer', 'reviewer'])
-  test('a ' + role + ' that always reaches its cap costs a limited number of attempts', () => product(async (s) => {
-    Object.assign(s.settings, { budgetUsd: 1000, attempts: 2 })
+test('a developer that always reaches its cap costs a limited number of attempts', () => product(async (s) => {
+  Object.assign(s.settings, { budgetUsd: 1000, attempts: 2 })
+  cap(s, 1)
+  let calls = 0
+  const worker = but('developer', async () => {
+    calls++
+    throw stopped()
+  })
+  const r = await (await start(s, [one('a')], { worker })).run()
+  assert.deepEqual([r.outcome, r.failed, calls], ['incomplete', 1, 2])
+  assert.deepEqual(events(s, r.run).flatMap((e) => (e.type === 'step.finished' && e.error ? [e.cost] : [])), [1.25, 1.25])
+}))
+const stopped = () => new StepError('Agent stopped: at the cost limit', { usage: paid(1 + turn), kind: 'stopped' })
+
+for (const what of ['feature', 'combined change'])
+  test('a review of a ' + what + ' that reaches its cap sets one feature aside, and a retry does not build it again', { timeout: 60_000 }, () => product(async (s) => {
+    Object.assign(s.settings, { budgetUsd: 1000 })
     cap(s, 1)
-    let stopped = 0
-    const worker = but(role, async () => {
-      stopped++
-      throw new StepError('Agent stopped: at the cost limit', { usage: paid(1 + turn), kind: 'stopped' })
-    })
-    const r = await (await start(s, [one('a')], { worker })).run()
-    assert.deepEqual([r.outcome, r.failed, stopped], ['incomplete', 1, 2])
-    const costs = events(s, r.run).flatMap((e) => (e.type === 'step.finished' && e.error ? [e.cost] : []))
-    assert.deepEqual(costs, [1.25, 1.25])
-    if (role === 'reviewer') assert.equal(events(s, r.run).filter((e) => e.type === 'work.failed' && e.kind === 'review').length, 2)
+    let low = true, developers = 0
+    const normal = simulatedWorker({ poor: 0 })
+    const worker: Worker = async (role, route, cwd, prompt, features, ...rest) => {
+      if (role === 'developer' && features[0] === 'a') developers++
+      if (low && role === 'reviewer' && features.includes('a') && prompt.startsWith('Review this ' + what)) throw stopped()
+      return normal(role, route, cwd, prompt, features, ...rest)
+    }
+    const r = await (await start(s, [one('a'), one('b')], { worker })).run()
+    assert.deepEqual([r.outcome, r.landed, r.failed, r.returns, developers], ['incomplete', 1, 1, 0, 1], r.detail)
+    assert.match(render(r), /failed  a  Set aside with its work kept.*--retry.*No verdict from reviewer.*at the cost limit/)
+    low = false
+    const again = await Engine.resume(s.config, s.settings, r.run, s.runs, ['a'], { worker, approve: yes, backoffMs: 1 }).run()
+    assert.deepEqual([again.outcome, again.landed, developers], ['complete', 2, 1], again.detail)
   }))
-test('a landing review that always reaches its cap returns the feature a limited number of times', { timeout: 60_000 }, () => product(async (s) => {
+test('a landing review that always reaches its cap is tried on smaller groups, then ends', { timeout: 60_000 }, () => product(async (s) => {
   Object.assign(s.settings, { budgetUsd: 1000, attempts: 2, lanes: 1 })
   cap(s, 1)
-  let stopped = 0
+  let calls = 0
   const worker = but('reviewer', async (role, route, cwd, prompt, features, normal) => {
     if (!prompt.includes('Review this combined change')) return normal(role, route, cwd, prompt, features)
     // The first one waits for the other two features, so that they are certain to be combined next.
-    if (!stopped++) while (engine.state.queue.length < 3) await new Promise((r) => setTimeout(r, 20))
-    throw new StepError('Agent stopped: at the cost limit', { usage: paid(1 + turn), kind: 'stopped' })
+    if (!calls++) while (engine.state.queue.length < 3) await new Promise((r) => setTimeout(r, 20))
+    throw stopped()
   })
   const engine: Engine = await start(s, many(3), { worker })
   const r = await engine.run()
-  assert.deepEqual([r.outcome, r.failed], ['incomplete', 3])
-  const seen = events(s, r.run)
-  assert.ok(seen.some((e) => e.type === 'landing.split') && seen.some((e) => e.type === 'landing.returned'))
-  assert.ok(stopped <= 30, stopped + ' reviews')
+  assert.deepEqual([r.outcome, r.failed, r.returns], ['incomplete', 3, 0])
+  assert.ok(events(s, r.run).some((e) => e.type === 'landing.split'))
+  assert.ok(calls <= 5, calls + ' reviews')
 }))
-
 test('maxCost is refused wherever nothing would enforce it', () => product(async (s) => {
   const check = (route: object) =>
     roadmapSettings({ ...s.config, roadmap: roadmap.parse({ routes: { reviewer: [{ maxCost: 2, ...route }] } }) })
