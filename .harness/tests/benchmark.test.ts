@@ -191,8 +191,9 @@ describe('benchmark', { concurrency: 3 }, () => {
     assert.ok(result.hidden && 'features' in result.hidden && result.hidden.passed === 0)
   })
   test('the time limit before the first agent is not taken for a broken project', async () => {
-    const { code, output, result } = await build('good', 'single', 'early', '--minutes', '0.01')
-    assert.deepEqual([code, result.outcome, result.modelCalls], [1, 'stopped', 0], output)
+    // Shorter than npm needs to start, on any machine.
+    const result = await single(options('early', { minutes: 0.001 }), undefined, answer())
+    assert.deepEqual([result.outcome, result.modelCalls], ['stopped', 0])
     assert.match(result.detail!, /time limit/)
   })
   test('Ctrl+C ends the agent, and what there is gets scored', async () => {

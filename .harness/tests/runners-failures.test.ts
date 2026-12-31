@@ -182,6 +182,6 @@ test('codex events give the last message and the tokens, each counted once', () 
 
 test('only headless codex is asked for events', () => {
   const args = (runner: 'headless' | 'herdr') => cliArgs({ runner, cli: 'codex', model: 'gpt-5.4' }, 'x', false)
-  assert.deepEqual(args('headless'), ['codex', 'exec', '--json', '--ephemeral', '--model', 'gpt-5.4', '--sandbox', 'read-only', 'x'])
-  assert.deepEqual(args('herdr'), ['codex', '--model', 'gpt-5.4', '--sandbox', 'read-only', 'x'])
+  assert.deepEqual(args('headless'), ['codex', 'exec', '--json', '--ephemeral', '--model', 'gpt-5.4', '--sandbox', process.platform === 'darwin' ? 'danger-full-access' : 'read-only', 'x'])
+  assert.deepEqual(args('herdr'), ['codex', '--model', 'gpt-5.4', '--sandbox', process.platform === 'darwin' ? 'danger-full-access' : 'read-only', 'x'])
 })

@@ -47,7 +47,7 @@ if (cli === 'claude') {
   need(values.json && values.ephemeral && values.model, 'wrong options')
   need(process.env.CODEX_API_KEY || existsSync(join(process.env.CODEX_HOME!, 'auth.json')), 'not logged in')
   const result = play(positionals[0], process.cwd(), ({ action }) =>
-    void need(action !== 'write' || values.sandbox === 'workspace-write', 'the sandbox is read-only'))
+    void need(action !== 'write' || ['workspace-write', 'danger-full-access'].includes(values.sandbox as string), 'the sandbox is read-only'))
   // As printed by version 0.172.0, where an item of type error is only a warning.
   for (const event of [
     { type: 'thread.started', thread_id: 'fake' }, { type: 'turn.started' },

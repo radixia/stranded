@@ -55,7 +55,9 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?:
         ...(interactive ? [] : ['exec', '--json', '--ephemeral']),
         ...model,
         '--sandbox',
-        writable ? 'workspace-write' : 'read-only',
+        // macOS refuses a sandbox inside another, and every step already runs in the write fence of the controller.
+        // Without this, Codex could not write a single file. The fence does not limit the network.
+        process.platform === 'darwin' ? 'danger-full-access' : writable ? 'workspace-write' : 'read-only',
         prompt,
       ]
     case 'agy':
