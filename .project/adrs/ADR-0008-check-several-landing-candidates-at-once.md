@@ -1,9 +1,9 @@
 ---
 id: "ADR-0008"
-status: proposed
+status: accepted
 created: "2026-12-29"
-decision_date: null
-decision_makers: []
+decision_date: "2026-12-31"
+decision_makers: [aletheia]
 supersedes: []
 superseded_by: null
 related: [PRD-0004, ADR-0006]
@@ -11,7 +11,7 @@ related: [PRD-0004, ADR-0006]
 
 # ADR-0008 — Check several landing candidates at once
 
-A first version follows this proposal, with the setting off by default. The project owner has not decided yet.
+The project owner accepted this on 2026-12-31. It is built, and the setting is off by default.
 
 ## Context and decision drivers
 
@@ -35,7 +35,7 @@ The drivers, most important first:
 
 ## Decision and rationale
 
-Propose the last option as a setting, `lanes`, from 1 to 16. The default is 1, which checks one candidate at a time as before.
+Offer the last option as a setting, `lanes`, from 1 to 16. The default is 1, which checks one candidate at a time as before.
 
 - The first candidate is built on the tip, the second on the first, and so on. All are checked at the same time.
 - They land strictly in order, each with the same compare-and-swap. Only the first may land, and only after its own checks and review passed.

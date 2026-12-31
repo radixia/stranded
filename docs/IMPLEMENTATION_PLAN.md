@@ -115,7 +115,7 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 - [x] Add the AgentCore runner, its worker image and deployment guide. Test the runner with workers on the same machine and a simulated service.
 - [x] Get the owner's decision on PRD-0004, its open questions and both ADRs.
 - [x] Run the tests on macOS.
-- [ ] Get the owner's decision on [ADR-0008](../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md), which proposes checking several landing candidates at once.
+- [x] Get the owner's decision on [ADR-0008](../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md), checking several landing candidates at once. Accepted on 2026-12-31, off by default.
 - [x] Limit agents by role and open features, and refuse to build without an approved PRD and its ADRs.
 - [x] Define roles as files, with optional roles that advise and review. The owner approved this part of PRD-0005 on 2026-12-30.
 - [ ] Limit which tools each role has, and what roles other than the test authors and developers can read.
