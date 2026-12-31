@@ -7,7 +7,7 @@ This package is not part of Stranded and must not be merged to `main`. It is to 
 ## Rules for anyone building it
 
 1. **Nothing after 31 December 2023.** Do not look up, search for or recall any text of law, or any act, in force or published later. `src/fetcher.ts` refuses such requests: do not raise its cutoff or go around it (no curl, no web search for legal text). The final check depends on this.
-2. **The validation year is 2020.** Never read its texts, diffs or failures: run `tools/score.ts` on it with `SHOW=0`, which prints totals only.
+2. **The validation year is 2020.** Never read its texts, diffs or failures: run `tools/score.ts` on it with `SHOW=0`, which prints totals only. Recorded looks at the totals: 31 December 2026 (commit 917f510): 52.3% exact, 20.6% wrong or missed without a flag, 95% interval of the first 46 to 59% (resampling whole acts). An early counting script by one builder may have passed over cached 2020 texts: it gave counts and one snippet, and no rule came from it.
 3. **Never silently wrong.** When the engine cannot be sure, it must say so in `doubts`. An edit that is wrong with no doubt is the worst result. A doubt on a correct edit costs a person's time, so doubts must be specific, not general.
 4. **General rules only.** Never test for a particular act, article or number to make a score rise. A rule must be true of how Italian law is drafted or how Normattiva prints it.
 5. **"Exact" stays strict.** `src/compare.ts` may set aside only what is not law. Do not loosen it to gain score; propose changes instead, with evidence.

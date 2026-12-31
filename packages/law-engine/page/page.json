@@ -1,7 +1,7 @@
 {
  "updated": "31 December 2026",
  "first": "23G00003",
- "scope": "Practice scores on acts published in 2021 to 2023, the years the rules were built on, so expect somewhat lower on acts the engine has not seen. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
+ "scope": "Except for the 2020 figure, these are practice scores on acts published in 2021 to 2023, the years the rules were built on. Changes from 2024 on have not been downloaded, and will be used once for the final check.",
  "asks": [
   [
    "Two lawyers, a few hours a week",
@@ -36,6 +36,11 @@
   "The number of edits ordered comes from Normattiva's editors, not from the engine, so an edit it fails to read counts as a miss. If one edit in an article is wrong, all the edits to that article count as wrong.",
   "The engine follows written rules and uses no language model, so it cannot be repeating a law it has seen.",
   "Listed edits the engine does not read count as misses. Edits whose official text is not available, or is cut short in the export, are left out of the total.",
-  "Where Normattiva's download leaves out a paragraph that its own list of changes contains, the paragraph is put back before comparing. In a check of its pages, 144 of 159 such paragraphs were there."
+  "Where Normattiva's download leaves out a paragraph that its own list of changes contains, the paragraph is put back before comparing. In a check of its pages, 144 of 159 such paragraphs were there.",
+  "In a random sample of 240 failed edits, about 10% of all edits fail through the engine's fault, 9% through punctuation that nothing in the act settles, and 6% are listed although no change of text is ordered. With every engine fault fixed, about 77% would be exact on the present count. This is the engine builders' reading, not a lawyer's."
+ ],
+ "check": [
+  "52.3%",
+  "exact on 2020, a year kept out of building: 5,165 edits, 95% interval 46 to 59%. There 20.6% are wrong or missed without a flag. This is the better guide to the final check"
  ]
 }
