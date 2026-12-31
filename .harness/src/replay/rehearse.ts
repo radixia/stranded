@@ -69,9 +69,13 @@ export async function rehearse(source: string, folder: string, out: string, feat
   try {
     const config = { ...configure(['--repo', out]), setup: [] as string[][], mainBranch: 'main' }
     const cheap = { runner: 'headless' as const, cli: 'claude' as const, model: 'scripted', name: 'scripted', cost: 0 }
+    const all = roadmapSettings({ ...config, roadmap: roadmap.parse({ testCheck: false }) })
     const settings = {
       // The original changes bring their own tests.
-      ...roadmapSettings({ ...config, roadmap: roadmap.parse({ testCheck: false }) }), agents, checks: 4, budgetUsd: undefined, developer: s.rehearsal, landing: s.rehearsal,
+      ...all,
+      // They are also history that a person accepted, so they may change what the checks run.
+      protect: all.protect.filter((p) => p !== 'checks#files'),
+      agents, checks: 4, budgetUsd: undefined, developer: s.rehearsal, landing: s.rehearsal,
       routes: { architect: [cheap], developer: [cheap], reviewer: [cheap] },
     }
     const plan = readRoadmap(readFileSync(join(out, 'docs/replay/roadmap.yaml'), 'utf8'))

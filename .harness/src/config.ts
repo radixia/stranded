@@ -115,7 +115,11 @@ export const roadmap = z.strictObject({
       // The folders, and a link that takes the place of one.
       ...['.claude', '.codex', '.gemini', '.pi'].flatMap((folder) => ['**/' + folder, '**/' + folder + '/**']),
       // Settings that make a package manager run code during setup or tests.
-      '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts']),
+      '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts',
+      // The files that setup and checks run, and the settings of test runners and compilers.
+      'checks#files',
+      // npm looks here first for the programs that a script names.
+      '**/node_modules', '**/node_modules/**']),
 })
 const schema = z.strictObject({
   session: name,
@@ -188,6 +192,8 @@ export const usage = `stranded run [--repo PATH] [--profile NAME] [--merge] --pr
 The feature needs an approved PRD and its accepted ADRs, both committed. Repeat --prd for more than one.
 --no-adr          the PRD needs no architecture decision
 --skip-planning   build without approved records`
+export const judgeUsage =
+  'stranded judge --base COMMIT --candidate COMMIT [--repo PATH] [--config FILE] [--json]'
 export function configure(args: string[]) {
   const options = Object.fromEntries(
     ['arch', 'backend', 'ui', 'qa'].flatMap((prefix) =>
@@ -206,6 +212,10 @@ export function configure(args: string[]) {
       merge: { type: 'boolean' },
       config: { type: 'string' },
       check: { type: 'boolean' },
+      judge: { type: 'boolean' },
+      json: { type: 'boolean' },
+      base: { type: 'string' },
+      candidate: { type: 'string' },
     },
   })
   const base = process.env.INIT_CWD || process.cwd()
@@ -278,6 +288,7 @@ export function configure(args: string[]) {
     // Roles next to the settings file replace the ones that come with the harness.
     roleFolders: [join(dir, 'roles'), join(dirname(file), 'roles')],
     check: !!values.check,
+    judge: values.judge ? { base: values.base, candidate: values.candidate, json: !!values.json } : undefined,
     requirement: positionals.join(' ').trim(),
   }
 }

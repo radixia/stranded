@@ -16,7 +16,7 @@ The existing smoke test calls the pipeline directly and supplies an approval cal
 
 ## Scope
 
-Build the temporary npm project and simulated agents described in [step 1](../../../docs/IMPLEMENTATION_PLAN.md#1-exercise-the-complete-workflow-on-a-small-product). Supply approval or rejection through stdin after the prompt appears. Cover R1 and the branch checks in R3 of [PRD-0001](../../prds/PRD-0001-verify-a-feature-across-an-api-and-ui.md). Consult [ADR-0001](../../adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) for the proposed driver layout.
+Build the temporary npm project and simulated agents described in [step 1](../../../docs/IMPLEMENTATION_PLAN.md#1-exercise-the-complete-workflow-on-a-small-product). Supply approval or rejection through stdin after the prompt appears. Cover R1 and the branch checks in R3 of [PRD-0001](../../prds/PRD-0001-verify-a-feature-across-an-api-and-ui.md). Consult [ADR-0001](../../adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) for where the driver lives.
 
 Browser checks and paid provider calls are outside this issue.
 

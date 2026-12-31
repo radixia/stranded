@@ -2,6 +2,7 @@ import { Graph, Node, Status } from '@strands-agents/sdk/multiagent'
 import { createInterface } from 'node:readline/promises'
 import { usage, type Config } from './config.js'
 import { executeStep } from './runner.js'
+import { describe, inspectChange, judge, type Report } from './judge.js'
 import {
   baseline,
   clean,
@@ -72,7 +73,9 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
     approved = '',
     candidate = '',
     verified = '',
-    published = false
+    published = false,
+    merged = false
+  let report: Report | undefined
   const revisions = { backend: '', ui: '' }
 
   async function develop(role: 'backend' | 'ui') {
@@ -91,13 +94,24 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
           specPath +
           ' and implement the ' +
           role +
-          ' portion. Leave Git operations and tests to the controller. Do not edit the approved spec.\n' +
+          ' portion. Leave Git operations and tests to the controller. Do not edit the approved spec, or the scripts and settings that define the checks.\n' +
           feedback,
       )
       const revision = await snapshot(cwd, 'feat(' + role + '): implement approved spec')
       if (await git(cwd, 'diff', '--name-only', approved, revision, '--', specPath))
         throw Error('Developer changed the approved specification')
       try {
+        // Refuse edits to gate files here, so the developer can still correct them.
+        const { findings } = await inspectChange({
+          repo,
+          base: approved,
+          candidate: revision,
+          setup: config.setup,
+          commands: [...gate.commands, ...gates.verifier.commands],
+        })
+        const blocked = findings.filter((finding) => finding.decision === 'block')
+        if (blocked.length)
+          throw Error('Restore these gate files. Only a person can change them.\n' + describe({ decision: 'block', findings: blocked }))
         await commands(cwd, gate.commands)
       } catch (error) {
         if (attempt === gate.maxRetries) throw error
@@ -113,11 +127,18 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
   }
 
   // Setup, checks and the reviewer's verdict, all on exactly this commit.
-  async function verify(cwd: string, commit: string) {
+  async function verify(cwd: string, commit: string, onto: string, probes = true) {
     await clean(cwd, commit)
     await commands(cwd, config.setup)
     await commands(cwd, gates.verifier.commands)
     await clean(cwd, commit)
+    report = await judge(
+      { repo, base: onto, candidate: commit, setup: config.setup, commands: gates.verifier.commands,
+        approved: { path: specPath, commit: approved }, probes },
+      trees,
+    )
+    console.log(describe(report))
+    if (report.decision === 'block') throw Error(describe(report))
     for (let i = 0; i <= gates.verifier.maxRetries; i++) {
       const output = await runRole(
         config,
@@ -152,7 +173,9 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
           const cwd = await trees.add('land-' + round, tip)
           // Every run rewrites this one file. The commit under review keeps its own approved text.
           candidate = await combine(cwd, feature, 'Merge ' + branch + ' into ' + mainBranch, [specPath])
-          await verify(cwd, candidate)
+          // The first judgement already probed this work. Now only the combination is new.
+          await verify(cwd, candidate, tip, false)
+          if (report?.decision !== 'pass') throw Error('A person must read it.\n' + describe(report!))
         } catch (error) {
           throw Error('This run does not combine with ' + mainBranch + ' at ' + tip + '. ' + message(error))
         }
@@ -207,19 +230,23 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
         for (const sha of [revisions.backend, revisions.ui])
           await git(cwd, 'merge', '--no-ff', '--no-edit', sha)
         candidate = await head(cwd)
-        await verify(cwd, candidate)
+        await verify(cwd, candidate, approved)
         verified = candidate
       }),
       new Step('publish', async () => {
         if (!candidate || candidate !== verified) throw Error('Unverified integration')
         await point(repo, branch, verified)
         console.log('Verified local branch', branch, verified)
-        if (config.merge)
-          await locked(repo, 'land', land).catch((error) => {
-            throw Error(
-              'Not landed. ' + message(error) + '\nBranch ' + branch + ' keeps verified commit ' + verified,
-            )
-          })
+        if (config.merge) {
+          if (report?.decision === 'pass') {
+            await locked(repo, 'land', land).catch((error) => {
+              throw Error(
+                'Not landed. ' + message(error) + '\nBranch ' + branch + ' keeps verified commit ' + verified,
+              )
+            })
+            merged = true
+          } else console.log('Base unchanged. Read the lines above, then merge the branch yourself.')
+        }
         published = true
       }),
     ],
@@ -238,7 +265,7 @@ export async function pipeline(config: Config, runRole = executeStep, review = a
       const errors = result.results.filter((r) => r.error).map((r) => r.nodeId + ': ' + r.error?.message)
       throw Error(errors.join('\n') || 'Pipeline failed or stopped before publication')
     }
-    return { branch, commit: verified, merged: config.merge }
+    return { branch, commit: verified, merged, report }
   } finally {
     await trees.close()
   }

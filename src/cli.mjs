@@ -13,6 +13,7 @@ const help = `Stranded — create and run a local development harness
   stranded roadmap run FILE               Build many approved features at once
   stranded roadmap resume | status        Continue or inspect a roadmap run
   stranded roadmap demo                   Try it with simulated agents
+  stranded judge [options]                Judge a committed change against its base
   stranded --version                      Print the CLI version
 
 After init, review .harness/harness.yaml and install the locked dependencies.
@@ -74,6 +75,7 @@ function main({ version, files }) {
     else if (command === 'init' && args.includes('--help')) console.log(help)
     else if (command === 'init') init(files, args)
     else if (command === 'check') run(['--check', ...args])
+    else if (command === 'judge') run(['--judge', ...args])
     else if (command === 'run') run(args)
     else if (command === 'record') run(['--record', ...args])
     else if (command === 'plan') run(['--plan', ...args])
