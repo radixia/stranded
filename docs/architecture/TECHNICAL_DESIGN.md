@@ -94,6 +94,8 @@ QA approval currently requires one canonical JSON string. This example uses an i
 {"verdict":"pass","commit":"0123456789abcdef0123456789abcdef01234567"}
 ```
 
+Some models put an explanation before that object. In a roadmap run, a second call then reads the explanation and has to answer with the bare object. If it names a failure, a doubt or something not verified, the review is a refusal.
+
 The controller trims surrounding whitespace and compares the text to the expected string for C. Reordered keys, extra internal whitespace, comments, duplicate fields or a different commit ID invalidate the attempt.
 
 | Event | Current behavior | Planned change |
@@ -266,8 +268,8 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 - A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
-- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called in a roadmap run, and there are no speed or cost figures from real use.
-- `maxCost` has stopped one real call: Claude Haiku 4.5 on Amazon Bedrock through Strands, at $0.0447 with a cap of $0.03. The run budget has only been tested with simulated agents.
+- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. One small roadmap has run with a paid model: three features of a small library, Claude Haiku 4.5 on Amazon Bedrock for every role, two agents. Two features landed. The third was built and waited for its review when the limit of $3.80 stopped the run at $3.68. There are no speed or cost figures from a real project.
+- `maxCost` has stopped one real call: Claude Haiku 4.5 on Amazon Bedrock through Strands, at $0.0447 with a cap of $0.03. `budgetUsd` has paused a real run three times, each time below the limit: at $0.65 of $1, and at $3.42 and $3.68 of $3.80.
 
 ## 10. Steps on AgentCore
 

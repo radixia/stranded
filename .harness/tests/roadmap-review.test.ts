@@ -416,3 +416,27 @@ test('feedback keeps the start and the end of a long answer, without a password 
     else process.env.HTTPS_PROXY = before
   }
 }))
+
+for (const [name, confirm, landed] of [
+  ['counts once another call has read it', undefined, 1],
+  ['counts when the first to read it explains itself too', 'explain', 1],
+  ['does not count when that call finds an objection', 'It says that dates were not verified.', 0],
+] as const)
+  test('an approval with an explanation ' + name, { timeout: 60_000 }, () => product(async (s) => {
+    let explained = 0, read = 0
+    const r = await (await start(s, [one('a')], { worker: but('reviewer', async (role, route, cwd, prompt, features, normal) => {
+      const answer = await normal(role, route, cwd, prompt, features)
+      if (prompt.startsWith('A reviewer wrote the report below')) {
+        if (confirm === 'explain' && prompt.includes('It has no objection')) return answer
+        read++
+        assert.match(prompt, /I looked at the dates/)
+        if (confirm === 'explain') return { ...answer, output: 'It has no objection.\n\n' + answer.output }
+        return confirm ? { ...answer, output: confirm } : answer
+      }
+      explained++
+      return { ...answer, output: 'I looked at the dates.\n\n```json\n' + answer.output + '\n```' }
+    }) })).run()
+    assert.equal(r.landed, landed, r.detail)
+    assert.ok(read && read === explained)
+    if (!landed) assert.ok(events(s, r.run).some((e) => e.type === 'work.failed' && e.detail === confirm))
+  }))
