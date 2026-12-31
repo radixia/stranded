@@ -62,6 +62,12 @@ class Unfit extends Rejection {
     super('evaluation', message)
   }
 }
+// A reviewer was stopped before it said anything, for example at its cost limit. The developer has nothing to correct.
+class NoVerdict extends Rejection {
+  constructor(role: string, problem: string) {
+    super('review', 'No verdict from ' + role + '. ' + problem)
+  }
+}
 // A combined commit on its way to the integration branch, built on the tip or on the lane before it.
 type Lane = {
   onto: string
@@ -89,6 +95,17 @@ async function every<T>(work: Promise<T>[]) {
   if (failed.length) throw failed.find((error) => !(error instanceof Rejection)) ?? failed[0]
   return results.map((r) => (r as PromiseFulfilledResult<T>).value)
 }
+// The answers of several reviewers. What one of them found counts, even if another was stopped.
+async function heard(work: Promise<string>[]) {
+  let silent: NoVerdict | undefined
+  const answers = await every(work.map((w) => w.catch((error) => {
+    if (!(error instanceof NoVerdict)) throw error
+    silent ??= error
+    return ''
+  })))
+  return { answers, silent }
+}
+const aside = ({ message }: NoVerdict) => 'Set aside with its work kept. Raise the limit that stopped the reviewer, then resume with --retry. Last problem:\n' + message
 // Text from agents and commands, for the journal, reports and prompts. Removing escapes can join a
 // password that was split by them, so look for logins before and after, and only then shorten.
 const excerpt = (error: unknown) =>
@@ -431,7 +448,7 @@ export class Engine {
       // The agent ran and gave up, for example at its turn limit. The same call would end the same way.
       if (failure.error instanceof StepError && failure.error.kind === 'stopped') {
         if (kind === 'specify' || kind === 'advise' || kind === 'test') throw Error(problem)
-        throw new Rejection(kind === 'review' ? 'review' : 'checks', problem)
+        throw kind === 'review' ? new NoVerdict(role, problem) : new Rejection('checks', problem)
       }
       if (fault === 0) succeeded = this.succeeded
       if (fault >= this.settings.faults) {
@@ -688,6 +705,7 @@ export class Engine {
           await this.review(cwd, revision, [f], 'feature')
           this.emit({ type: 'feature.queued', feature: f.id, revision, base, route: route.name })
         } catch (error) {
+          if (error instanceof NoVerdict) throw Error(aside(error))
           if (!(error instanceof Rejection)) throw error
           // Perhaps it only lacks something that landed during the attempt. Find out before blaming anyone.
           const tip = state.tip
@@ -1093,7 +1111,7 @@ export class Engine {
     const eyes = all.filter((r) => r.steps.includes('review') && r.screens)
     for (let i = 0; i < pairs.length; i += 8) {
       const some = pairs.slice(i, i + 8)
-      const answers = await every((eyes.length ? eyes : all.filter((r) => r.id === 'reviewer')).map(async ({ id }) => {
+      const { answers, silent } = await heard((eyes.length ? eyes : all.filter((r) => r.id === 'reviewer')).map(async ({ id }) => {
         const answer = await this.step(
           'review', id, this.settings.routes[id][0], cwd,
           [
@@ -1110,6 +1128,7 @@ export class Engine {
       const problems = answers.filter(Boolean)
       const unclear = problems.filter((text) => /^(?:[a-z0-9-]+: )?\W*Unclear:/i.test(text))
       if (problems.length > unclear.length) throw new Rejection('review', 'The pages do not look like their mockups:\n' + problems.join('\n\n'))
+      if (silent) throw silent
       this.emit({ type: 'screens.reviewed', commit, pairs: some.map((p) => p.sha), ...(unclear.length ? { unclear: unclear.join('\n\n'), names: some.map((p) => p.name) } : {}) })
     }
   }
@@ -1214,7 +1233,7 @@ export class Engine {
   private async review(cwd: string, commit: string, features: FeatureState[], what: string, lane?: Lane, flaky?: Failure) {
     const specs = features.length > 50 ? 'every file in ' + dirname(specFile('x')) : features.map((f) => specFile(f.id)).join(', ')
     const resolved = [...new Set(features.flatMap((f) => f.resolving ?? []))]
-    const refusals = await every(Object.values(this.settings.roles).filter((r) => r.steps.includes('review')).map(async ({ id }) => {
+    const { answers: refusals, silent } = await heard(Object.values(this.settings.roles).filter((r) => r.steps.includes('review')).map(async ({ id }) => {
       const answer = await this.step(
         'review', id, this.settings.routes[id][0], cwd,
         [
@@ -1239,6 +1258,7 @@ export class Engine {
     await clean(cwd, commit)
     const refused = refusals.filter(Boolean)
     if (refused.length) throw new Rejection('review', refused.join('\n\n'))
+    if (silent) throw silent
     await this.reviewScreens(cwd, commit, features, lane)
     await clean(cwd, commit)
   }
@@ -1442,7 +1462,8 @@ export class Engine {
   private async recover({ onto, features, alone }: Lane, rejection: Rejection): Promise<FeatureState[][]> {
     const { kind, message } = rejection
     if (features.length === 1) {
-      this.giveBack(features[0], onto, rejection)
+      if (rejection instanceof NoVerdict) this.emit({ type: 'feature.failed', feature: features[0].id, detail: aside(rejection) })
+      else this.giveBack(features[0], onto, rejection)
       return []
     }
     this.emit({ type: 'landing.split', onto, features: features.map((f) => f.id), kind, detail: message })

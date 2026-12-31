@@ -193,6 +193,10 @@ test('a feature waits while the disk has no room for its checkout, and never for
   return kit(async ({ repo, checkouts }) => {
     const sha = await head(repo)
     let open = 0, most = 0
+    // Checkouts are made one after the other, which can take longer than a short stay in one of them.
+    const company = async () => {
+      for (let i = 0; most < 2 && i < 200; i++) await new Promise((r) => setTimeout(r, 50))
+    }
     await Promise.all(Array.from({ length: 6 }, (_, i) => checkouts.use('f' + i, sha, async (cwd) => {
       most = Math.max(most, ++open)
       free -= 300e6
@@ -202,7 +206,7 @@ test('a feature waits while the disk has no room for its checkout, and never for
         assert.equal(open, 1, 'nobody else starts until the first one shows how much they need')
         await checkouts.measure(cwd)
       }
-      await new Promise((r) => setTimeout(r, 50))
+      await company()
       free += 300e6
       open--
     }, true)))
@@ -214,7 +218,9 @@ test('a feature waits while the disk has no room for its checkout, and never for
     await Promise.all(Array.from({ length: 6 }, (_, i) => checkouts.use('g' + i, sha, async () => {
       most = Math.max(most, ++open)
       free -= 30e6
-      await new Promise((r) => setTimeout(r, 50))
+      await company()
+      // Time for a third one to show up, if it was let in.
+      await new Promise((r) => setTimeout(r, 1000))
       free += 30e6
       open--
     }, true)))

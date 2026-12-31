@@ -394,11 +394,18 @@ export function apply(state: State, event: Recorded) {
       state.landings++
       delete state.prepared
       break
-    case 'feature.failed':
-      Object.assign(feature(event.feature), { status: 'failed', detail: event.detail })
+    case 'feature.failed': {
+      const f = feature(event.feature)
+      // It was built and reviewed before, so a retry starts with its checks and not with its developer.
+      if (f.status === 'queued') {
+        leave(f, event.at)
+        f.unchecked = true
+      }
+      Object.assign(f, { status: 'failed', detail: event.detail })
       state.open.delete(event.feature)
       state.queue = state.queue.filter((name) => name !== event.feature)
       break
+    }
     case 'feature.retried': {
       const f = feature(event.feature)
       const status = f.approved ? 'approved' : f.text ? 'proposed' : 'waiting'
