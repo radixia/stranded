@@ -50,7 +50,7 @@ The checked-in harness can start before a CLI build exists. From a clean, commit
 npm run harness -- --profile pure_strands --prd PRD-0002 "Add a read-only command that lists the files init would install. Cover help and error handling."
 ```
 
-Review the proposal before approving. Assign runtime or template changes to the backend role and command-line behavior to the UI role. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
+Review the proposal before approving. Assign Markdown template changes to the backend role and command-line behavior to the UI role. The merge judge refuses agent changes to the rest of `.harness/`, so make runtime changes by hand. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
 
 For a credential-free rehearsal, run `npm run test:smoke`. It uses disposable repositories, simulated role executables and test approval. It needs npm registry access. The smoke test runs separately from the worktree checks to avoid recursive runs.
 
@@ -131,7 +131,18 @@ npm run harness -- --profile pure_strands --prd PRD-0001 "Summarize how long eac
 npm run harness -- --arch-runner headless --ui-cli strands --ui-model gpt-5.4 --skip-planning "Add metrics"
 ```
 
-By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. If the base has moved since the run started, the controller merges the verified commit onto the new base and repeats setup, checks and review on the result, up to five times. It only ever fast-forwards to a commit that passed. If it cannot land, the base stays as it is and the error names the branch with your verified work. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
+By default, the harness creates a verified local review branch and leaves the base branch unchanged. To advance the base as well, pass `--merge` before the requirement. The base advances only when the merge judge passes the change. If the base has moved since the run started, the controller merges the verified commit onto the new base and repeats setup, checks and review on the result, up to five times. It only ever fast-forwards to a commit that passed. If it cannot land, the base stays as it is and the error names the branch with your verified work. It never pushes. The controller attempts to remove temporary worktrees on completion and after handled failures.
+
+## Judge a change
+
+The merge judge runs in every feature run, after the integration checks. To run it alone on two commits, use the gates of the installed harness.
+
+```sh
+stranded judge --base main --candidate my-branch
+stranded judge --base main --candidate my-branch --json
+```
+
+It answers `pass`, `person` with the lines to read, or `block`. The base must be an ancestor of the candidate. See the [design](docs/architecture/TECHNICAL_DESIGN.md#merge-judge) for the checks and their limits.
 
 ## Build a roadmap
 
@@ -431,7 +442,7 @@ scenarios:
 
 The amount is checked between turns, so a call can exceed `maxCost` by the turn that crosses it: at most the model's context window times the input price, plus its longest answer times the output price. With `maxCost` on every route, a run ends at most that much above `budgetUsd` for each call running at once, so at most as many times as there are agents. With a context of 1,000,000 tokens, answers of up to 128,000 tokens and prices of $3 and $15 per million, that is $4.92 per call, or $39.36 with 8 agents. Most turns are far smaller: one with 10,000 tokens in and 1,000 out costs $0.045. For `strands` and `agentcore` this relies on your `price`, so use the higher one if long prompts cost more. It leaves out answers that break off in `strands` and `agentcore` and are tried again, because providers may bill them without reporting them. Only a limit set with your provider is absolute.
 
-**Protected files.** By default these are the approved specifications, PRDs and ADRs, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`) and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
+**Protected files.** By default these are the approved specifications, PRDs and ADRs, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`) anything in a `node_modules` folder, the files your setup and checks run (test files excepted), the settings of test runners and compilers, new makefiles, and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
 
 Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. Name another runner in `routes`.
 

@@ -442,3 +442,16 @@ for (const [name, confirm, landed] of [
     assert.ok(read && read === explained)
     if (!landed) assert.ok(events(s, r.run).some((e) => e.type === 'work.failed' && e.detail === confirm))
   }))
+
+test('an approval does not count when its explanation is too long to be read whole', { timeout: 60_000 }, () => product(async (s) => {
+  s.settings.attempts = 1
+  const r = await (await start(s, [one('a')], { worker: but('reviewer', async (role, route, cwd, prompt, features, normal) => {
+    const answer = await normal(role, route, cwd, prompt, features)
+    // The second reader refuses what it can see.
+    if (prompt.startsWith('A reviewer wrote the report below')) return prompt.includes('Dates were not verified') ? { ...answer, output: 'Dates were not verified.' } : answer
+    const filler = 'This part of the change looks fine to me.\n'.repeat(700)
+    return { ...answer, output: filler + 'Dates were not verified.\n' + filler + answer.output }
+  }) })).run()
+  assert.equal(r.landed, 0, 'the objection was cut out')
+  assert.match(r.features[0].detail!, /too long/)
+}))
