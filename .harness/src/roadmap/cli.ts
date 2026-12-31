@@ -133,6 +133,8 @@ function progress(log: (text: string) => void) {
   return (event: Recorded, state: State) => {
     const landed = [...state.features.values()].filter((f) => f.status === 'landed').length
     if (event.type === 'run.started') log('Run ' + event.run + ' on branch ' + event.branch)
+    if (event.type === 'packages.prepared')
+      log(event.way === 'each' ? 'Every checkout installs its own packages: ' + plain(event.reason ?? '') : 'Packages installed once, ' + (event.way === 'layers' ? 'with a private layer for every checkout' : 'and copied to every checkout'))
     if (event.type === 'base.checked') log('Checks pass on the starting commit (' + time(event.ms) + ')')
     if (event.type === 'tests.sealed') log('· ' + event.feature + ': ' + event.role + ' wrote ' + Object.keys(event.files).length + ' files that its developer does not see')
     if (event.type === 'evaluation.decided') log((event.pass ? '· ' : '↻ ') + 'evaluation ' + event.evaluation + ': ' + plain(event.detail).split('\n')[0])

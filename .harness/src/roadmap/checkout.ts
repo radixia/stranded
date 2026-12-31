@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statfsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { flat, git, locked } from '../git.js'
 import { clip, environment } from '../process.js'
+import { forget, unlayer } from './packages.js'
 
 // Hundreds of commits at once would trigger housekeeping in the shared object store.
 export const g = (cwd: string, ...args: string[]) =>
@@ -35,34 +36,86 @@ export class Limit {
   }
 }
 
+// What a folder takes up on the disk, in bytes.
+export const size = (path: string) => new Promise<number>((resolve) =>
+  execFile('du', ['-sk', path], { env: environment() }, (_error, stdout) => resolve(1024 * (parseInt(stdout, 10) || 0))))
+
 // Detached worktrees under one folder per run, so that a restart can find and remove its own leftovers.
 export class Checkouts {
   readonly root: string
   private readonly registry = new Limit(1)
   private count = 0
+  private open = 0
+  private atStart = 0
+  private largest = 0
+  private waiting: (() => void)[] = []
   // A Git command can outlive a killed controller and still register its checkout. Never reuse its name.
   private readonly session = randomBytes(3).toString('hex')
   constructor(
     readonly repo: string,
     run: string,
+    private readonly free = () => { const disk = statfsSync(this.root); return disk.bavail * disk.bsize },
   ) {
     this.root = join(homedir(), '.codex', 'worktrees', 'stranded-' + run)
   }
-  async use<T>(label: string, sha: string, action: (cwd: string) => Promise<T>) {
+  async use<T>(label: string, sha: string, action: (cwd: string) => Promise<T>, patient = false) {
     const parent = join(this.root, this.session + '-' + ++this.count + '-' + label)
-    const path = join(parent, basename(this.repo))
     mkdirSync(parent, { recursive: true })
+    const path = join(realpathSync(parent), basename(this.repo))
+    // Nothing may be awaited between the last look and the count, or several would take the same room.
+    while (patient && !this.room()) await new Promise<void>((go) => this.waiting.push(go))
+    if (!this.open++) this.atStart = this.free() + this.apart
     // Git can fail when two processes register worktrees at once. Only that part takes turns.
     await this.register('add', '--detach', '--no-checkout', path, sha)
     try {
       await g(path, 'reset', '--hard', '--quiet')
-      return await action(realpathSync(path))
+      return await action(path)
     } finally {
+      // What the feature has built counts too.
+      if (patient) await this.measure(path)
       await this.remove(path)
+      this.open--
+      this.wake()
     }
   }
+  private wake() {
+    for (const go of this.waiting.splice(0)) go()
+  }
+  // With hundreds of checkouts, a disk fills in minutes. So a feature starts only if there is room for its checkout
+  // next to all the open ones at their full size. It cannot wait for ever: with none open, it starts anyway.
+  private room() {
+    if (!this.open) return true
+    // After a resume, the first one shows how much they need.
+    if (!this.largest) return false
+    const free = this.free()
+    return free + Math.max(0, this.atStart - free - this.apart) >= this.largest * (this.open + 1 + this.reserve.checkouts) + this.passing * this.reserve.setups + 100e6
+  }
+  // The size of a checkout with its packages. Those of a shared base are not in it, and `apart` counts them once.
+  // On macOS a clone shows its full size, although it takes no space until it changes, so its size is left out.
+  async measure(cwd: string) {
+    this.largest = Math.max(this.largest, (await size(join(cwd, '..'))) - (this.cloned.get(cwd) ?? 0))
+    this.wake()
+  }
+  apart = 0
+  // Room kept for checkouts that cannot wait, such as those of the landing queue, and for setups that run at once.
+  reserve = { checkouts: 0, setups: 1 }
+  // What a setup writes and removes again, such as downloads. Only seen while no other checkout is open.
+  private passing = 0
+  async watched(cwd: string, setup: () => Promise<unknown>) {
+    let least = this.free()
+    const look = setInterval(() => (least = this.open === 1 ? Math.min(least, this.free()) : least), 100)
+    try {
+      await setup()
+    } finally {
+      clearInterval(look)
+    }
+    if (this.open === 1) this.passing = Math.max(this.passing, this.atStart - this.apart - least - (await size(join(cwd, '..'))))
+  }
+  readonly cloned = new Map<string, number>()
   private async remove(path: string) {
     try {
+      await forget(path)
+      this.cloned.delete(path)
       await rm(path, { recursive: true, force: true })
       await this.register('remove', '--force', path)
       rmdirSync(join(path, '..'))
@@ -81,6 +134,7 @@ export class Checkouts {
     for (const line of lines(await g(this.repo, 'worktree', 'list', '--porcelain', '-z')))
       if (line.startsWith('worktree ' + root + '/'))
         await this.register('remove', '--force', '--force', line.slice(9)).catch(() => {})
+    for (const name of readdirSync(root)) await unlayer(join(root, name))
     rmSync(root, { recursive: true, force: true })
   }
 }

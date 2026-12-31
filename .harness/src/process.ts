@@ -266,6 +266,11 @@ function doors() {
   }
 }
 
+// Checkouts whose installed packages come from a shared base, each with a private layer for changes in its home.
+export const layered = new Map<string, { home: string; folders: { base: string; at: string }[] }>()
+const layers = resolve(import.meta.dirname, '../tools/layers.sh')
+const fileTool = resolve(import.meta.dirname, '../tools/fs.sh')
+
 // Run untrusted tools, external CLIs and build scripts under a write fence.
 // Only the controller can write Git metadata. Never silently run unsandboxed.
 // It cannot read the folders in `hide` either, apart from its own checkout.
@@ -352,7 +357,20 @@ export function fenced(cwd: string, scratch: string, argv: string[], writable = 
       args.push('--bind', cwd, cwd)
       if (existsSync(git)) args.push('--ro-bind', git, git)
     }
-    return { argv: [...args, '--chdir', cwd, '--', ...argv], cwd, env }
+    // Without this, a command that runs as root could make the whole disk writable again.
+    args.push('--cap-drop', 'ALL')
+    const over = layered.get(cwd)
+    if (!over) return { argv: [...args, '--chdir', cwd, '--', ...argv], cwd, env }
+    // Mounts need rights that only the outer namespace has. The command runs in one of its own, as the same user.
+    const user = ['--unshare-user', '--uid', String(process.getuid!()), '--gid', String(process.getgid!())]
+    return {
+      argv: [
+        'bwrap', '--die-with-parent', '--unshare-user', '--uid', '0', '--gid', '0', '--cap-add', 'ALL', '--dev-bind', '/', '/', '--',
+        'sh', layers, over.home, writable && argv[0] !== fileTool ? 'work' : 'look', String(over.folders.length),
+        ...over.folders.flatMap(({ base, at }) => [base, join(cwd, at)]), ...args, ...user, '--chdir', cwd, '--', ...argv,
+      ],
+      cwd, env,
+    }
   }
   throw Error('A write sandbox is required. Use macOS sandbox-exec or Linux bubblewrap.')
 }

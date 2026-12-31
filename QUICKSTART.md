@@ -265,6 +265,7 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `checks` | 2 | Feature check runs at once. The checks on a landing do not wait for these. |
 | `batch` | 8 | Most features in one landing, up to 64. |
 | `lanes` | 1 | Combined commits checked at once, up to 16. With 3, the second is built on the first and the third on the second, and all three are checked together. They land in order. If one fails, those built on it are discarded and built again. Each lane needs a checkout, a setup and a check run of its own, so the machine must have room for them. |
+| `packages` | shared | Runs `setup` once for each set of dependencies and gives every checkout a private view of the result. See below. |
 | `attempts` | 6 | Failed attempts before a feature stops. It also stops after more than twice as many returns from landing. |
 | `climbAfter` | 2 | Failures on one developer route before the feature moves to the next one. |
 | `faults` | 5 | Retries after a temporary fault, with growing delays. They do not count as failed attempts. When a model refuses calls because of a rate limit, fewer calls to it run at once until they succeed again. If a service keeps failing and nothing else succeeds, the run pauses. |
@@ -277,6 +278,24 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `evaluations` | none | For a product made of agents. See [Products made of agents](#agents) below. |
 | `additive` | none | Files that features only add lines to, as `.gitattributes` patterns. Git keeps the lines of both sides instead of reporting a conflict. The combined commit is still checked. |
 | `protect` | see below | Files that no feature may change, as globs from the repository root. |
+
+**Installed packages.** Two hundred open features do not need two hundred copies of `node_modules`. A roadmap run installs once for each combination of lockfile, manifests, package manager settings, `setup` commands and Node version. On Linux every checkout has a private layer over that installation: a feature can change its packages, no other feature sees it, and only the changes take up space. macOS clones the files, and a Linux machine that does not allow such layers copies them. A feature that adds a dependency gets an installation of its own.
+
+The start of a run says which of these is in use. Every checkout still runs `setup` itself if sharing could be wrong:
+
+- the project has install scripts of its own, or packages copied from its own folders, because these can read any file
+- `setup` changes a file in Git, makes no `node_modules`, or also makes something else, such as a build
+
+For the first case, and for a `setup` that also builds, list what they read. An empty list says that they read nothing else. A wrong list gives a feature old results, so leave it out if you are not sure.
+
+```yaml
+roadmap:
+  packages: { inputs: ['prisma/schema.prisma', 'packages/shared/src/**'] }
+```
+
+`packages: { share: false }` turns sharing off. In a layer, `node_modules` itself cannot be deleted, only emptied: `rm -rf node_modules` ends with an error, while `npm ci` and `npm install` work.
+
+Before a feature starts, the controller compares the free space with the largest checkout so far. If there is no room, the feature waits for another to finish. Other programs can still fill the disk, and then the run pauses.
 
 **Routes.** A route has the same fields as a role in a profile. It can also have a `name`, a `cost` and a `price`. Put the cheapest first and the strongest last. For developer steps, the controller starts with the route that has the lowest expected cost for the pass rate so far and moves up after failures, including failed landings. Every other role takes exactly one route.
 

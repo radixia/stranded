@@ -119,7 +119,8 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 - [x] Limit agents by role and open features, and refuse to build without an approved PRD and its ADRs.
 - [x] Define roles as files, with optional roles that advise and review. The owner approved this part of PRD-0005 on 2026-12-30.
 - [ ] Limit which tools each role has, and what roles other than the test authors and developers can read.
-- [ ] Get the owner's decision on [ADR-0009](../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md), which proposes sharing installed packages between checkouts.
+- [x] Share installed packages between checkouts, as [ADR-0009](../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md) decides, and let features wait when the disk has no room.
+- [ ] Replay the real project whose checkouts filled the disk before.
 - [x] Get the owner's decision on [PRD-0005](../.project/prds/PRD-0005-plan-with-guardrails-and-test-with-separate-agents.md).
 - [x] Build `stranded plan`: from a brief, a PRD, ADRs or a list of features to an approved roadmap file, with guardrails. Tested with scripted agents only.
 - [ ] Plan one practice product with real models and check a sample of the ADRs that the guardrails accepted.

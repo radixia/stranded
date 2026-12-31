@@ -92,6 +92,9 @@ export const roadmap = z.strictObject({
     })),
     parallel: z.number().int().min(1).max(256).default(4),
   }).optional(),
+  // Installs packages once for each set of dependencies, and gives every checkout a private layer over them. When
+  // install scripts of the project itself read more than manifests and lockfiles, list those files in `inputs`.
+  packages: z.strictObject({ share: z.boolean().default(true), inputs: z.array(z.string().min(1)).optional() }).default({ share: true }),
   // Lists that features only add lines to, such as an index or a changelog, as .gitattributes patterns.
   // Git keeps the lines of both sides there, and the combined commit is checked like any other.
   additive: z.array(z.string().regex(/^[^\s#!"][^\s"]*$/)).default([]),

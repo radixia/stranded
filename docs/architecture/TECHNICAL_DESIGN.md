@@ -104,7 +104,7 @@ The controller trims surrounding whitespace and compares the text to the expecte
 
 ## 5. Isolation and sensitive data
 
-- The controller runs Git with the local identity. The sandbox limits worker writes to a temporary directory and, where allowed, the assigned checkout. The architect and reviewer have read-only checkout access. Setup and test commands need write access to the checkout.
+- The controller runs Git with the local identity. The sandbox limits worker writes to a temporary directory and, where allowed, the assigned checkout. On Linux, commands have no capabilities, also when the controller runs as root. The architect and reviewer have read-only checkout access. Setup and test commands need write access to the checkout.
 - macOS uses `sandbox-exec` and Linux uses `bwrap`. Runs must stop when the required mechanism is unavailable. The sandbox permits network access and reads of files the user can access. Use only trusted projects, configurations and executables.
 - On Linux, each sandbox has its own `/tmp` and cannot reach the usual sockets of container engines, key agents, the message bus and the user's runtime folder, so setup and checks cannot use Docker. This is not complete: other Unix sockets, sockets without a file, and services on local ports stay reachable, and one that runs commands for its callers gets around the write limits. macOS has none of this protection.
 - The Claude hook checks paths before file operations. The native file tool rejects absolute paths, parent traversal, symlinks and environment files. It reads ordinary files up to 256 KiB. The shared process helper currently trims surrounding whitespace from file contents.
@@ -162,6 +162,7 @@ Installing a newer CLI leaves existing harnesses unchanged. Compare a freshly ge
 | [state.ts](../../.harness/src/roadmap/state.ts) | Compute the state of a run from its events, choose a route and build the report. |
 | [engine.ts](../../.harness/src/roadmap/engine.ts) | Run steps and checks, land features and resume. |
 | [checkout.ts](../../.harness/src/roadmap/checkout.ts) | Manage worktrees, merges, conflicts and protected files. |
+| [packages.ts](../../.harness/src/roadmap/packages.ts) and [layers.sh](../../.harness/tools/layers.sh) | Install once for each set of dependencies and give every checkout a private view. |
 | [cli.ts](../../.harness/src/roadmap/cli.ts) and [simulate.ts](../../.harness/src/roadmap/simulate.ts) | Commands, approval in the terminal and the simulated agents of the demo. |
 
 ### Journal and state
@@ -180,6 +181,14 @@ On resume, the controller removes its leftover worktrees and compares the journa
 4. The controller refuses the commit if it changes a protected file or the specification, or implements nothing. Otherwise it runs setup, the `developer` checks and a review of that exact commit.
 5. A failure goes back to the developer with the error. A pass puts the feature in the landing queue.
 6. Every new attempt first merges the newest tip. If the tip moved during an attempt that fails its checks, the same result is checked once more on the new tip, and only a failure there counts. If the merge conflicts in a file that another feature is resolving, the feature waits for that one.
+
+### Installed packages
+
+[ADR-0009](../../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md) records the choice. The key of a base is a hash of the Git objects of every manifest, lockfile, patch and package manager setting in the commit, of `setup`, and of the Node version and platform. Setup runs in a checkout that no worker has touched, and its `node_modules` folders move to `packages/` beside the checkouts. When setup could depend on something outside the key, every checkout runs it. A checkout in an open merge does too, because its manifests are not those of a commit.
+
+On Linux, `fenced` starts `layers.sh` in an outer namespace that may mount. It puts an overlay on each `node_modules` and then starts the usual sandbox in a namespace of its own, without any capability, so a command can neither remove the overlay nor write to the base. The mounts end with the command and the changes stay in `.layers` beside the checkout. The kernel does not support two mounts that write to one layer, so a lock gives the lasting layer to one command. A second command in the same checkout reads it and writes to a layer that is thrown away. Each setup starts from an empty layer, so what a worker changed in the packages does not reach the checks.
+
+Up to three unused bases stay for the next features, and the oldest go first. A resumed run makes its bases again. Before a feature opens a checkout, `Checkouts` asks for room for every open checkout at the size of the largest one so far, the landing lanes, and what running setups write for a time. The first feature after a resume starts alone and shows that size.
 
 ### Landing
 

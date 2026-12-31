@@ -23,6 +23,7 @@ export type Event =
   | { type: 'run.started'; v?: number; run: string; name: string; base: string; branch: string; merge: boolean; records?: string[]; features: Feature[] } & Capacity & Roles
   | { type: 'run.resumed'; cut: number; unpriced?: number } & Capacity & Roles
   | { type: 'base.checked'; ms: number }
+  | { type: 'packages.prepared'; way: 'layers' | 'copies' | 'each'; reason?: string }
   | { type: 'step.started'; step: number; role: StepRole; route: string; features: string[]; cost?: number }
   | { type: 'step.finished'; step: number; ms: number; cost?: number; source?: Source; usage?: Usage; error?: string; sample?: Sample }
   | { type: 'spec.proposed'; feature: string; text: string; sha: string }
