@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 // What the controller and a worker say to each other in POST /invocations.
 // Both sides validate everything: neither trusts the other's bytes.
-export const VERSION = 1
+export const VERSION = 5
 export const SESSION_HEADER = 'x-amzn-bedrock-agentcore-runtime-session-id'
 
 // InvokeAgentRuntime takes at most 100,000,000 bytes, so the base64 checkout, prompt and
@@ -26,9 +26,17 @@ export const request = z.discriminatedUnion('action', [
     action: z.literal('start'),
     jobId,
     prompt: z.string().min(1),
+    instructions: z.string().min(1).max(20_000).optional(),
+    // PNG files that belong to the prompt.
+    images: z.array(z.base64()).max(32).optional(),
     model: z.string().min(1),
     region: z.string().min(1),
     writable: z.boolean(),
+    // The worker stops the agent at this amount. The controller still counts what the worker reports.
+    cap: z.strictObject({
+      maxCost: z.number().positive(),
+      price: z.strictObject({ input: z.number().nonnegative(), output: z.number().nonnegative() }),
+    }).optional(),
     checkout: z.base64(),
   }),
   z.strictObject({ version: z.literal(VERSION), action: z.enum(['status', 'stop']), jobId }),
@@ -36,16 +44,28 @@ export const request = z.discriminatedUnion('action', [
 export type Request = z.infer<typeof request>
 export type Start = Extract<Request, { action: 'start' }>
 
-const count = z.number().int().min(0)
+// Far more than an agent can use in its 60 turns. A worker must not be able to spend the budget with a number.
+const input = z.number().int().min(0).max(2e8)
+const usage = z.strictObject({
+  inputTokens: input, outputTokens: z.number().int().min(0).max(2e7), cacheReadTokens: input.optional(), cacheWriteTokens: input.optional(),
+})
+export const MAX_RETRY_AFTER = 3_600_000
 const reply = { version: z.literal(VERSION), jobId }
 export const response = z.discriminatedUnion('status', [
   z.strictObject({ ...reply, status: z.enum(['running', 'unknown', 'stopped']) }),
-  z.strictObject({ ...reply, status: z.literal('failed'), error: z.string().max(2000) }),
+  z.strictObject({
+    ...reply,
+    status: z.literal('failed'),
+    error: z.string().max(2000),
+    usage: usage.optional(),
+    kind: z.enum(['stopped', 'throttled']).optional(),
+    retryAfterMs: z.number().min(0).max(MAX_RETRY_AFTER).optional(),
+  }),
   z.strictObject({
     ...reply,
     status: z.literal('done'),
     output: z.string().max(MAX_OUTPUT),
-    usage: z.strictObject({ inputTokens: count, outputTokens: count }).optional(),
+    usage: usage.optional(),
     patch: z.base64().optional(),
   }),
 ])

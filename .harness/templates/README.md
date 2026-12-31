@@ -15,10 +15,23 @@ Review and commit the generated files before running a feature. Keep `.env` and 
 For native agents, set `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` and use the following command. Live models may incur charges.
 
 ```sh
-npm --prefix .harness start -- --profile pure_strands "Describe your feature"
+npm --prefix .harness start -- --profile pure_strands --prd PRD-0001 "Describe your feature"
 ```
 
 For the default hybrid profile, start `./.harness/start-herdr.sh` in another terminal. Configure Claude Code, Codex and the Anthropic key. Review the architect's proposal in the controller terminal. Success creates a local review branch. Only an explicit `--merge` moves the base branch. If the base has moved, the controller merges your change onto it and repeats the checks and review first. The controller never pushes.
+
+## Approve the plan first
+
+A build needs an approved PRD and the accepted ADRs it links to, both committed in `.project/`:
+
+```sh
+stranded plan "idea"       # agents write them with you, up to a roadmap file
+stranded record new prd "Title"
+stranded record new adr "Title" --for PRD-0001
+stranded record approve PRD-0001
+```
+
+Pass `--no-adr` if there is nothing to decide, or `adrs: []` in a roadmap. `--skip-planning` builds without records.
 
 ## Build a roadmap
 
@@ -26,6 +39,7 @@ A roadmap is a list of features built in one run. Commit a file such as `roadmap
 
 ```yaml
 name: First release
+prds: [PRD-0001]       # approved, with its accepted ADRs, in .project/
 features:
   - id: order-list
     title: List the orders of one customer
@@ -51,23 +65,32 @@ The architect, `backend` and `verifier` roles do the work. By default, the `back
 
 ```yaml
 roadmap:
-  agents: 4            # agent steps at once
+  agents: 4            # agents at once, or { architect: 1, developer: 4, reviewer: 2 }
+  openFeatures: 8      # features between the start of their build and landing
   checks: 2            # feature check runs at once
   batch: 8             # most features in one landing
+  lanes: 1             # combined commits checked at once, each built on the one before
   attempts: 6          # failed attempts before a feature stops
   climbAfter: 2        # failures before moving to the next developer route
   faults: 5            # retries after a temporary fault
-  budgetUsd: 20        # required, with a cost on every route of all three roles
+  budgetUsd: 20        # required, with a cost on every route of every role
   routes:              # also set architect and reviewer, with one route each
     developer:         # cheapest first
       - { name: small, runner: strands, cli: strands, provider: anthropic, model: claude-haiku-4-5, cost: 0.1 }
+  testCheck: [node, --test, '{files}'] # runs the tests that separate agents write, or false
   # developer: [[npm, test]]
   # landing: [[npm, test]]
+  # browser: { build: [npx, next, build], start: [npx, next, start, -p, '{port}'], mockups: design/mockups, tokens: design/tokens.css }
+  # evaluations: { folder: evaluations, models: { YOUR-MODEL-ID: { provider: anthropic, price: { input: 3, output: 15 } } } }   # for products made of agents
   # additive: [CHANGELOG.md]
 ```
 
-`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, `.harness/`, `.github/`, package scripts, `.npmrc`, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
+Who each agent is comes from the files in `roles/`: instructions, steps, models and number of agents. A file of the same name in a `roles` folder next to your settings replaces the one that comes with Stranded, and a new name adds a role. Product owner, functional analyst and UX designer are included but turned off.
+
+The tests of a feature come from three other agents, not from its developer. The acceptance tests stay hidden from developers until the roadmap has landed. Set `testCheck` to the command that runs a test file in your project, or to `false` to let developers write their own tests. The folders are `tests/unit`, `tests/integration` and `tests/acceptance`, and the files in `roles/` can change them. With `browser`, a fourth agent writes browser tests in `tests/browser`, and pages are compared with their mockups. With `evaluations`, a product made of agents is run many times on scenarios before it can land, and one more agent writes hidden scenarios.
+
+`protect` lists the files that no feature may change. The default in `src/config.ts` covers approved specifications, PRDs, ADRs, guardrails and roadmap files, `.harness/`, `.github/`, package scripts, package manager settings, `.gitattributes` and agent instruction files. Your own list replaces it. Add the scripts your checks run.
 
 The default hybrid profile opens Herdr for the architect, which a person must finish. For a roadmap, set `routes`.
 
-To run steps in AWS, see [agentcore/README.md](agentcore/README.md). Roadmap runs and the AWS runner have been tested with simulated agents and services only. They have not been used with paid models or on real AWS. Start small, with a spending limit and without `--merge`.
+To run steps in AWS, see [agentcore/README.md](agentcore/README.md). Roadmap runs and the AWS runner have been tested mostly with simulated agents and services. Real models have built one feature so far, and no roadmap has run on real AWS. Start small, with a spending limit and without `--merge`.

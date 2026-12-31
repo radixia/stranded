@@ -1,6 +1,8 @@
 # An example roadmap for `stranded roadmap run`. Replace the features with your own.
 # See the "Build a roadmap" section of QUICKSTART.md for the rules and settings.
 name: Orders, first release
+# The approved PRDs behind these features. Their accepted ADRs are found by themselves.
+prds: [PRD-0001]
 features:
   # With a requirement, an agent writes the specification. You read and approve it in the terminal.
   - id: order-list

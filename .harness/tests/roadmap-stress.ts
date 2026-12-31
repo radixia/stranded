@@ -1,4 +1,4 @@
-// npm run stress -- [kills] [features]. Kills a run again and again and proves nothing is lost or repeated.
+// LANES=3 TESTERS=1 npm run stress -- [kills] [features]. Kills a run again and again and proves nothing is lost or repeated.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
@@ -9,6 +9,7 @@ import { discard, isolated, temp } from '../src/process.js'
 import { readJournal } from '../src/roadmap/journal.js'
 import { demoFeatures, demoRepository } from '../src/roadmap/simulate.js'
 import { fold } from '../src/roadmap/state.js'
+import { everyTipPassed } from './roadmap-setup.js'
 
 const child = join(import.meta.dirname, 'roadmap-child.ts')
 function controller(args: string[], killAfter?: number) {
@@ -49,12 +50,14 @@ export async function crashRun(count: number, next: (attempt: number) => { point
     // Trust only the repository and the raw events, not the engine's own summary.
     const { events } = readJournal(join(runs, run, 'journal.jsonl'))
     const state = fold(events)
+    await everyTipPassed(repo, state.branch, events)
     const trail = events.filter((e) => e.type !== 'step.started' && e.type !== 'step.finished')
     assert.equal(state.outcome, 'complete', state.detail + '\n' + JSON.stringify(trail, null, 1))
     const landed = events.flatMap((e) => (e.type === 'landing.landed' ? e.features : []))
     const wanted = demoFeatures(count).map((f) => f.id)
     assert.deepEqual([...landed].sort(), [...wanted].sort(), 'every feature lands exactly once')
     assert.equal(await git(repo, 'rev-parse', state.branch), state.tip)
+    if (process.env.OPEN) assert.ok(state.peakOpen <= Number(process.env.OPEN), state.peakOpen + ' features were open')
     assert.equal(await git(repo, 'rev-parse', 'main'), main, 'main is untouched')
     assert.equal(await git(repo, 'status', '--porcelain'), '')
     assert.equal((await git(repo, 'worktree', 'list')).split('\n').length, 1, 'no worktree is left')
@@ -64,8 +67,10 @@ export async function crashRun(count: number, next: (attempt: number) => { point
     const final = join(root, 'final')
     await git(repo, 'worktree', 'add', '--detach', final, state.branch)
     for (const f of wanted) assert.ok(existsSync(join(final, 'src', f + '.mjs')), f)
+    if (process.env.TESTERS)
+      for (const f of wanted) for (const kind of ['unit', 'integration', 'acceptance']) assert.ok(existsSync(join(final, 'tests', kind, f + '.test.mjs')), kind + ' ' + f)
     await isolated(final, ['node', '--test'])
-    return { kills, where, steps: state.steps }
+    return { kills, where, steps: state.steps, discarded: state.discardedChecks }
   } finally {
     discard(root)
   }
@@ -73,7 +78,7 @@ export async function crashRun(count: number, next: (attempt: number) => { point
 
 if (process.argv[1] === import.meta.filename) {
   const target = Number(process.argv[2] ?? 1000), count = Number(process.argv[3] ?? 6)
-  let kills = 0, runs = 0, stop = false
+  let kills = 0, runs = 0, discarded = 0, stop = false
   const where: Record<string, number> = {}
   const begin = Date.now()
   await Promise.all(Array.from({ length: 4 }, async () => {
@@ -86,6 +91,7 @@ if (process.argv[1] === import.meta.filename) {
             : n === 3 ? { point: 'between branch and journal' }
             : Math.random() < 0.7 ? { point: 1 + Math.floor(Math.random() * 60) } : { ms: 350 + Math.random() * 1500 })
         kills += r.kills
+        discarded += r.discarded
         runs++
         for (const [k, v] of Object.entries(r.where)) where[k] = (where[k] ?? 0) + v
         if (runs % 10 === 0) console.log(kills, 'kills in', runs, 'runs,', Math.round((Date.now() - begin) / 1000), 's')
@@ -95,5 +101,5 @@ if (process.argv[1] === import.meta.filename) {
       }
     }
   }))
-  console.log(JSON.stringify({ kills, runs, seconds: Math.round((Date.now() - begin) / 1000), where }, null, 2))
+  console.log(JSON.stringify({ lanes: Number(process.env.LANES ?? 1), kills, runs, discarded, seconds: Math.round((Date.now() - begin) / 1000), where }, null, 2))
 }

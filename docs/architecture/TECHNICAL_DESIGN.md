@@ -81,7 +81,7 @@ The `--profile` flag overrides the active profile. A role-specific setting such 
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
 | AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
-Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and a 15-minute cancellation signal. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
+Ordinary processes have a default timeout of 15 minutes and an 8 MiB buffer. The native loop has a 60-turn limit and is cancelled after 15 minutes of work. Time spent waiting for a busy provider or for a turn to use a tool does not count, up to another 15 minutes. An AgentCore step ends after 20 minutes, including upload and start. Herdr waits up to one hour for interactive completion.
 
 ## 4. Decisions and failure cases
 
@@ -104,8 +104,9 @@ The controller trims surrounding whitespace and compares the text to the expecte
 
 ## 5. Isolation and sensitive data
 
-- The controller runs Git with the local identity. The sandbox limits worker writes to a temporary directory and, where allowed, the assigned checkout. The architect and reviewer have read-only checkout access. Setup and test commands need write access to the checkout.
+- The controller runs Git with the local identity. The sandbox limits worker writes to a temporary directory and, where allowed, the assigned checkout. On Linux, commands have no capabilities, also when the controller runs as root. The architect and reviewer have read-only checkout access. Setup and test commands need write access to the checkout.
 - macOS uses `sandbox-exec` and Linux uses `bwrap`. Runs must stop when the required mechanism is unavailable. The sandbox permits network access and reads of files the user can access. Use only trusted projects, configurations and executables.
+- On Linux, each sandbox has its own `/tmp` and cannot reach the usual sockets of container engines, key agents, the message bus and the user's runtime folder, so setup and checks cannot use Docker. This is not complete: other Unix sockets, sockets without a file, and services on local ports stay reachable, and one that runs commands for its callers gets around the write limits. macOS has none of this protection.
 - The Claude hook checks paths before file operations. The native file tool rejects absolute paths, parent traversal, symlinks and environment files. It reads ordinary files up to 256 KiB. The shared process helper currently trims surrounding whitespace from file contents.
 - Each CLI receives a temporary home. The controller can copy selected authentication files and pass provider keys. Temporary Herdr launch scripts can contain environment values until they start. Keep temporary directories private and keep `.env` out of Git.
 - Processes receive a short list of variables. It includes the standard proxy, npm proxy and certificate settings. The controller removes proxy passwords and other logins from error output before it shows, stores or sends it to an agent.
@@ -161,6 +162,7 @@ Installing a newer CLI leaves existing harnesses unchanged. Compare a freshly ge
 | [state.ts](../../.harness/src/roadmap/state.ts) | Compute the state of a run from its events, choose a route and build the report. |
 | [engine.ts](../../.harness/src/roadmap/engine.ts) | Run steps and checks, land features and resume. |
 | [checkout.ts](../../.harness/src/roadmap/checkout.ts) | Manage worktrees, merges, conflicts and protected files. |
+| [packages.ts](../../.harness/src/roadmap/packages.ts) and [layers.sh](../../.harness/tools/layers.sh) | Install once for each set of dependencies and give every checkout a private view. |
 | [cli.ts](../../.harness/src/roadmap/cli.ts) and [simulate.ts](../../.harness/src/roadmap/simulate.ts) | Commands, approval in the terminal and the simulated agents of the demo. |
 
 ### Journal and state
@@ -178,6 +180,15 @@ On resume, the controller removes its leftover worktrees and compares the journa
 3. The developer step edits the files. The controller commits the result and keeps it at `refs/stranded/<run>/<feature>`.
 4. The controller refuses the commit if it changes a protected file or the specification, or implements nothing. Otherwise it runs setup, the `developer` checks and a review of that exact commit.
 5. A failure goes back to the developer with the error. A pass puts the feature in the landing queue.
+6. Every new attempt first merges the newest tip. If the tip moved during an attempt that fails its checks, the same result is checked once more on the new tip, and only a failure there counts. If the merge conflicts in a file that another feature is resolving, the feature waits for that one.
+
+### Installed packages
+
+[ADR-0009](../../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md) records the choice. The key of a base is a hash of the Git objects of every manifest, lockfile, patch and package manager setting in the commit, of `setup`, and of the Node version and platform. Setup runs in a checkout that no worker has touched, and its `node_modules` folders move to `packages/` beside the checkouts. When setup could depend on something outside the key, every checkout runs it. A checkout in an open merge does too, because its manifests are not those of a commit.
+
+On Linux, `fenced` starts `layers.sh` in an outer namespace that may mount. It puts an overlay on each `node_modules` and then starts the usual sandbox in a namespace of its own, without any capability, so a command can neither remove the overlay nor write to the base. The mounts end with the command and the changes stay in `.layers` beside the checkout. The kernel does not support two mounts that write to one layer, so a lock gives the lasting layer to one command. A second command in the same checkout reads it and writes to a layer that is thrown away. Each setup starts from an empty layer, so what a worker changed in the packages does not reach the checks.
+
+Up to three unused bases stay for the next features, and the oldest go first. A resumed run makes its bases again. Before a feature opens a checkout, `Checkouts` asks for room for every open checkout at the size of the largest one so far, the landing lanes, and what running setups write for a time. The first feature after a resume starts alone and shows that size.
 
 ### Landing
 
@@ -186,23 +197,70 @@ Only one loop moves the integration branch.
 1. It compares every queued feature with the tip, using `git merge-tree`. This needs Git 2.38 or later. A feature that conflicts goes back to its developer, but only one at a time for each contested file. It lands next once it is resolved.
 2. It merges up to `batch` of the others on the tip in a fresh checkout. It runs setup, the `landing` checks and a review on that exact commit, even for a single feature. A developer's own checkout can hold files that Git ignores, so it is never used for landing.
 3. After a pass, it records the intended move, updates the branch only if its tip has not changed, and records the landing.
-4. If the checks fail, it runs them for each feature alone, several at once. Features that fail alone go back, and the others are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
-5. A failure other than a conflict counts against the route that built the feature.
+4. If the checks fail, it runs them again on the same commit, and at the same time for each feature alone. A second run that passes counts, and the failure is recorded as `check.flaky`. After a second failure, features that failed alone are also run again on the same commit. They go back only if that fails too. The others do not wait for this and are tried together again. If they fail only together, it searches for the longest start of the queue that passes and lands that. The next feature stays queued and then fails alone on the new tip. If the review rejects a batch, it is split in half.
+5. A failure other than a conflict counts against the route that built the feature. A failing setup counts against nobody if it also fails on the tip. The run then pauses.
+
+With `lanes` above 1, up to that many candidates are checked at once. Each is built on the one before, so it already contains everything that would have landed. These rules keep it safe:
+
+- Only the first candidate can land, by the same compare-and-swap, after its own checks and review. The next one is then first.
+- A paid review starts only when the checks of that candidate and of all before it have passed.
+- If the first candidate fails, the others are discarded, whatever their result. Their features never left the queue, and new candidates are built on what has landed.
+- Only a conflict with the tip sends a feature back. A conflict with a candidate that may never land just makes the feature wait.
+- Candidates live in memory. After a crash they are gone, and the journal and the branch agree as with one lane.
+
+[ADR-0008](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md) records this decision and has measurements.
 
 With `--merge`, a complete run then moves `mainBranch` under the same lock as `stranded run`. If that branch moved, the controller merges it into the roadmap branch and verifies the result first. After a failure, the outcome is `incomplete` and `resume` tries again.
+
+### Limits on agents and features
+
+Each role takes its places from one shared limit, or from its own if `agents` or the role's file gives it a number. [Role files](../../.harness/src/roles.ts) are validated when a run starts, and the journal records the hash of each. Advisers run side by side before the architect. Reviewers run side by side on the same commit, and one refusal is enough to send it back. A review of something about to land goes before the review of a single feature. `openFeatures` is a separate limit. A feature takes its place when its build starts and keeps it until it lands or fails, so this also bounds the landing queue. After a restart, features that were open take their places first, even above a lowered limit: a new one could otherwise wait for a conflict that only an old one can resolve.
+
+### Tests by other agents
+
+Roles with the step `test` write the tests of a feature. Those without `sealed` start from the developer's commit, each in its own worktree, and the controller merges their commits into the feature. The event `tests.written` names the commit that has them, so a resumed run does not ask again. Before the merge, the controller runs each new file on the commit without the feature and sends back those that pass.
+
+Tests of a `sealed` role must not reach the developers. Git objects are shared by all worktrees, so these tests never enter the project's repository during the build. [sealed.ts](../../.harness/src/roadmap/sealed.ts) gives their author, and each check that uses them, a repository of its own with a single commit. The files are kept by content hash in the folder of the run, and `tests.sealed` records paths and hashes. A file that no longer has its hash stops the check. The sandbox hides these repositories, the folder of the run and the temporary folder of the machine from every agent and check. From the author it also hides the project's Git data and the worktrees of the developers.
+
+`test` in the engine runs the hidden tests of every feature that a commit contains, after its other checks, so they also guard landings. The failure that goes to the developer has no line that contains a line of a hidden test. The author gets the full text. The last commit of a complete roadmap adds the files, through the same checks and compare-and-swap as a landing.
+
+### Pages in a browser
+
+[browser.mjs](../../.harness/tools/browser.mjs) runs as one sandboxed command. It builds the product, starts it on a free port, runs the browser tests with the project's own Playwright, and compares pages with their mockups in the same browser. `testApart` in the engine calls it once for each commit, with the hidden browser tests of the features in that commit and the mockups whose features are all there. [mockups.ts](../../.harness/src/roadmap/mockups.ts) reads the mockups from the starting commit of the run, and `protect` covers their folder and the tokens.
+
+The comparison takes elements by role and name from the accessibility tree, and colours from the computed styles. It reports to the developer in full, because mockups are no secret. A failed browser test is reported like any hidden test.
+
+Pictures go to `.harness/.runs/<run>/screens/<commit>`. The controller copies only regular PNG files there, because the product ran in the folder they come from. `screens.reviewed` records the hash of each pair that a reviewer accepted, so an unchanged page costs no second call. It also records what a reviewer left to the owner, which stops the merge into `main`. Pictures reach `strands` and `agentcore` as image blocks, Codex through `--image`, and other command line agents as files in the step's scratch folder.
+
+### Products made of agents
+
+`measure` in the engine runs scenarios in rounds until `conclude` in [evaluate.ts](../../.harness/src/roadmap/evaluate.ts) knows the answer. It never decides within a round, because quick runs would then count more often than slow ones. Each run works in a checkout from [sealed.ts](../../.harness/src/roadmap/sealed.ts), read-only.
+
+The rule in [evaluations.ts](../../.harness/src/roadmap/evaluations.ts) is a mixture likelihood ratio against the threshold. By Ville's inequality its error holds however often it is checked and whenever it stops, provided that scenarios are drawn independently. The version tried k-th since the last landing gets the share 1/(k(k+1)) of the allowed error, and these shares add up to one. The comparison with the version in place uses observed rates of the scenarios both had, after at least half of `runs`, and has no such guarantee.
+
+A version is the hash of the Git tree, the evaluation with its hidden scenarios, and the names of the allowed models. `step.finished` carries the result of a run together with its cost, so a crash cannot keep one and lose the other. `evaluation.decided` is final for that version. Runs use the role `evaluation`, which is no agent: they count as cost, and not as agents at work. The journal format is 3 since then.
+
+[relay.ts](../../.harness/src/roadmap/relay.ts) listens on 127.0.0.1 in the controller. Each run gets its own random path, which also serves as its key and ends with it. The relay reserves the longest possible answer before it forwards a call, and only lets through request fields with a known price. A call without final usage in its answer is booked at its reservation. Cached input counts at Anthropic's usual factors, and at the full price for OpenAI. The relay reads each answer to the end before the product sees it, also a streamed one, so it can repeat a call that failed. A run is left out only if a request of the relay's own fails too, because a product must not be able to choose which of its runs count. A run that did something forbidden always counts. A run that sends more than 100 MB, more than 1,000 tool calls or data nested deeper than 100 levels is a bad run.
+
+Known limits. The product can reach the network, so nothing but the owner's `run` command keeps it from real tools. The size of a request is estimated at three bytes for each token, so requests with unusual text can cross `maxCost`. The share of the allowed error starts again after each landing, so the confidence holds for each landing and not for the whole roadmap. On macOS the sandbox does not hide the environment of other processes of the same user, and the controller holds the keys there. No real model has been evaluated yet.
+
+[plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
+
+[planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
 
 ### Routes, faults and cost
 
 For each developer step, the controller computes the expected cost of a passing result from each route, using the pass rate seen in this run. An untried route counts as one half. After `climbAfter` failures of one feature on a route, that feature moves to a later one. The architect and the reviewer have exactly one route.
 
-An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt.
+An agent error is retried on the same route with growing delays, up to `faults` times. It does not count as a failed attempt. If the retries run out, the run pauses when no other step succeeded in the meantime or when the step was a review. Otherwise the feature fails. When a model refuses calls because of a rate limit, the controller halves the calls it makes to that model at once, then adds one for every full round that succeeds. Waiting for a turn fails no feature. A developer that stops before finishing, for example at the turn limit, counts as a failed attempt. A reviewer that does so refuses the change, so a batch is split. A full disk pauses the run.
 
-The cost of a call is the one its runner reports, then tokens times `price`, then the route's `cost`. A failed call is billed at `cost`. Calls cut off by a crash are added at their estimate on resume. Before each step, the controller adds the estimates of running calls to the amount spent, and pauses if the next one would cross `budgetUsd`.
+The cost of a call is the one its runner reports, then tokens times `price`, then the amount it reserved. Tokens written to a provider's cache count 1.25 times and tokens read from it a tenth, except on OpenAI, where they count in full. This also holds for failed calls. One that the provider refused costs nothing. Each call reserves the higher of the route's `maxCost`, or `cost` without one, and the most expensive call on its route so far. Calls cut off by a crash are added at that amount on resume. A step starts only if the amount spent, all reservations and its own stay within `budgetUsd`. It waits if it would fit once others finish, and the run pauses if it would not. A route starts with two calls in flight and may have four more for each finished call, so that a wrong estimate is noticed early. Each `step.finished` says whether its cost was reported, computed from tokens or only estimated, and the report adds up the estimates separately. On a route without measured costs, the limit counts calls times the estimate and nothing more. The worst case above the limit is the number of calls in flight times what each costs above its reservation. This happens when prices rise late in a run. With `maxCost`, the runner stops a call before its next turn: Claude through `--max-budget-usd`, the native agent through a hook that multiplies its tokens by `price`. What a call can cost above its reservation is then one turn. Answers that break off are the exception, because the native agent cannot know what they cost. Only a limit at the provider is hard.
 
 ### Limits
 
 - One controller on one machine runs a roadmap. Losing the machine loses the run and its local branches.
-- The journal format has no version number yet. Finish or abandon open runs before updating the harness.
+- The first event of a journal holds the format version. Journals without one still open. A newer version than the harness knows is refused. There is no conversion between versions.
+- A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
 - Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. No paid model has been called, and there are no speed or cost figures from real use.
@@ -213,7 +271,7 @@ The `agentcore` runner sends one step to the same native agent, running in a Bed
 
 - **Submit and poll.** The controller sends the step with a job ID, then asks for its state until it is done. No request stays open for the length of the step, so the 15-minute limit on one AgentCore request does not apply. Sending the same job again does not start it twice.
 - **One session per step.** The controller stops the session when the step ends. A worker that hears nothing for 3 minutes cancels its job.
-- **What is sent.** The files committed at `HEAD`, the prompt and the model name. Git data, untracked files and environment files stay behind. A request holds up to 100 MB, which leaves about 75 MB for the compressed checkout.
+- **What is sent.** The files committed at `HEAD`, the prompt and the model name. Git data, untracked files and environment files stay behind. While a developer has a merge to resolve, the merged tracked files are sent as they are, with their conflict markers. A request holds up to 100 MB, which leaves about 75 MB for the compressed checkout.
 - **What comes back.** An answer, token counts and, for a step that may write, a patch of up to 10 MB. The controller treats it as untrusted. It refuses changes to links, submodules, `.git`, environment files, ignored files or anything outside the checkout. A roadmap run then applies its own protected file rules.
 - **What contains the agent.** In AWS, the session's microVM. The agent has only the file tool and cannot run commands or tests. A worker on this machine uses the write sandbox and accepts local connections only.
 - **Protocol.** Controller and worker refuse messages of another protocol version. The version of the image itself is not compared, so deploy a new image when you update the harness.

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { stringify } from 'yaml'
 import { applyPatch, pack, unpack } from '../src/agentcore/checkout.js'
@@ -129,6 +129,21 @@ test('a writable step brings back edits, usage and nothing else', () =>
     assert.ok(!worker.log().includes('changed') && !worker.log().includes('README'), 'the log names no content')
   }, { '.gitignore': '*.log\n' }))
 
+test('pictures reach the agent in order', () =>
+  checkout(async (cwd) => {
+    const folder = temp()
+    try {
+      const images = ['one', 'two'].map((name) => join(folder, name + '.png'))
+      for (const path of images) writeFileSync(path, 'picture ' + basename(path, '.png'))
+      const { output } = await runStep(
+        { ...base, agentcore: { ...settings, endpoint: worker.endpoint } }, { label: 'review', spec, writable: false, images }, cwd, scripted([]),
+      )
+      assert.equal(output, 'picture one,picture two')
+    } finally {
+      discard(folder)
+    }
+  }))
+
 test('a read-only step cannot write', () =>
   checkout(async (cwd) => {
     const { output } = await runStep(
@@ -203,7 +218,7 @@ test('the package is exactly the committed files, without Git data, untracked or
     await git(cwd, 'checkout', '--', '.')
     mkdirSync(join(cwd, 'node_modules'))
     writeFileSync(join(cwd, 'node_modules/x'), 'untracked')
-    const { archive, commit } = await pack(cwd, 1e6)
+    const { archive, base: commit } = await pack(cwd, 1e6)
     assert.equal(commit, await head(cwd))
     const root = temp()
     try {
@@ -301,6 +316,14 @@ const bad: [string, boolean, Handler, RegExp, string[]?][] = [
     fill()
   }, /too large/],
   ['wrong job ID', true, (_body, res) => reply(res, done(randomUUID())), /another job/],
+  ['impossible usage', true,
+    (body, res) => reply(res, done(body.jobId, { usage: { inputTokens: 1e12, outputTokens: 1 } })), /protocol/],
+  ['impossible usage of a failed step', true, (body, res) => reply(res, {
+    version: VERSION, jobId: body.jobId, status: 'failed', error: 'x', usage: { inputTokens: 1, outputTokens: -1 },
+  }), /protocol/],
+  ['endless wait', true, (body, res) => reply(res, {
+    version: VERSION, jobId: body.jobId, status: 'failed', error: 'x', kind: 'throttled', retryAfterMs: 1e12,
+  }), /protocol/],
   ['extra fields', true, (body, res) => reply(res, done(body.jobId, { run: 'rm' })), /protocol/],
   ['not JSON', true, (_body, res) => void res.end('<html>'), /JSON/],
   ['lost job', true, (body, res) => reply(res, { version: VERSION, jobId: body.jobId, status: 'unknown' }), /lost the job/],

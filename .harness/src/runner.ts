@@ -3,10 +3,11 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
-import { checkSpec, dir, type Config, type Role, type Spec } from './config.js'
+import { checkCap, checkSpec, dir, type Cap, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
-import { discard, environment, fenced, run, temp, type Job } from './process.js'
+import { clip, environment, fenced, interruptible, isolated, redact, run, StepError, type Job } from './process.js'
+import { discardOwn, ownTemp, sweep } from './scratch.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
   mkdirSync(target, { recursive: true })
@@ -16,7 +17,9 @@ function copyLogin(source: string, target: string, files: string[]) {
   }
 }
 
-export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
+export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?: number, instructions?: string) {
+  // Only Claude takes them apart from the task.
+  if (instructions && spec.cli !== 'claude') prompt = instructions + '\n\n# Task\n\n' + prompt
   const interactive = spec.runner === 'herdr'
   const model = ['--model', spec.model]
   switch (spec.cli) {
@@ -41,6 +44,8 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
         '--settings',
         JSON.stringify(settings),
         ...(interactive ? [] : ['-p', '--output-format', 'json']),
+        ...(instructions ? ['--append-system-prompt', instructions] : []),
+        ...(maxCost === undefined ? [] : ['--max-budget-usd', String(maxCost)]),
         prompt,
       ]
     }
@@ -63,10 +68,20 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean) {
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
 const paneResponse = z.object({ result: z.object({ root_pane: z.object({ pane_id: z.string().min(1) }) }) })
 
+function running(pidFile: string) {
+  try {
+    return process.kill(Number(readFileSync(pidFile, 'utf8').trim() || NaN), 0)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 // Wait for this specific interactive process to finish. Pane scrollback can contain
 // previous results and the prompt itself, neither of which is a verdict.
-async function interactive(job: Job, session: string, label: string, answer?: string) {
-  const control = temp('stranded-pane-')
+async function interactive(
+  job: Job, session: string, label: string, interrupt: AbortSignal, answer?: string, paneStart = 60_000,
+) {
+  const control = ownTemp()
   const herdr = (...args: string[]) =>
     run({ cwd: dir, env: environment(), argv: ['herdr', '--session', session, ...args] }, 30_000)
   try {
@@ -74,6 +89,7 @@ async function interactive(job: Job, session: string, label: string, answer?: st
     const pane = paneResponse.parse(JSON.parse(created)).result.root_pane.pane_id
     const script = join(control, 'launch.sh')
     const status = join(control, 'status')
+    const alive = join(control, 'pid')
     const env = Object.entries(job.env)
       .filter(([, v]) => v !== undefined)
       .map(([k, v]) => k + '=' + v)
@@ -86,6 +102,7 @@ async function interactive(job: Job, session: string, label: string, answer?: st
       script,
       [
         '#!/bin/sh',
+        'echo $$ > ' + quote(alive),
         'cd ' + quote(job.cwd) + ' || exit 1',
         start,
         'echo $? > ' + quote(status + '.tmp'),
@@ -95,10 +112,16 @@ async function interactive(job: Job, session: string, label: string, answer?: st
     )
     console.log('Herdr', session, pane, '— finish the ' + label + ' session and exit the CLI to continue.')
     await herdr('pane', 'run', pane, quote(script))
-    const end = Date.now() + 3_600_000
+    const begin = Date.now()
+    let seen = false
     while (!existsSync(status)) {
-      if (Date.now() > end) throw Error('Herdr session timed out')
-      await sleep(500)
+      if (Date.now() > begin + 3_600_000) throw Error('Herdr session timed out')
+      const lives = running(alive)
+      // The script writes its status before it ends, so look once more.
+      if (seen && !lives && !existsSync(status)) throw Error('The Herdr pane was closed before the ' + label + ' CLI finished')
+      seen ||= lives
+      if (!seen && Date.now() > begin + paneStart) throw Error('The Herdr pane did not start the ' + label + ' CLI')
+      await sleep(500, undefined, { signal: interrupt })
     }
     if (readFileSync(status, 'utf8').trim() !== '0') throw Error(label + ' CLI failed in Herdr')
     if (!answer) return ''
@@ -106,7 +129,7 @@ async function interactive(job: Job, session: string, label: string, answer?: st
     if (!stat?.isFile() || stat.size > 262144) throw Error('Missing or invalid response file: ' + answer)
     return readFileSync(answer, 'utf8').trim()
   } finally {
-    discard(control)
+    discardOwn(control)
   }
 }
 
@@ -115,8 +138,10 @@ async function interactive(job: Job, session: string, label: string, answer?: st
 const count = z.number().int().min(0)
 const envelope = z.object({
   type: z.literal('result'),
-  is_error: z.boolean(),
-  result: z.string(),
+  subtype: z.string().default('success'),
+  is_error: z.boolean().default(false),
+  result: z.string().optional(),
+  errors: z.array(z.string()).optional().catch(undefined),
   total_cost_usd: z.number().min(0).optional().catch(undefined),
   usage: z
     .object({
@@ -137,33 +162,85 @@ export function claudeResult(raw: string): StepResult {
   }
   if ((parsed as { type?: unknown } | null)?.type !== 'result') return { output: raw }
   const { data } = envelope.safeParse(parsed)
-  if (!data) throw Error('claude\n' + raw.slice(-2000))
-  if (data.is_error) throw Error('claude\n' + data.result.slice(-2000))
-  const { usage } = data
-  return {
-    output: data.result.trim(),
-    usage: usage && {
-      inputTokens: usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens,
-      outputTokens: usage.output_tokens,
-      costUsd: data.total_cost_usd,
-    },
+  if (!data) throw Error('claude\n' + clip(redact(raw), 2000))
+  const usage = data.usage && {
+    inputTokens: data.usage.input_tokens + data.usage.cache_creation_input_tokens + data.usage.cache_read_input_tokens,
+    outputTokens: data.usage.output_tokens,
+    costUsd: data.total_cost_usd,
+  }
+  // Limits on turns or money that the user set for the CLI.
+  if (data.subtype.startsWith('error_max_')) throw new StepError('Agent stopped: ' + data.subtype, { usage, kind: 'stopped' })
+  if (data.is_error || data.subtype !== 'success' || data.result === undefined) {
+    const text = redact([data.result, ...(data.errors ?? [])].filter(Boolean).join('\n') || data.subtype)
+    throw new StepError('claude\n' + clip(text, 2000), { usage, ...busy(text) })
+  }
+  return { output: data.result.trim(), usage }
+}
+
+// The CLIs report a busy service or a used-up plan in words only, after their own retries.
+export function busy(text: string): Pick<StepError, 'kind' | 'retryAfterMs'> {
+  if (!/\b(?:429|529)\b|\brate.?limit|too many requests|\boverloaded|usage limit reached|hit your (?:usage )?limit/i.test(text)) return {}
+  const seconds = text.match(/(?:try again in|retry.after:?) *(\d+(?:\.\d+)?) *s/i)?.[1]
+  const until = text.match(/limit reached\|(\d{10})\b/)?.[1]
+  const retryAfterMs = seconds ? Number(seconds) * 1000 : until ? Math.max(0, Number(until) * 1000 - Date.now()) : undefined
+  return { kind: 'throttled', retryAfterMs }
+}
+const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] => (message, { stdout, stderr, timedOut }) => {
+  if (cli === 'claude')
+    try {
+      claudeResult(stdout.trim())
+    } catch (error) {
+      if (error instanceof StepError) return error
+    }
+  return new StepError(message, timedOut ? { kind: 'stopped' } : busy(stderr.slice(-2000)))
+}
+
+// `instructions` say who the agent is. They are its system prompt where the runner has one.
+// `images` are pictures that belong to the prompt, in this order.
+// `hide` are folders of this machine that it must not read. A worker in AWS never has them.
+export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string; hide?: string[]; images?: string[] } & Cap
+// `paneStart` is how long a Herdr pane may take to run its first command.
+type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore'> & { paneStart?: number }
+// Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
+export async function runStep(config: StepConfig, step: Step, cwd: string, prompt: string): Promise<StepResult> {
+  try {
+    const result = await perform(config, step, cwd, prompt)
+    return { ...result, output: redact(result.output) }
+  } catch (error) {
+    // Not the original as the cause, which would bring its text along.
+    throw new StepError(redact(error instanceof Error ? error.message : String(error)), error instanceof StepError ? error : {})
   }
 }
 
-export type Step = { label: string; spec: Spec; writable: boolean }
-export async function runStep(
-  config: Pick<Config, 'accounts' | 'session' | 'agentcore'>,
-  { label, spec, writable }: Step,
-  cwd: string,
-  prompt: string,
+async function perform(
+  config: StepConfig, { label, spec, writable, instructions, maxCost, price, hide = [], images = [] }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
+  checkCap(label, { ...spec, maxCost, price })
+  const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
   if (spec.runner === 'strands')
-    return runStrands(spec, cwd, prompt, writable, { region: config.agentcore?.region })
+    return runStrands(spec, cwd, prompt, writable, {
+      region: config.agentcore?.region, cap, instructions, images: images.map((path) => readFileSync(path)), execute: (at, argv, write) => isolated(at, argv, write, hide),
+    })
   if (spec.runner === 'agentcore') {
     checkSpec(label, spec, config.agentcore)
-    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt }, cwd)
+    return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap, instructions, images: images.map((path) => readFileSync(path)) }, cwd)
   }
-  const scratch = temp()
+  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost, hide, images }, cwd, prompt, interrupt))
+}
+
+let swept = false
+async function external(
+  config: StepConfig, { label, spec, writable, instructions, maxCost, hide, images = [] }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+): Promise<StepResult> {
+  if (!swept) {
+    swept = true
+    try {
+      sweep()
+    } catch (error) {
+      console.error('Could not look for copies of logins left by an earlier run: ' + (error as Error).message)
+    }
+  }
+  const scratch = ownTemp()
   try {
     const responseDir = join(scratch, 'response')
     const answer = join(responseDir, 'answer.txt')
@@ -176,9 +253,18 @@ export async function runStep(
         ' before exiting. Ask the user to approve leaving plan mode if needed.'
       console.log('Save the final response to', answer)
     }
-    const argv = cliArgs(spec, prompt, writable || isPane)
+    // Copies where the agent can read them, whatever is hidden from it.
+    const pictures = images.map((path, i) => join(scratch, 'pictures', i + 1 + '.png'))
+    if (pictures.length) {
+      mkdirSync(join(scratch, 'pictures'))
+      images.forEach((path, i) => copyFileSync(path, pictures[i]))
+      prompt += '\nThe pictures, in order. Open every one before you answer: ' + pictures.join(', ')
+    }
+    const argv = cliArgs(spec, prompt, writable || isPane, maxCost, instructions)
+    if (pictures.length && spec.cli === 'claude') argv.splice(1, 0, '--add-dir=' + join(scratch, 'pictures'))
+    if (pictures.length && spec.cli === 'codex') argv.splice(-1, 0, ...pictures.map((path) => '--image=' + path))
     if (isPane && !writable) argv.splice(1, 0, '--add-dir', responseDir)
-    const job = fenced(cwd, scratch, argv, writable)
+    const job = fenced(cwd, scratch, argv, writable, hide)
     if (isPane && !writable) job.env.HARNESS_RESPONSE = answer
     if (isPane) delete job.env.CI
     if (spec.cli === 'claude') {
@@ -199,11 +285,11 @@ export async function runStep(
       copyLogin(process.env.CODEX_HOME || join(homedir(), '.codex'), job.env.CODEX_HOME, ['auth.json'])
       if (process.env.OPENAI_API_KEY) job.env.CODEX_API_KEY = process.env.OPENAI_API_KEY
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
-    if (isPane) return { output: await interactive(job, config.session, label, writable ? undefined : answer) }
-    const output = await run(job)
+    if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer, config.paneStart) }
+    const output = await run(job, undefined, undefined, { signal: interrupt, failed: failure(spec.cli) })
     return spec.cli === 'claude' ? claudeResult(output) : { output }
   } finally {
-    discard(scratch)
+    discardOwn(scratch)
   }
 }
 

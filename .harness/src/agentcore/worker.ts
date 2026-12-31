@@ -3,11 +3,11 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import type { Model } from '@strands-agents/sdk'
-import { discard, environment, isolated, run, temp } from '../process.js'
+import { clip, discard, environment, isolated, redact, run, StepError, temp } from '../process.js'
 import { fsTool, runStrands, type Execute } from '../strands-coder.js'
 import { unpack } from './checkout.js'
 import {
-  LEASE, MAX_OUTPUT, MAX_REQUEST, request, SESSION_HEADER, VERSION, type Response, type Start,
+  LEASE, MAX_OUTPUT, MAX_REQUEST, MAX_RETRY_AFTER, request, SESSION_HEADER, VERSION, type Response, type Start,
 } from './protocol.js'
 
 // The Dockerfile creates this file and nothing else does. AgentCore gives every session its own microVM,
@@ -46,13 +46,17 @@ export function createWorker({ microvm, model, lease = LEASE }: Settings) {
         // The model client is built here, inside the session: AgentCore starts microVMs from a snapshot,
         // and a client made earlier would hold credentials from before the session existed.
         // https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-sessions.html
-        model: model?.(start), region: start.region, execute, signal,
+        model: model?.(start), region: start.region, cap: start.cap, instructions: start.instructions, images: start.images?.map((text) => Buffer.from(text, 'base64')), execute, signal,
       })
       if (output.length > MAX_OUTPUT) throw Error('The answer is larger than 1 MB')
       const patch = start.writable ? await checkout.diff() : undefined
       return { ...reply, status: 'done', output, usage, ...(patch?.length ? { patch: patch.toString('base64') } : {}) }
     } catch (error) {
-      return { ...reply, status: 'failed', error: String((error as Error).message).slice(0, 2000) }
+      const { usage, kind, retryAfterMs } = error instanceof StepError ? error : ({} as Partial<StepError>)
+      return {
+        ...reply, status: 'failed', error: clip(redact(String((error as Error).message)), 2000), usage, kind,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs: Math.min(retryAfterMs, MAX_RETRY_AFTER) }),
+      }
     } finally {
       discard(root)
     }

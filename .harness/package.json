@@ -5,10 +5,11 @@
   "scripts": {
     "start": "tsx pipeline.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test --test-timeout=240000 tests/*.test.ts",
+    "test": "tsx --test --test-concurrency=2 --test-timeout=240000 tests/*.test.ts",
     "test:unit": "tsx --test tests/unit.test.ts",
     "smoke": "tsx tests/smoke.ts",
-    "stress": "tsx tests/roadmap-stress.ts"
+    "stress": "tsx tests/roadmap-stress.ts",
+    "practice": "tsx practice/next.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.109.1",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "playwright-core": "1.63.0",
     "tsx": "4.23.16",
     "typescript": "5.9.3"
   },
