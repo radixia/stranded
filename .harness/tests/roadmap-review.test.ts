@@ -420,6 +420,7 @@ test('feedback keeps the start and the end of a long answer, without a password 
 for (const [name, confirm, landed] of [
   ['counts once another call has read it', undefined, 1],
   ['counts when the first to read it explains itself too', 'explain', 1],
+  ['counts when the first to read it answers in a code block', 'block', 1],
   ['does not count when that call finds an objection', 'It says that dates were not verified.', 0],
 ] as const)
   test('an approval with an explanation ' + name, { timeout: 60_000 }, () => product(async (s) => {
@@ -430,6 +431,7 @@ for (const [name, confirm, landed] of [
         if (confirm === 'explain' && prompt.includes('It has no objection')) return answer
         read++
         assert.match(prompt, /I looked at the dates/)
+        if (confirm === 'block') return { ...answer, output: '```json\n' + answer.output + '\n```' }
         if (confirm === 'explain') return { ...answer, output: 'It has no objection.\n\n' + answer.output }
         return confirm ? { ...answer, output: confirm } : answer
       }

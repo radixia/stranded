@@ -1208,7 +1208,8 @@ export class Engine {
     let problem = answer
     // The one who reads it may explain its approval too, so that text is read once more.
     for (let reads = 0; ; reads++) {
-      if (verdict(problem, commit)) return ''
+      // The object alone in a code block says nothing more than the object alone.
+      if (verdict(problem.trim().replace(/^```(?:json)?\n(.*)\n```$/, '$1'), commit)) return ''
       if (reads === 2 || !problem.trim().replace(/\s*```$/, '').endsWith('\n' + pass)) break
       problem = await this.step(
         'review', id, this.settings.routes[id][0], cwd,

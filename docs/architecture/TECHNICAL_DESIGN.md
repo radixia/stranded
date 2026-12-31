@@ -268,8 +268,8 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 - A discarded candidate finishes the command it is running, because commands cannot be cancelled yet. It keeps its lane until then.
 - Pass rates start from nothing in every run.
 - A restored protected file leaves the refused commit in the history of the integration branch. The final content is what the checks saw.
-- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. Runs with paid models have been small: three runs, at most nine features and four agents at once. In the latest, three features of a small library were built with Claude Haiku 4.5 on Amazon Bedrock for every role, by two agents. Two landed. The third was built and waited for its review when the limit of $3.80 stopped the run at $3.68. There are no speed or cost figures from a real project.
-- `maxCost` has stopped one real call: Claude Haiku 4.5 on Amazon Bedrock through Strands, at $0.0447 with a cap of $0.03. `budgetUsd` has paused a real run three times, each time below the limit: at $0.65 of $1, and at $3.42 and $3.68 of $3.80.
+- Roadmap runs have been tested with simulated agents on Linux and macOS. The crash test has only run on Linux. Runs with paid models have been small: three runs, at most nine features and four agents at once. In the latest, three features of a small library were built with Claude Haiku 4.5 on Amazon Bedrock for every role, by two agents. Two landed. The third was built and passed its own review, but had not landed when the limit of $4.68 stopped the run at $4.44. There are no speed or cost figures from a real project.
+- `maxCost` has stopped one real call: Claude Haiku 4.5 on Amazon Bedrock through Strands, at $0.0447 with a cap of $0.03. `budgetUsd` has paused a real run four times, each time below the limit: at $0.65 of $1, at $3.42 and $3.68 of $3.80, and at $4.44 of $4.68.
 
 ## 10. Steps on AgentCore
 
