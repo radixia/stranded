@@ -34,7 +34,7 @@ Secret tests, a parser for fault injection, behavior comparison, approval of an 
 
 ## Verification
 
-Run the checks in `CONTRIBUTING.md`. `.harness/tests/judge.test.ts` and `.harness/tests/roadmap-gates.test.ts` cover each criterion that is checked above.
+Run the checks in `CONTRIBUTING.md`. `judge.test.ts`, `roadmap-gates.test.ts` and `gate-tricks.test.ts` in `.harness/tests/` cover each criterion that is checked above.
 
 ## Resolution
 

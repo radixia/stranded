@@ -109,7 +109,9 @@ export const roadmap = z.strictObject({
       // Settings that make a package manager run code during setup or tests.
       '**/.yarnrc', '**/.yarnrc.yml', '**/.pnpmfile.cjs', '**/bunfig.toml', 'package.json#scripts',
       // The files that setup and checks run, and the settings of test runners and compilers.
-      'checks#files']),
+      'checks#files',
+      // npm looks here first for the programs that a script names.
+      '**/node_modules', '**/node_modules/**']),
 })
 const schema = z.strictObject({
   session: name,

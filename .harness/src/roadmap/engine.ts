@@ -676,7 +676,7 @@ export class Engine {
           if (bad.length)
             throw new Rejection(
               'guard', 'These are protected and must go back to how they were: ' + some(bad),
-              await this.keepPatch(f, cwd, base, revision, bad.map((file) => file.split(' script "')[0])),
+              await this.keepPatch(f, cwd, base, revision, bad.map((file) => file.split(/ (?:script|setting) "/)[0])),
             )
           const { writes } = settings.roles.developer
           const outside = writes ? await beyond(cwd, base, revision, [...writes, spec, ...theirs]) : []

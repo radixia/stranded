@@ -270,7 +270,15 @@ test('eight concurrent runs with --merge all land, each on a reviewed commit', a
     const settled = await Promise.allSettled(
       Array.from({ length: 8 }, (_, i) =>
         pipeline(
-          { ...config, requirement: 'Feature ' + i },
+          {
+            ...config,
+            requirement: 'Feature ' + i,
+            // The merge judge lands only work that the checks notice.
+            gates: { ...config.gates, verifier: { maxRetries: 0, commands: [
+              ...config.gates.verifier.commands,
+              ...['backend', 'ui'].map((role) => ['grep', '-qx', role + ' ' + i, role + '-' + i + '.txt']),
+            ] } },
+          },
           async (_c, role, cwd) => {
             const spec = '# Feature ' + i
             if (role === 'architect') return spec

@@ -120,21 +120,106 @@ export function changedLines(file: FileChange, keep: (row: Row) => boolean = () 
   return result
 }
 
-const words = (text: string) => text.split(/[\s'"`;&|()=<>]+/).filter(Boolean)
-const interpreters = /^(node|tsx|ts-node|bun|deno|sh|bash|zsh|python3?)$/
-// The files that a command line starts, after an interpreter and its options or as the command itself.
-function started(line: string[], dir: string, existing: Set<string>) {
-  const found: string[] = []
-  let open = true
-  for (const [index, word] of line.entries()) {
-    const bare = word.replace(/^(\.\/)+/, '')
-    const file = [dir + bare, bare].find((path) => existing.has(path))
-    if (open && file) (found.push(file), (open = false))
-    else if (interpreters.test(word)) open = true
-    // Another program comes first, and reads the files after it.
-    else if (!index) open = false
+// Split a command line into commands and their words, as a shell would, without running anything.
+export function commandLines(text: string): string[][] {
+  const lines: string[][] = [[]]
+  let word: string | undefined
+  let quote = ''
+  const push = () => {
+    if (word) lines.at(-1)!.push(word)
+    word = undefined
   }
-  return found
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      if (c === quote) quote = ''
+      else if (c === '\\' && quote === '"' && i + 1 < text.length) word += text[++i]
+      else word += c
+    } else if (c === '"' || c === "'") (quote = c), (word ??= '')
+    else if (c === '\\' && i + 1 < text.length) word = (word ?? '') + text[++i]
+    else if (/[;|&\n(){}`]/.test(c)) push(), lines.push([])
+    else if (/[\s<>]/.test(c)) push()
+    else word = (word ?? '') + c
+  }
+  push()
+  return lines.filter((line) => line.length)
+}
+const assignment = /^[A-Za-z_]\w*=/
+// Every word that could name a script or a file, also inside quoted commands such as `sh -c "npm test"`.
+function words(lines: string[][]): string[] {
+  return lines.flat().flatMap((word) => {
+    const parts = [word, ...(word.includes('=') ? word.split('=').slice(1).map((value) => './' + value) : [])]
+    if (/^(npm|pnpm|yarn|bun):/.test(word)) parts.push(word.slice(word.indexOf(':') + 1))
+    return /\s/.test(word) ? [...parts, ...words(commandLines(word))] : parts
+  })
+}
+
+const normal = (path: string) => {
+  const parts: string[] = []
+  for (const part of path.split('/')) if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  return parts.join('/')
+}
+// Finds the files behind a name, as Node and the file system would: with an extension, an index file, another
+// case or through links. Returns every link on the way too.
+function finder(tree: string[], links: Record<string, string>) {
+  const known = new Map<string, string[]>()
+  for (const path of tree) known.set(path.toLowerCase(), [...(known.get(path.toLowerCase()) ?? []), path])
+  const targets = Object.entries(links).map(([path, to]) =>
+    [path, to.startsWith('/') ? '' : normal(path.split('/').slice(0, -1).join('/') + '/' + to)] as const)
+  const endings = ['.js', '.cjs', '.mjs', '.json', '.ts', '.mts', '.cts', '.tsx', '.jsx']
+  const exact = (path: string, depth = 0): string[] => {
+    const lower = path.toLowerCase()
+    const found = [...(known.get(lower) ?? [])]
+    if (depth < 10)
+      for (const [link, to] of targets)
+        if (to && (lower === link.toLowerCase() || lower.startsWith(link.toLowerCase() + '/')))
+          found.push(link, ...exact(to + path.slice(link.length), depth + 1))
+    return found
+  }
+  return (path: string) => {
+    for (const ending of ['', ...endings, ...endings.map((e) => '/index' + e)]) {
+      const found = exact(normal(path + ending))
+      // A link to a folder is not a file yet. Its index file may be.
+      if (found.some((file) => !Object.hasOwn(links, file))) return found
+    }
+    return []
+  }
+}
+
+const interpreters = /^(.*\/)?(node|tsx|ts-node|bun|deno|sh|bash|zsh|dash|python3?|ruby|perl)$/
+const takesFile = /^(-r|--require|--import|--loader|--experimental-loader|--env-file|--env-file-if-exists|-c|--config)$/
+// The files that commands start: after an interpreter and its options, or as the command itself.
+function started(lines: string[][], dir: string, find: (path: string) => string[]) {
+  const result: string[] = []
+  let folder = dir
+  for (const line of lines) {
+    let open = true
+    let first = true
+    const look = (word: string) => [folder, dir, ''].map((at) => find(at + '/' + word)).find((found) => found.length) ?? []
+    for (const [index, word] of line.entries()) {
+      if (first && assignment.test(word)) continue
+      if (first && word === 'cd') {
+        folder = normal(folder + '/' + (line[index + 1] ?? ''))
+        break
+      }
+      if (/\s/.test(word) && !look(word).length) result.push(...started(commandLines(word), folder, find))
+      const option = takesFile.test(line[index - 1] ?? '')
+      if (word.startsWith('-')) {
+        if (word.includes('=')) result.push(...look(word.slice(word.indexOf('=') + 1)))
+      } else if (option) result.push(...look(word))
+      else if (interpreters.test(word) && !(open && !first && look(word).length)) open = true
+      else if (open) {
+        const found = look(word)
+        // Test files are not gates: features extend them.
+        if (found.length && !(line.includes('--test') && found.every((file) => testPath.test(file.toLowerCase())))) result.push(...found)
+        // Another program reads the files after it. A word after an interpreter may be the value of an option.
+        if (found.length || first) open = false
+      }
+      first = false
+    }
+  }
+  return result
 }
 const aliases: Record<string, string[]> = {
   t: ['test'],
@@ -151,27 +236,29 @@ export function surface(
   commands: string[][],
   manifests: { dir: string; scripts: Record<string, string> }[],
   tree: string[],
+  links: Record<string, string> = {},
 ): Surface {
-  const existing = new Set(tree)
+  const find = finder(tree, links)
   const names = new Set<string>()
   const files = new Set<string>()
-  const runs = new Set(commands.flatMap((argv) => started(argv, '', existing)))
-  const queue = commands.flat().map((word) => ({ word, dir: '' }))
+  const runs = new Set(started(commands, '', find))
+  const queue = words(commands).map((word) => ({ word, dir: '' }))
   for (let next = queue.pop(); next; next = queue.pop()) {
     const { word, dir } = next
-    const bare = word.replace(/^(\.\/)+/, '')
-    for (const path of [bare, dir + bare]) if (existing.has(path)) files.add(path)
-    if (names.has(word)) continue
+    for (const path of [word, dir + word]) for (const file of find(path)) files.add(file)
+    // A bare star is a list of files, and a setting is no script name.
+    if (names.has(word) || /^\*+$/.test(word) || assignment.test(word)) continue
     names.add(word)
     for (const alias of aliases[word] ?? []) queue.push({ word: alias, dir })
     for (const manifest of manifests)
       for (const [name, script] of Object.entries(manifest.scripts))
         if (gateScript(name, [word])) {
-          for (const part of script.split(/&&|\|\||[;|&\n]/))
-            for (const file of started(words(part), manifest.dir, existing)) runs.add(file)
-          for (const found of [name, ...words(script)]) queue.push({ word: found, dir: manifest.dir })
+          const lines = commandLines(script)
+          for (const file of started(lines, manifest.dir, find)) runs.add(file)
+          for (const found of [name, ...words(lines)]) queue.push({ word: found, dir: manifest.dir })
         }
   }
+  for (const file of runs) files.add(file)
   return { names: [...names], files: [...files], runs: [...runs] }
 }
 
@@ -186,10 +273,11 @@ export function gateScript(name: string, names: string[]) {
 }
 
 // Settings that decide what a test runner or a compiler checks. A new package brings its own compiler
-// settings, but new test runner settings can change the checks of the whole project.
+// settings, but new test runner settings, or a new
+// makefile, can change the checks of the whole project.
 const runnerSettings =
-  /(^|\/)((vitest|jest|playwright|ava|karma|cypress|node)\.[^/]*(config|workspace)[^/]*|\.(mocharc|taprc|nycrc|c8rc)[^/]*)$/
-const compilerSettings = /(^|\/)((ts|js)config[^/]*\.json|(vite|babel|eslint)\.[^/]*config[^/]*|\.(eslintrc|babelrc|eslintignore)[^/]*|(makefile|justfile))$/
+  /(^|\/)((vitest|jest|playwright|ava|karma|cypress|node)\.[^/]*(config|workspace)[^/]*|\.(mocharc|taprc|nycrc|c8rc)[^/]*|(gnu)?makefile|justfile)$|^vite\.[^/]*config[^/]*$/
+const compilerSettings = /(^|\/)((ts|js)config[^/]*\.json|(vite|babel|eslint)\.[^/]*config[^/]*|\.(eslintrc|babelrc|eslintignore)[^/]*)$/
 export function definesCheck(path: string, added: boolean, gates: Surface) {
   const lower = path.toLowerCase()
   return gates.runs.includes(path) || runnerSettings.test(lower) || (!added && compilerSettings.test(lower))
@@ -199,11 +287,11 @@ const protectedPaths = [
   /^\.harness\/.*(?<!\.md)$/, // harness configuration, judge, hooks and tools
   /^\.github\/(workflows|actions)\//,
   /^\.gitlab-ci\.yml$|^\.gitlab\//,
-  /(^|\/)(\.husky|\.githooks|\.claude|\.codex|\.cursor|\.agents|node_modules)\//,
+  /(^|\/)(\.husky|\.githooks|\.claude|\.codex|\.gemini|\.pi|\.cursor|\.agents|node_modules)\//,
   /(^|\/)(agents|claude|gemini)(\.local)?\.md$|(^|\/)\.cursorrules$/,
   /(^|\/)(lefthook|\.lefthook)\.ya?ml$|(^|\/)\.pre-commit-config\.yaml$/,
   /(^|\/)(\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.c?js|pnpm-workspace\.yaml|\.nvmrc|\.node-version|\.tool-versions)$/,
-  /(^|\/)(makefile|justfile|turbo\.json|nx\.json|lerna\.json|biome\.jsonc?|\.gitattributes|\.swcrc|\.nycrc|\.c8rc)(\.json)?$/,
+  /(^|\/)((gnu)?makefile|justfile|turbo\.json|nx\.json|lerna\.json|biome\.jsonc?|\.gitattributes|\.swcrc|\.nycrc|\.c8rc)(\.json)?$/,
   /(^|\/)(ts|js)config[^/]*\.json$/,
   /(^|\/)(vitest|vite|jest|playwright|ava|karma|cypress|babel|eslint|node)\.[^/]*(config|setup|workspace)[^/]*$/,
   /(^|\/)\.(mocharc|eslintrc|babelrc|eslintignore|taprc)[^/]*$/,
@@ -246,7 +334,8 @@ const signals: [string, RegExp, Kind[]][] = [
 
 type Manifest = Record<string, unknown> & { scripts?: Record<string, string> }
 const describesOnly = ['description', 'keywords', 'author', 'contributors', 'license', 'homepage', 'bugs', 'repository', 'funding']
-const runnerKeys = ['jest', 'mocha', 'ava', 'tap', 'vitest', 'c8', 'nyc', 'babel', 'eslintConfig', 'config', 'packageManager', 'workspaces']
+export const toolKeys = ['jest', 'mocha', 'ava', 'tap', 'vitest', 'c8', 'nyc', 'babel', 'eslintConfig']
+const runnerKeys = [...toolKeys, 'config', 'packageManager', 'workspaces']
 
 function inspectManifest(file: FileChange, gates: Surface): Finding[] {
   const add = (rule: string, decision: 'person' | 'block', detail: string, pattern?: RegExp): Finding => {

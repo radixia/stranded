@@ -142,10 +142,22 @@ esac
     writeFileSync(join(bin, cliName), `#!/bin/sh
 set -eu
 spec=docs/architecture/current-spec.md
+# The merge judge lands only files that a test looks at.
+add() {
+  name="$1-$(sed 's/# Feature //' "$spec")"
+  echo "$2" > "$1.txt"
+  cp "$spec" "$name.txt"
+  cat > "$name.test.mjs" <<END
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+assert.equal(readFileSync('$1.txt', 'utf8').trim(), '$2')
+assert.equal(readFileSync('$name.txt', 'utf8').trim(), '$(cat "$spec")')
+END
+}
 case "$*" in
   *"Return just a Markdown"*) echo "# Feature $(printf '%s' "$*" | sed -n 's/.*Add feature //p')" ;;
-  *"implement the backend"*) echo server > backend.txt; cp "$spec" "backend-$(sed 's/# Feature //' "$spec").txt" ;;
-  *"implement the ui"*) echo client > ui.txt; cp "$spec" "ui-$(sed 's/# Feature //' "$spec").txt" ;;
+  *"implement the backend"*) add backend server ;;
+  *"implement the ui"*) add ui client ;;
   *"Review the combined"*) printf '{"verdict":"pass","commit":"%s"}' "$(git rev-parse HEAD)" ;;
   *) exit 2 ;;
 esac

@@ -10,6 +10,7 @@ import {
   parseDiff,
   plantFaults,
   surface,
+  toolKeys,
   type Decision,
   type FileChange,
   type Finding,
@@ -44,24 +45,49 @@ const list = (output: string) => output.split('\0').filter(Boolean)
 
 // What the approved gates reach. The candidate cannot say which scripts matter.
 async function approvedSurface(repo: string, base: string, commands: string[][]) {
-  const tree = list(await gitRaw(repo, 'ls-tree', '-r', '-z', '--name-only', base))
+  const tree: string[] = []
+  const links: Record<string, string> = {}
+  for (const entry of list(await gitRaw(repo, 'ls-tree', '-r', '-z', base))) {
+    const path = entry.slice(entry.indexOf('\t') + 1)
+    tree.push(path)
+    if (entry.startsWith('120000 ')) links[path] = await gitRaw(repo, 'cat-file', 'blob', entry.split(/[ \t]/)[2])
+  }
   const manifests = []
   for (const path of tree.filter((file) => /(^|\/)package\.json$/.test(file) && !file.includes('node_modules/'))) {
     try {
       const { scripts = {} } = JSON.parse(await git(repo, 'show', base + ':' + path))
       manifests.push({ dir: path.slice(0, -'package.json'.length), scripts })
     } catch {
-      throw Error('Unreadable approved manifest: ' + path)
+      // No package manager can run a script from it either. Templates often look like this.
+      if (path === 'package.json') throw Error('Unreadable approved manifest: ' + path)
     }
   }
-  return { tree, gates: surface(commands, manifests, tree) }
+  return { tree, gates: surface(commands, manifests, tree, links) }
 }
 
 // Changed files that decide what the checks of a roadmap run do.
 export async function checkFiles(repo: string, base: string, candidate: string, commands: string[][]) {
   const changed = list(await gitRaw(repo, 'diff', '--name-status', '--no-renames', '--no-ext-diff', '-z', base, candidate))
   const { gates } = await approvedSurface(repo, base, commands)
-  return changed.filter((path, i) => i % 2 && definesCheck(path, changed[i - 1] === 'A', gates))
+  const found: string[] = []
+  const settings = async (commit: string, path: string) => {
+    const text = await gitRaw(repo, 'cat-file', 'blob', commit + ':' + path).catch(() => '{}')
+    try {
+      return (JSON.parse(text) ?? {}) as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+  for (let i = 0; i < changed.length; i += 2) {
+    const [status, path] = [changed[i], changed[i + 1]]
+    if (definesCheck(path, status === 'A', gates)) found.push(path)
+    else if (status !== 'A' && /(^|\/)package\.json$/i.test(path)) {
+      const [before, after] = [await settings(base, path), await settings(candidate, path)]
+      for (const key of toolKeys)
+        if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) found.push(path + ' setting "' + key + '"')
+    }
+  }
+  return found
 }
 
 export async function inspectChange({ repo, base, candidate, setup, commands, approved }: Request) {
