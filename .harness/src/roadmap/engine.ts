@@ -39,6 +39,8 @@ export type Deps = {
   // Called at every point where a crash could lose or repeat work. Tests kill the process here.
   crash?: (point: string) => void
   backoffMs?: number
+  // Folders that no agent and no check of this run may read.
+  hide?: string[]
   // Where the models of an evaluated product are. Tests put a stand-in here.
   services?: Record<Provider, string>
 }
@@ -263,12 +265,14 @@ export class Engine {
       if (state.merged) return summary(state)
       await this.checkouts.clear()
       const { browser, evaluations } = this.settings
+      const { hide = [] } = this.deps
+      this.hide = this.hideCode = hide
       if (browser?.mockups) this.mockups = await readMockups(this.config.repo, state.base, browser.mockups)
       if (evaluations) await this.prepareEvaluations(evaluations)
       if (this.mockups.length || this.evaluations.length || this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
         await this.sealed.clear()
         // Other steps keep the messages of their agents in temporary folders.
-        this.hide = [...this.sealed.hidden(), tmpdir(), ...(this.evaluations.length ? this.envFiles() : [])]
+        this.hide = [...hide, ...this.sealed.hidden(), tmpdir(), ...(this.evaluations.length ? this.envFiles() : [])]
         this.hideCode = [
           ...this.hide, this.checkouts.root, await g(this.config.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
         ]
