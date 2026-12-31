@@ -7,7 +7,7 @@ import { checkCap, checkSpec, dir, ollamaUrl, type Cap, type Config, type Role, 
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
 import { clip, environment, fenced, interruptible, isolated, redact, run, StepError, type Job } from './process.js'
-import { discardOwn, ownTemp, sweep } from './scratch.js'
+import { agentFile, discardOwn, occupy, ownTemp, sweep } from './scratch.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
   mkdirSync(target, { recursive: true })
@@ -106,7 +106,7 @@ async function interactive(
     const command = ['exec', ...job.argv.map(quote)].join(' ')
     const exports = env.map((entry) => 'export ' + quote(entry)).join('\n')
     const child = join(control, 'child.sh')
-    writeFileSync(child, ['#!/bin/sh', 'rm -f ' + quote(child), exports, command].join('\n'), { mode: 0o700 })
+    writeFileSync(child, ['#!/bin/sh', 'rm -f ' + quote(child), ...(job.env.HOME ? ['echo $$ > ' + quote(join(job.env.HOME, agentFile))] : []), exports, command].join('\n'), { mode: 0o700 })
     const start = '/usr/bin/env -i /bin/sh ' + quote(child)
     writeFileSync(
       script,
@@ -362,7 +362,7 @@ async function external(
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
     if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer, config.paneStart) }
     // Pi writes every step of its work to stdout, some of it more than once.
-    const output = await run(job, undefined, spec.cli === 'pi' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli) })
+    const output = await run(job, undefined, spec.cli === 'pi' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli), began: (pid) => occupy(scratch, pid) })
     return spec.cli === 'claude' ? claudeResult(output) : spec.cli === 'pi' ? piResult(output) : { output }
   } finally {
     discardOwn(scratch)
