@@ -14,7 +14,7 @@ for (const file of [
   'src/strands-coder.ts', 'src/agentcore/protocol.ts', 'src/agentcore/checkout.ts',
   'src/agentcore/client.ts', 'src/agentcore/worker.ts', 'agentcore/Dockerfile',
   'agentcore/Dockerfile.dockerignore', 'agentcore/README.md', 'agentcore/execution-policy.json',
-  'agentcore/trust-policy.json', 'agentcore/controller-policy.json',
+  'agentcore/trust-policy.json', 'agentcore/controller-policy.json', 'agentcore/account.yaml',
   ...['model', 'journal', 'state', 'checkout', 'packages', 'sealed', 'mockups', 'relay', 'evaluations', 'evaluate', 'engine', 'simulate', 'compare', 'cli'].map((name) => `src/roadmap/${name}.ts`),
   ...readdirSync(join(harness, 'roles')).map((name) => 'roles/' + name),
   'hooks/fence-worktree.mjs', 'tools/fs.sh', 'tools/fs.mjs', 'tools/layers.sh', 'tools/browser.mjs',

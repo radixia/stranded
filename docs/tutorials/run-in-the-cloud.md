@@ -32,7 +32,7 @@ Use a separate AWS account. You need the AWS CLI and Docker with buildx, and ARM
 
 Follow [Set up the AWS account](../AWS_ACCOUNT.md). It deploys one CloudFormation template, builds and pushes the worker and turns on a metadata setting that AgentCore requires. Decide first whether the model call may be routed across EU regions, and choose a budget amount.
 
-Run those steps from a **Stranded checkout** at the same version as your CLI. `stranded init` copies the Dockerfile, the policies and the guide into your project, but not the CloudFormation template. To create the resources by hand from your project instead, use `.harness/agentcore/README.md`.
+Run those steps from your project root. `stranded init` copies the template, the Dockerfile and the policies into `.harness/agentcore/`. If `account.yaml` is missing there, an older version created your harness: copy [the file](../../.harness/agentcore/account.yaml) from the Stranded repository. To create the resources by hand instead, use `.harness/agentcore/README.md`.
 
 ### Permissions
 

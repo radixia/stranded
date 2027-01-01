@@ -34,7 +34,9 @@ test('init installs the same runtime with starter gates and no local state', t =
   cli('init', cwd)
   assert.deepEqual(readdirSync(cwd).sort(), ['.harness', 'package.json'])
   assert.equal(read(join(cwd, 'package.json')), '{}')
-  for (const name of ['src/pipeline.ts', 'src/runner.ts', 'pipeline.ts', 'package-lock.json']) {
+  // The AWS guides use every file in agentcore/, so a new one must be added to the build too.
+  const aws = readdirSync(join(root, '.harness/agentcore')).map(name => 'agentcore/' + name)
+  for (const name of ['src/pipeline.ts', 'src/runner.ts', 'pipeline.ts', 'package-lock.json', ...aws]) {
     assert.equal(read(join(harness, name)), read(join(root, '.harness', name)))
   }
   for (const name of ['.env', '.runs', 'tests', 'templates', 'node_modules', '.project']) {
