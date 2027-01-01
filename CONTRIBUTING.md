@@ -1,5 +1,7 @@
 # Contributing to Stranded
 
+Stranded is open source under the [Apache License 2.0](LICENSE), and contributions come under the same license. The repository is public, including closed pull requests: never push credentials, client data or code that you may not share.
+
 Start with the [quickstart](QUICKSTART.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md). Stranded builds its CLI from the same controller used for development. A change to `.harness/src/` can affect both this repository and every newly generated project.
 
 ## Choose a change
@@ -38,4 +40,4 @@ npm pack --pack-destination dist
 tar -tzf dist/stranded-*.tgz
 ```
 
-Expect the CLI, package metadata, README and license. Use an empty target to test initialization. Never add private settings, transcripts or installed dependencies to the payload. CI on `main` stores an archive and checksum for seven days. The project remains private and there is no automated publication step.
+Expect the CLI, package metadata, README and license. Use an empty target to test initialization. Never add private settings, transcripts or installed dependencies to the payload. CI on `main` stores an archive and checksum for seven days. The package is not on the npm registry. `"private": true` in `package.json` only prevents publishing it by accident.

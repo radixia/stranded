@@ -38,4 +38,4 @@ Run the checks in `CONTRIBUTING.md`. `judge.test.ts`, `roadmap-gates.test.ts` an
 
 ## Resolution
 
-Not closed yet.
+Merged as #6, #15 and #16 on the owner's request. Open until the owner has reviewed the judge's own files.

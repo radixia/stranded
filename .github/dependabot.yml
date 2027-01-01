@@ -5,6 +5,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    ignore:
+      # The types must describe the oldest Node version in `engines`, or code for newer ones passes the check.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # @strands-agents/sdk accepts only openai 6. Remove this when it accepts a later version.
+      - dependency-name: openai
+        update-types: ["version-update:semver-major"]
     groups:
       development-tools:
         dependency-type: development
