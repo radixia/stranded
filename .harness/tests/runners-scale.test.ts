@@ -104,12 +104,12 @@ test('many cloud steps keep to the request rate of the account, share connection
   return checkouts(names, (at) => served({}, async (server) => {
     const worker = await realWorker(server.env)
     // Far below the usual quota, so the client has to find out.
-    const service = await agentCoreService([worker.endpoint], { requests: 10 })
+    const service = await agentCoreService([worker.endpoint], { requests: 10, refuse: 3 })
     try {
       await withEnv(service.env, () => Promise.all(names.map((name) =>
         runStep(config, { label: name, spec: cloud, writable: true }, at(name), build(name)))))
       for (const name of names) assert.ok(existsSync(join(at(name), 'test', name + '.test.mjs')), name)
-      assert.ok(service.counts.throttled > 0)
+      assert.ok(service.counts.throttled >= 3)
       assert.equal(service.counts.starts, names.length)
       assert.equal(service.counts.stops, names.length)
       assert.ok(service.counts.peakConnections <= names.length)

@@ -1,10 +1,11 @@
 // Stands in for the AgentCore data plane on 127.0.0.1, in front of real local workers. The AWS SDK finds it
 // through AWS_ENDPOINT_URL_BEDROCK_AGENTCORE. It limits requests and new sessions per second as AWS does.
+// `refuse` turns away that many requests at the start, because a slow machine may never reach a limit per second.
 import { createServer, request, Agent } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { SESSION_HEADER, VERSION } from '../src/agentcore/protocol.js'
 
-export async function agentCoreService(workers: string[], limits: { requests?: number; sessions?: number } = {}) {
+export async function agentCoreService(workers: string[], limits: { requests?: number; sessions?: number; refuse?: number } = {}) {
   const counts = { requests: 0, throttled: 0, starts: 0, stops: 0, peakPerSecond: 0, connections: 0, peakConnections: 0 }
   const jobs = new Map<string, { worker: string; jobId: string }>()
   const agent = new Agent({ keepAlive: true })
@@ -39,7 +40,7 @@ export async function agentCoreService(workers: string[], limits: { requests?: n
       counts.requests++
       recent = recent.filter((at) => at > now - 1000)
       opened = opened.filter((at) => at > now - 1000)
-      if (recent.length >= (limits.requests ?? Infinity) || (!job && opened.length >= (limits.sessions ?? Infinity))) {
+      if (counts.requests <= (limits.refuse ?? 0) || recent.length >= (limits.requests ?? Infinity) || (!job && opened.length >= (limits.sessions ?? Infinity))) {
         counts.throttled++
         return void res.writeHead(429, { 'x-amzn-errortype': 'ThrottlingException' }).end('{"message":"slow down"}')
       }
