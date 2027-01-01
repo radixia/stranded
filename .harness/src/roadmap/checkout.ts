@@ -250,7 +250,7 @@ export async function undoOthers(cwd: string, own: string[]) {
   await putBack(cwd, [':(top)', ...own.map((p) => ':(top,exclude,glob)' + p)])
 }
 export async function forbidden(cwd: string, before: string, after: string, protect: string[], own: string) {
-  const patterns = protect.filter((p) => p !== 'package.json#scripts').map((p) => ':(top,glob)' + p)
+  const patterns = protect.filter((p) => !p.includes('#')).map((p) => ':(top,glob)' + p)
   const changed = patterns.length
     ? lines(await g(cwd, 'diff', '--name-only', '--no-renames', '-z', before, after, '--', ...patterns))
     : []

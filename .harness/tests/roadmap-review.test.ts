@@ -4,11 +4,12 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { approvalNotes } from '../src/pipeline.js'
 import { git } from '../src/git.js'
 import { StepError, discard, run, temp } from '../src/process.js'
 import { Engine, Halt } from '../src/roadmap/engine.js'
 import type { Journal } from '../src/roadmap/journal.js'
-import { Console, latest } from '../src/roadmap/cli.js'
+import { Console, latest, render } from '../src/roadmap/cli.js'
 import type { FeatureState } from '../src/roadmap/state.js'
 import { simulatedWorker } from '../src/roadmap/simulate.js'
 import { but, events, everyTipPassed, one, product, start } from './roadmap-setup.js'
@@ -420,6 +421,7 @@ test('feedback keeps the start and the end of a long answer, without a password 
 for (const [name, confirm, landed] of [
   ['counts once another call has read it', undefined, 1],
   ['counts when the first to read it explains itself too', 'explain', 1],
+  ['counts when the first to read it answers in a code block', 'block', 1],
   ['does not count when that call finds an objection', 'It says that dates were not verified.', 0],
 ] as const)
   test('an approval with an explanation ' + name, { timeout: 60_000 }, () => product(async (s) => {
@@ -430,6 +432,7 @@ for (const [name, confirm, landed] of [
         if (confirm === 'explain' && prompt.includes('It has no objection')) return answer
         read++
         assert.match(prompt, /I looked at the dates/)
+        if (confirm === 'block') return { ...answer, output: '```json\n' + answer.output + '\n```' }
         if (confirm === 'explain') return { ...answer, output: 'It has no objection.\n\n' + answer.output }
         return confirm ? { ...answer, output: confirm } : answer
       }
@@ -440,3 +443,55 @@ for (const [name, confirm, landed] of [
     assert.ok(read && read === explained)
     if (!landed) assert.ok(events(s, r.run).some((e) => e.type === 'work.failed' && e.detail === confirm))
   }))
+
+test('an approval does not count when its explanation is too long to be read whole', { timeout: 60_000 }, () => product(async (s) => {
+  s.settings.attempts = 1
+  const r = await (await start(s, [one('a')], { worker: but('reviewer', async (role, route, cwd, prompt, features, normal) => {
+    const answer = await normal(role, route, cwd, prompt, features)
+    // The second reader refuses what it can see.
+    if (prompt.startsWith('A reviewer wrote the report below')) return prompt.includes('Dates were not verified') ? { ...answer, output: 'Dates were not verified.' } : answer
+    const filler = 'This part of the change looks fine to me.\n'.repeat(700)
+    return { ...answer, output: filler + 'Dates were not verified.\n' + filler + answer.output }
+  }) })).run()
+  assert.equal(r.landed, 0, 'the objection was cut out')
+  assert.match(r.features[0].detail!, /too long/)
+}))
+
+const reviewing = (answer: (prompt: string, call: number, pass: string) => string) => {
+  let call = 0
+  return but('reviewer', async (role, route, cwd, prompt, features, normal) => {
+    const usual = await normal(role, route, cwd, prompt, features)
+    return prompt.startsWith('Review this feature') ? { ...usual, output: answer(prompt, ++call, usual.output!) } : usual
+  })
+}
+test('an approval with notes lands and the owner sees the notes', { timeout: 60_000 }, () => product(async (s) => {
+  const r = await (await start(s, [one('a')], { worker: reviewing((_prompt, _call, pass) => JSON.stringify({ ...JSON.parse(pass), notes: ['Large requests have no limit.'] }, null, 2)) })).run()
+  assert.equal(r.landed, 1, r.detail)
+  assert.deepEqual(r.notes, [{ features: ['a'], note: 'Large requests have no limit.' }])
+  assert.match(render(r), /Large requests have no limit/)
+}))
+test('a later reviewer sees what earlier ones refused, and a contradiction goes to the owner at once', { timeout: 60_000 }, () => product(async (s) => {
+  const seen: string[] = []
+  const r = await (await start(s, [one('a')], { worker: reviewing((prompt, call) => {
+    seen.push(prompt)
+    return call === 1 ? 'Remove the size limit.' : 'Contradiction: one review wants no limit and I would want one.'
+  }) })).run()
+  assert.equal(seen.length, 2, 'no more attempts are paid for')
+  assert.doesNotMatch(seen[0], /refused before/)
+  assert.match(seen[1], /Remove the size limit/)
+  assert.deepEqual([r.landed, r.failed], [0, 1])
+  assert.match(r.features[0].detail!, /you have to decide[\s\S]*one review wants no limit/)
+}))
+test('a first reviewer cannot stop a feature by calling its refusal a contradiction', { timeout: 60_000 }, () => product(async (s) => {
+  const r = await (await start(s, [one('a')], { worker: reviewing((_prompt, call, pass) => call === 1 ? 'Contradiction: I do not like it.' : pass) })).run()
+  assert.equal(r.landed, 1, r.features[0].detail)
+}))
+test('only the three fields, each once, approve with notes', () => {
+  const good = JSON.stringify({ verdict: 'pass', commit: 'abc', notes: ['x y'] })
+  assert.deepEqual(approvalNotes(good, 'abc'), ['x y'])
+  assert.deepEqual(approvalNotes('```json\n' + good + '\n```', 'abc'), ['x y'])
+  for (const raw of [
+    good.replace('"pass"', '"fail"'), good.replace('abc', 'abd'), good.replace('["x y"]', '[]'), good.replace('["x y"]', '[1]'), 'All good. ' + good,
+    '{"verdict":"fail","verdict":"pass","commit":"abc","notes":["x"]}', '{"verdict":"pass","commit":"abc","notes":["x"],"failed":true}',
+  ]) assert.equal(approvalNotes(raw, 'abc'), undefined, raw)
+})

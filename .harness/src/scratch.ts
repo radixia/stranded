@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { discard, temp } from './process.js'
@@ -30,7 +30,20 @@ function started(pid: number) {
   return short(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19])
 }
 
-// A command line agent can outlive its controller, in a Herdr pane or on macOS. Its environment names its folder.
+// A command line agent can outlive its controller, in a Herdr pane or on macOS. Its folder holds its process
+// number. A step can change that file, but only to keep its own folder longer.
+export const agentFile = 'agent-process'
+export const occupy = (folder: string, pid: number) => writeFileSync(join(folder, agentFile), pid + ' ' + (started(pid) ?? 'ended'))
+function occupied(folder: string) {
+  const path = join(folder, agentFile)
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.size > 100) return false
+  const [, pid, start] = readFileSync(path, 'utf8').match(/^([1-9]\d{0,9})(?: (\w+))?\s*$/) ?? []
+  const now = pid && started(Number(pid))
+  // Without a start time, any process with this number counts.
+  return !!now && (!start || now === start)
+}
+// The environment also names the folder, which finds what the agent started. macOS hides it for its own programs.
 function environments() {
   if (process.platform !== 'linux') return ps('-axEww', '-o', 'command=')
   return readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map((pid) => {
@@ -74,5 +87,12 @@ export function sweep() {
   })
   if (!left.length) return
   const users = environments()
-  for (const name of left) if (!users.includes(name)) discard(join(tmpdir(), name))
+  for (const name of left) {
+    const folder = join(tmpdir(), name)
+    try {
+      if (!users.includes(name) && !occupied(folder)) discard(folder)
+    } catch {
+      // In doubt.
+    }
+  }
 }

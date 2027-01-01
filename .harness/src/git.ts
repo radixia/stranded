@@ -15,6 +15,8 @@ const command = (cwd: string, args: string[]) => ({
   argv: ['git', ...safe.flatMap((setting) => ['-c', setting]), ...args],
 })
 export const git = (cwd: string, ...args: string[]) => run(command(cwd, args))
+// Exact output, for paths and file contents where whitespace matters.
+export const gitRaw = (cwd: string, ...args: string[]) => run(command(cwd, args), undefined, undefined, { trim: false })
 export const head = (cwd: string) => git(cwd, 'rev-parse', '--verify', 'HEAD')
 export const contains = async (cwd: string, commit: string, ancestor: string) =>
   (await git(cwd, 'rev-list', '--count', ancestor, '^' + commit)) === '0'

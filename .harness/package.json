@@ -10,6 +10,7 @@
     "smoke": "tsx tests/smoke.ts",
     "stress": "tsx tests/roadmap-stress.ts",
     "replay": "tsx src/replay/cli.ts",
+    "benchmark": "tsx src/benchmark/cli.ts",
     "measure": "tsx src/measure/cli.ts",
     "practice": "tsx practice/next.ts"
   },

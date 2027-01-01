@@ -6,8 +6,8 @@ import { z } from 'zod'
 import { checkCap, checkSpec, dir, ollamaUrl, type Cap, type Config, type Role, type Spec } from './config.js'
 import { runAgentCore } from './agentcore/client.js'
 import { runStrands, type StepResult } from './strands-coder.js'
-import { clip, environment, fenced, interruptible, isolated, redact, run, StepError, type Job } from './process.js'
-import { discardOwn, ownTemp, sweep } from './scratch.js'
+import { clip, environment, fenced, interruptible, isolated, redact, run, StepError, unused, type Job } from './process.js'
+import { agentFile, discardOwn, occupy, ownTemp, sweep } from './scratch.js'
 
 function copyLogin(source: string, target: string, files: string[]) {
   mkdirSync(target, { recursive: true })
@@ -52,10 +52,12 @@ export function cliArgs(spec: Spec, prompt: string, writable: boolean, maxCost?:
     case 'codex':
       return [
         'codex',
-        ...(interactive ? [] : ['exec', '--ephemeral']),
+        ...(interactive ? [] : ['exec', '--json', '--ephemeral']),
         ...model,
         '--sandbox',
-        writable ? 'workspace-write' : 'read-only',
+        // macOS refuses a sandbox inside another, and every step already runs in the write fence of the controller.
+        // Without this, Codex could not write a single file. The fence does not limit the network.
+        process.platform === 'darwin' ? 'danger-full-access' : writable ? 'workspace-write' : 'read-only',
         prompt,
       ]
     case 'agy':
@@ -106,7 +108,7 @@ async function interactive(
     const command = ['exec', ...job.argv.map(quote)].join(' ')
     const exports = env.map((entry) => 'export ' + quote(entry)).join('\n')
     const child = join(control, 'child.sh')
-    writeFileSync(child, ['#!/bin/sh', 'rm -f ' + quote(child), exports, command].join('\n'), { mode: 0o700 })
+    writeFileSync(child, ['#!/bin/sh', 'rm -f ' + quote(child), ...(job.env.HOME ? ['echo $$ > ' + quote(join(job.env.HOME, agentFile))] : []), exports, command].join('\n'), { mode: 0o700 })
     const start = '/usr/bin/env -i /bin/sh ' + quote(child)
     writeFileSync(
       script,
@@ -225,6 +227,66 @@ export function piResult(raw: string): StepResult {
   return { output: last.content.filter((part) => part.type === 'text').map((part) => part.text).join('').trim(), usage }
 }
 
+// One JSON event per line. The last message of the agent is the answer. Codex counts cached tokens as part of
+// the input, and reasoning as part of the output. It reports tokens only for a turn that completed.
+const codexEvent = z.object({ type: z.string().regex(/^(?:(?:thread|turn|item)\.\w+|error)$/) }).passthrough()
+const codexMessage = z.object({ item: z.object({ type: z.literal('agent_message'), text: z.string() }) })
+const codexUsage = z.object({
+  usage: z.object({
+    input_tokens: count, output_tokens: count, cached_input_tokens: count.default(0), cache_write_input_tokens: count.default(0),
+  }),
+})
+const codexError = z.object({ message: z.string() })
+// Nothing if the output is not made of events: then it is the answer itself.
+function codexTurns(raw: string) {
+  const events = raw.trim().split('\n').map((line) => {
+    // The process may have ended in the middle of a line.
+    try {
+      return codexEvent.safeParse(JSON.parse(line)).data
+    } catch {
+      return undefined
+    }
+  })
+  if (!events[0]) return undefined
+  let output = '', done = false, error: string | undefined
+  const turns: (StepResult['usage'] | undefined)[] = []
+  for (const event of events) {
+    if (event?.type === 'item.completed') output = codexMessage.safeParse(event).data?.item.text ?? output
+    // Also reports a lost connection before Codex tries again, so it only counts if the turn does not complete.
+    else if (event?.type === 'error') error = codexError.safeParse(event).data?.message ?? 'unknown error'
+    else if (event?.type === 'turn.started') done = false
+    else if (event?.type === 'turn.failed') {
+      done = false
+      error = codexError.safeParse(event.error).data?.message ?? error ?? 'turn failed'
+    } else if (event?.type === 'turn.completed') {
+      done = true
+      error = undefined
+      const u = codexUsage.safeParse(event).data?.usage
+      turns.push(u && {
+        inputTokens: Math.max(0, u.input_tokens - u.cached_input_tokens - u.cache_write_input_tokens), outputTokens: u.output_tokens,
+        cacheReadTokens: u.cached_input_tokens, cacheWriteTokens: u.cache_write_input_tokens,
+      })
+    }
+  }
+  const usage = turns.reduce((sum, u) => sum && u && {
+    inputTokens: sum.inputTokens + u.inputTokens, outputTokens: sum.outputTokens + u.outputTokens,
+    cacheReadTokens: sum.cacheReadTokens! + u.cacheReadTokens!, cacheWriteTokens: sum.cacheWriteTokens! + u.cacheWriteTokens!,
+  }, { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
+  // Codex writes zeros when it does not know. That must not pass for a free call.
+  return { output: output.trim(), done, error, usage: usage && !unused(usage) ? usage : undefined }
+}
+const codexFailed = (error: string, usage: StepResult['usage']) => {
+  const text = redact(error)
+  return new StepError('codex\n' + clip(text, 2000), { usage, ...busy(text) })
+}
+export function codexResult(raw: string): StepResult {
+  const turns = codexTurns(raw)
+  if (!turns) return { output: raw }
+  const { output, done, error, usage } = turns
+  if (!done) throw codexFailed(error ?? 'ended before its turn was complete', usage)
+  return { output, usage }
+}
+
 // The CLIs report a busy service or a used-up plan in words only, after their own retries.
 export function busy(text: string): Pick<StepError, 'kind' | 'retryAfterMs'> {
   if (!/\b(?:429|529)\b|\brate.?limit|too many requests|\boverloaded|usage limit reached|hit your (?:usage )?limit/i.test(text)) return {}
@@ -241,6 +303,11 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
       if (error instanceof StepError) return error
     }
   let usage: StepResult['usage']
+  if (cli === 'codex') {
+    const turns = codexTurns(stdout)
+    usage = turns?.usage
+    if (turns?.error !== undefined && !timedOut) return codexFailed(turns.error, usage)
+  }
   if (cli === 'pi')
     try {
       usage = piResult(stdout).usage
@@ -256,7 +323,8 @@ const failure = (cli: string): NonNullable<Parameters<typeof run>[3]>['failed'] 
 // `instructions` say who the agent is. They are its system prompt where the runner has one.
 // `images` are pictures that belong to the prompt, in this order.
 // `hide` are folders of this machine that it must not read. A worker in AWS never has them.
-export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string; hide?: string[]; images?: string[] } & Cap
+export type Step = { label: string; spec: Spec; writable: boolean; instructions?: string; hide?: string[]; images?: string[]; timeout?: number } & Cap
+// `timeout` replaces the usual 15 minutes of a command line agent, in milliseconds.
 // `paneStart` is how long a Herdr pane may take to run its first command.
 type StepConfig = Pick<Config, 'accounts' | 'session' | 'agentcore' | 'ollama'> & { paneStart?: number }
 // Whatever a runner returns or throws can quote a proxy address, and ends up in journals, reports and prompts.
@@ -271,7 +339,7 @@ export async function runStep(config: StepConfig, step: Step, cwd: string, promp
 }
 
 async function perform(
-  config: StepConfig, { label, spec, writable, instructions, maxCost, price, hide = [], images = [] }: Step, cwd: string, prompt: string,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, price, hide = [], images = [], timeout }: Step, cwd: string, prompt: string,
 ): Promise<StepResult> {
   checkCap(label, { ...spec, maxCost, price })
   const cap = maxCost !== undefined && price ? { maxCost, price } : undefined
@@ -283,12 +351,12 @@ async function perform(
     checkSpec(label, spec, config.agentcore)
     return runAgentCore(config.agentcore!, { model: spec.model, writable, prompt, cap, instructions, images: images.map((path) => readFileSync(path)) }, cwd)
   }
-  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost, hide, images }, cwd, prompt, interrupt))
+  return interruptible((interrupt) => external(config, { label, spec, writable, instructions, maxCost, hide, images, timeout }, cwd, prompt, interrupt))
 }
 
 let swept = false
 async function external(
-  config: StepConfig, { label, spec, writable, instructions, maxCost, hide, images = [] }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
+  config: StepConfig, { label, spec, writable, instructions, maxCost, hide, images = [], timeout }: Step, cwd: string, prompt: string, interrupt: AbortSignal,
 ): Promise<StepResult> {
   if (!swept) {
     swept = true
@@ -361,9 +429,9 @@ async function external(
       }
     } else if (process.env.GEMINI_API_KEY) job.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY
     if (isPane) return { output: await interactive(job, config.session, label, interrupt, writable ? undefined : answer, config.paneStart) }
-    // Pi writes every step of its work to stdout, some of it more than once.
-    const output = await run(job, undefined, spec.cli === 'pi' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli) })
-    return spec.cli === 'claude' ? claudeResult(output) : spec.cli === 'pi' ? piResult(output) : { output }
+    // Pi and Codex write every step of their work to stdout, Pi some of it more than once.
+    const output = await run(job, timeout, spec.cli === 'pi' || spec.cli === 'codex' ? 256 * 1024 * 1024 : undefined, { signal: interrupt, failed: failure(spec.cli), began: (pid) => occupy(scratch, pid) })
+    return spec.cli === 'claude' ? claudeResult(output) : spec.cli === 'pi' ? piResult(output) : spec.cli === 'codex' ? codexResult(output) : { output }
   } finally {
     discardOwn(scratch)
   }

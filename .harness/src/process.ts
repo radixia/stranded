@@ -34,6 +34,10 @@ export class StepError extends Error {
 }
 
 type Extra = {
+  // Gets the process number as soon as the command runs.
+  began?: (pid: number) => void
+  // Keep whitespace at both ends of the output.
+  trim?: boolean
   signal?: AbortSignal
   // Makes a better error from everything the command wrote. The message is shortened and has no logins in it.
   failed?: (message: string, end: { stdout: string; stderr: string; timedOut: boolean }) => Error
@@ -42,13 +46,22 @@ export async function run(
   { argv: [file, ...args], cwd, env }: Job,
   timeout = 900_000,
   maxBuffer = 8 * 1024 * 1024,
-  { signal, failed }: Extra = {},
+  { signal, failed, trim = true, began }: Extra = {},
 ) {
   const running = exec(file, args, { cwd, env, timeout, maxBuffer, encoding: 'utf8', signal })
+  try {
+    if (running.child.pid) began?.(running.child.pid)
+  } catch (error) {
+    // Nothing would know about this process.
+    running.catch(() => {})
+    running.child.kill('SIGKILL')
+    throw error
+  }
   // Nobody will type anything. Some programs, such as Pi, wait for the end of their input first.
   running.child.stdin?.end()
   try {
-    return (await running).stdout.trim()
+    const { stdout } = await running
+    return trim ? stdout.trim() : stdout
   } catch (error) {
     // An interrupted command is still ending, and may be writing where the caller wants to clean up.
     const { child } = running

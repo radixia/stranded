@@ -43,12 +43,16 @@ if (cli === 'claude') {
   }))
 } else {
   need(cli === 'codex' && args.shift() === 'exec', 'expected codex exec')
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ephemeral: { type: 'boolean' }, model: text, sandbox: text } })
-  need(values.ephemeral && values.model, 'wrong options')
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' }, ephemeral: { type: 'boolean' }, model: text, sandbox: text } })
+  need(values.json && values.ephemeral && values.model, 'wrong options')
   need(process.env.CODEX_API_KEY || existsSync(join(process.env.CODEX_HOME!, 'auth.json')), 'not logged in')
   const result = play(positionals[0], process.cwd(), ({ action }) =>
-    void need(action !== 'write' || values.sandbox === 'workspace-write', 'the sandbox is read-only'))
-  // Progress goes to stderr, and only the final message to stdout.
-  console.error('OpenAI Codex\n--------\nworking')
-  console.log(result)
+    void need(action !== 'write' || ['workspace-write', 'danger-full-access'].includes(values.sandbox as string), 'the sandbox is read-only'))
+  // As printed by version 0.172.0, where an item of type error is only a warning.
+  for (const event of [
+    { type: 'thread.started', thread_id: 'fake' }, { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'Exceeded skills context budget.' } },
+    { type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text: result } },
+    { type: 'turn.completed', usage: { input_tokens: 1100, cached_input_tokens: 1000, cache_write_input_tokens: 0, output_tokens: 20, reasoning_output_tokens: 5 } },
+  ]) console.log(JSON.stringify(event))
 }

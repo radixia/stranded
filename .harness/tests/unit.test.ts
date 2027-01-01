@@ -67,6 +67,6 @@ test('coherent role profiles and validated overrides', () => {
   assert.throws(() => configure(['--profile', 'missing']))
   assert.throws(() => configure(['--ui-cli', 'strands', '--ui-provider', 'anthropic']))
   const args = cliArgs(defaults.nodes.ui, 'test', true)
-  assert.ok(args.includes('workspace-write'))
+  assert.ok(args.includes(process.platform === 'darwin' ? 'danger-full-access' : 'workspace-write'))
   assert.ok(!args.some((s) => s.includes('bypass')))
 })
