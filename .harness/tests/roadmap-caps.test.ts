@@ -159,9 +159,11 @@ test('maxCost is refused wherever nothing would enforce it', () => product(async
   const price = { input: 3, output: 15 }
   assert.equal(check({ ...strands, price }).routes.reviewer[0].maxCost, 2)
   assert.equal(check({ runner: 'headless', cli: 'claude', model: 'sonnet' }).routes.reviewer[0].maxCost, 2)
+  const codex = { runner: 'headless', cli: 'codex', model: 'gpt-5.4', price }
+  assert.deepEqual(check({ ...codex, maxCost: undefined }).routes.reviewer[0].price, price, 'a price alone is fine')
   assert.throws(() => check(strands), /roadmap reviewer: maxCost needs a price/)
   for (const route of [
-    { runner: 'headless', cli: 'codex', model: 'gpt-5.4', price }, { runner: 'headless', cli: 'agy', model: 'gemini-3-flash', price },
+    codex, { runner: 'headless', cli: 'agy', model: 'gemini-3-flash', price },
     { runner: 'herdr', cli: 'claude', model: 'opus', price },
   ]) assert.throws(() => check(route), /maxCost works with strands, agentcore and headless claude only/)
   assert.throws(() => check({ ...strands, price, cost: 3 }), /cost is above maxCost/)

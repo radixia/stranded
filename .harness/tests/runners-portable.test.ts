@@ -26,7 +26,7 @@ const routes = {
   agentcore: { architect: cloud, developer: cloud, reviewer: cloud },
   headless: {
     architect: { ...headless, cli: 'claude', model: 'opus', maxCost }, developer: { ...headless, cli: 'claude', model: 'sonnet', maxCost },
-    reviewer: { ...headless, cli: 'codex', model: 'gpt-5.4' },
+    reviewer: { ...headless, cli: 'codex', model: 'gpt-5.4', price: { input: 3, output: 15 } },
   },
 }
 
@@ -101,6 +101,14 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
     const providers = new Set(model.seen.slice(asked).map((request) => request.provider))
     assert.deepEqual([...providers].sort(), { strands: ['anthropic', 'openai'], agentcore: ['bedrock'], headless: [] }[name])
     assert.equal(service.counts.starts > sessions, name === 'agentcore')
+
+    // Codex reports tokens and no money: 100 new, 1000 cached and 20 written.
+    if (name === 'headless') {
+      const reviews = new Set(events.flatMap((e) => (e.type === 'step.started' && e.role === 'reviewer' ? [e.step] : [])))
+      const costs = events.flatMap((e) => (e.type === 'step.finished' && reviews.has(e.step) ? [[e.source, e.cost?.toFixed(6)]] : []))
+      assert.ok(costs.length)
+      for (const cost of costs) assert.deepEqual(cost, ['computed', '0.000900'])
+    }
 
     // Everything is there and works on the final commit.
     await git(at('product'), 'worktree', 'add', '-q', '--detach', at('final-' + name), first.branch)

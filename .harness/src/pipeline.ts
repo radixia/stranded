@@ -54,6 +54,19 @@ export function verdict(raw: string, commit: string) {
   // JSON.parse alone silently accepts conflicting duplicate keys.
   return raw.trim() === JSON.stringify({ verdict: 'pass', commit })
 }
+// An approval may carry notes for the owner. Anything but exactly these three fields, each once, is no approval.
+export function approvalNotes(answer: string, commit: string): string[] | undefined {
+  // The object alone in a code block says nothing more than the object alone.
+  const raw = answer.trim().replace(/^```(?:json)?\n([^`]*)\n```$/, '$1')
+  try {
+    const { notes } = JSON.parse(raw)
+    const wanted = JSON.stringify({ verdict: 'pass', commit, notes })
+    const same = raw.replace(/\s+/g, '') === wanted.replace(/\s+/g, '')
+    if (same && Array.isArray(notes) && notes.length && notes.every((note) => typeof note === 'string' && note.trim())) return notes
+  } catch {
+    // Not JSON.
+  }
+}
 async function commands(cwd: string, commands: string[][]) {
   for (const argv of commands) await isolated(cwd, argv)
 }

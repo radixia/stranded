@@ -29,6 +29,7 @@ npm --prefix .harness ci --ignore-scripts
 | Prepare the AWS account | [AWS account](docs/AWS_ACCOUNT.md) |
 | Replay a period of a real repository and score the result | [Replay guide](docs/REPLAY.md) |
 | Compare accepted changes per person before and after | [Throughput guide](docs/MEASURE_THROUGHPUT.md) |
+| Compare the roadmap engine with one single agent | [Benchmark guide](docs/BENCHMARK.md) |
 | Track milestones and acceptance criteria | [Implementation plan](docs/IMPLEMENTATION_PLAN.md) |
 | Create requirements, record decisions and track issues | [Project workflow and templates](docs/PROJECT_WORKFLOW.md) |
 | Understand the graph, Git revisions, runners and sandbox | [Technical design](docs/architecture/TECHNICAL_DESIGN.md) |

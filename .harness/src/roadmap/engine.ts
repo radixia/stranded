@@ -7,7 +7,7 @@ import { dir, placesOf, type Config, type Route, type Settings } from '../config
 import { filled, isCore, type Kind as StepKind } from '../roles.js'
 import { baseline, clean, head, locked, promote } from '../git.js'
 import { StepError, clip, discard, isolated, logins, priced, redact, unused } from '../process.js'
-import { verdict } from '../pipeline.js'
+import { approvalNotes, verdict } from '../pipeline.js'
 import { fsTool } from '../strands-coder.js'
 import { checkFiles } from '../judge.js'
 import { Packages } from './packages.js'
@@ -39,6 +39,8 @@ export type Deps = {
   // Called at every point where a crash could lose or repeat work. Tests kill the process here.
   crash?: (point: string) => void
   backoffMs?: number
+  // Folders that no agent and no check of this run may read.
+  hide?: string[]
   // Where the models of an evaluated product are. Tests put a stand-in here.
   services?: Record<Provider, string>
 }
@@ -50,6 +52,9 @@ class Rejection extends Error {
     super(message)
   }
 }
+// Reviewers want opposite things. Another attempt would only please one of them.
+class Disputed extends Rejection {}
+const disputed = /^(?:[a-z0-9-]+: )?\W*Contradiction:/i
 // Setup or a check that did not pass, and which one.
 class Failure extends Rejection {
   // `raw` is for those who may see the tests, and is only set if the message leaves something out.
@@ -263,12 +268,14 @@ export class Engine {
       if (state.merged) return summary(state)
       await this.checkouts.clear()
       const { browser, evaluations } = this.settings
+      const { hide = [] } = this.deps
+      this.hide = this.hideCode = hide
       if (browser?.mockups) this.mockups = await readMockups(this.config.repo, state.base, browser.mockups)
       if (evaluations) await this.prepareEvaluations(evaluations)
       if (this.mockups.length || this.evaluations.length || this.testers(true).length || [...state.features.values()].some((f) => f.sealed)) {
         await this.sealed.clear()
         // Other steps keep the messages of their agents in temporary folders.
-        this.hide = [...this.sealed.hidden(), tmpdir(), ...(this.evaluations.length ? this.envFiles() : [])]
+        this.hide = [...hide, ...this.sealed.hidden(), tmpdir(), ...(this.evaluations.length ? this.envFiles() : [])]
         this.hideCode = [
           ...this.hide, this.checkouts.root, await g(this.config.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
         ]
@@ -726,6 +733,7 @@ export class Engine {
             continue
           }
           this.emit({ type: 'work.failed', feature: f.id, kind: error.kind, route: route.name, detail: error.message, patch: error.patch })
+          if (error instanceof Disputed) throw Error('The reviewers contradict each other, so you have to decide. Say it in the specification and build the feature again.\n' + error.message)
         }
       }
     }, true) } finally {
@@ -1203,6 +1211,7 @@ export class Engine {
           '. Apply your part again without undoing theirs.'
         : '',
       f.feedback ? 'The last attempt was not accepted. Correct the problem. ' + data + f.feedback : '',
+      (f.refusals?.length ?? 0) > 1 ? 'Do not bring back what earlier reviews refused:\n' + this.earlier({ ...f, refusals: f.refusals!.slice(0, -1) }) : '',
     ].filter(Boolean).join('\n')
   }
 
@@ -1270,9 +1279,15 @@ export class Engine {
   private outOfDisk(error: unknown, cwd: string) {
     if (full(error) && [cwd, tmpdir()].some((path) => { const disk = statfsSync(path); return disk.bavail * disk.bsize < 50e6 })) throw error
   }
+  private earlier(f: FeatureState) {
+    return (f.refusals ?? []).slice(-4).map((text, i) => 'Earlier review ' + (i + 1) + '. ' + data + excerpt(text, 3000)).join('\n\n')
+  }
   private async review(cwd: string, commit: string, features: FeatureState[], what: string, lane?: Lane, flaky?: Failure) {
     const specs = features.length > 50 ? 'every file in ' + dirname(specFile('x')) : features.map((f) => specFile(f.id)).join(', ')
     const resolved = [...new Set(features.flatMap((f) => f.resolving ?? []))]
+    const earlier = what === 'feature' ? this.earlier(features[0]) : ''
+    const before = earlier && 'This change was refused before, and the developer has worked on it since. Check that these faults are gone. Do not refuse it for doing what an earlier review asked for. ' +
+      'If you would have to, or if two earlier reviews want opposite things, begin your answer with "Contradiction:" and say in a few sentences what the owner has to decide.\n' + earlier
     const { answers: refusals, silent } = await heard(Object.values(this.settings.roles).filter((r) => r.steps.includes('review')).map(async ({ id }) => {
       const answer = await this.step(
         'review', id, this.settings.routes[id][0], cwd,
@@ -1289,14 +1304,23 @@ export class Engine {
             ? 'The check "' + flaky.command + '" failed once on this commit and then passed. Refuse if this change could be the reason. ' +
               data + flaky.message
             : '',
-          'Report failures as text. Only on full success, your whole last message must be exactly this JSON object, without explanations, headings or a code block: ' + JSON.stringify({ verdict: 'pass', commit }),
+          before,
+          'What the specification leaves open is no failure. If you accept the change and the owner should know about such a thing, answer with exactly this JSON object and your notes in it: ' +
+            JSON.stringify({ verdict: 'pass', commit, notes: ['one sentence for each'] }),
+          'Report failures as text. On full success without notes, your whole last message must be exactly this JSON object, without explanations, headings or a code block: ' + JSON.stringify({ verdict: 'pass', commit }),
         ].filter(Boolean).join('\n'),
         features.map((f) => f.id), lane,
       )
+      const notes = approvalNotes(answer, commit)
+      if (notes) {
+        this.emit({ type: 'review.noted', commit, features: features.map((f) => f.id), notes: notes.map((note) => excerpt(note, 1000)) })
+        return ''
+      }
       return this.refusal(id, cwd, answer, commit, features, lane)
     }))
     await clean(cwd, commit)
     const refused = refusals.filter(Boolean)
+    if (before && refused.some((text) => disputed.test(text))) throw new Disputed('review', refused.join('\n\n'))
     if (refused.length) throw new Rejection('review', refused.join('\n\n'))
     if (silent) throw silent
     await this.reviewScreens(cwd, commit, features, lane)
