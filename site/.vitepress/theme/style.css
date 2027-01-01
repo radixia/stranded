@@ -1,0 +1,28 @@
+/* Radixia's tokens, mapped to VitePress. No colour is written here. */
+:root, .dark {
+  --vp-font-family-base: var(--font-sans);
+  --vp-font-family-mono: var(--font-mono);
+  --vp-c-bg: var(--paper);
+  --vp-c-bg-alt: var(--paper-2);
+  --vp-c-bg-elv: var(--card);
+  --vp-c-bg-soft: var(--paper-2);
+  --vp-c-text-1: var(--ink);
+  --vp-c-text-2: var(--ink-2);
+  --vp-c-text-3: var(--ink-3);
+  --vp-c-divider: var(--line);
+  --vp-c-gutter: var(--line);
+  --vp-c-border: var(--line);
+  --vp-c-brand-1: var(--accent-deep);
+  --vp-c-brand-2: var(--link-hover);
+  --vp-c-brand-3: var(--accent-btn);
+  --vp-button-brand-bg: var(--accent-btn);
+  --vp-button-brand-hover-bg: var(--accent-btn-hover);
+  --vp-button-brand-active-bg: var(--accent-btn-hover);
+  --vp-home-hero-name-color: var(--ink);
+}
+.VPImage.image-src { max-width: 220px; }
+.VPHero .VPButton.medium { border-radius: var(--radius-btn); }
+.diagram { margin: 24px 0; overflow-x: auto; }
+.diagram svg { display: block; margin: auto; }
+/* Ligatures join characters such as -< in commands. */
+:root code, :root pre, :root kbd { font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
