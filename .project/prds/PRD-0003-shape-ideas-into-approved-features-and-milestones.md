@@ -15,7 +15,7 @@ The project owner approved this PRD on 2026-12-27.
 
 A developer using Stranded types one sentence and gets one specification to accept or reject. The work is then split into backend and UI, whatever the product is. The developer has no part in the architectural decisions, the choice of features or the order of work, and nothing questions the idea itself.
 
-The user is a developer or small team who owns a product idea and wants to make its important decisions with strong, informed opposition before agents write code. Stranded will be released as open source, so it must also work for people who don't know its internals.
+The user is a developer or small team who owns a product idea and wants to make its important decisions with strong, informed opposition before agents write code. Stranded is open source, so it must also work for people who don't know its internals.
 
 ## Goals and success measures
 
@@ -186,7 +186,7 @@ Trial the session by hand on this PRD before building any of it. Deliver the ses
 - The harness imposes a versioned `.project/` structure. Mockups made with the design system live in `.project/design/`, and OpenAPI contracts live in `.project/api/`. See [ADR-0005](../adrs/ADR-0005-choose-the-api-contract-format.md).
 - Hooks, agent rules and remote checks enforce guardrails on GitHub and GitLab. Agents cannot write to the files that define them.
 - Design and API work can have their own agents and models, with an optional second opinion.
-- Stranded will be released as open source.
+- Stranded is open source, under the Apache License 2.0.
 - The review step uses one reviewer by default. The nine hats are optional, with the questions listed above.
 - Mockups are self-contained HTML pages.
 
@@ -198,7 +198,7 @@ Numbers 1 to 4 follow the owner's discussion points of 2026-12-27. Numbers stay 
 - **2** — Resolved. Records stay in a versioned `.project/`. Gate files are protected under R16.
 - **3** — Resolved. Local hooks and remote checks, on both GitHub and GitLab.
 - **4** — Resolved. A second opinion is configurable, on by default, with its model specified.
-- **5** — Resolved. Stranded is to be released as open source.
+- **5** — Resolved. Stranded is open source. The repository is public and has been under the Apache License 2.0 since 2027-01-01.
 - **6** — Resolved. Sessions run in any supported host.
 - **7** — Resolved. Adopt the OpenSpec format, wrapped by Stranded and kept in `.project/openspec/`. SpecsCore and BMAD are not used. See ADR-0004.
 - **8** — Resolved. Agree on a small design system per project.

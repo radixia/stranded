@@ -1,8 +1,8 @@
 # Stranded
 
-[![CI](https://github.com/aletheia/stranded/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aletheia/stranded/actions/workflows/ci.yml)
+[![CI](https://github.com/radixia/stranded/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/radixia/stranded/actions/workflows/ci.yml)
 
-Stranded is a CLI that creates a development harness in a Git repository. This repository uses its own [harness](.harness/) to develop the CLI. Its backend and UI agents work on the runtime and command-line experience. Both build and test the CLI. QA repeats the checks on the combined revision and packages it before review.
+Stranded is an open source CLI that creates a development harness in a Git repository. This repository uses its own [harness](.harness/) to develop the CLI. Its backend and UI agents work on the runtime and command-line experience. Both build and test the CLI. QA repeats the checks on the combined revision and packages it before review.
 
 ## Create a harness
 
@@ -53,7 +53,7 @@ The smoke test runs the real controller with simulated agents in a temporary Str
 
 ## GitHub builds
 
-[CI](https://github.com/aletheia/stranded/actions/workflows/ci.yml) checks pushes and pull requests targeting `main` on Linux and macOS. After both pass on `main`, the workflow packages the CLI. Download the artifact for the commit you want, extract it and run `shasum -a 256 -c SHA256SUMS` in the extracted directory. The archive is available for seven days. See [Contributing](CONTRIBUTING.md) to reproduce the build locally.
+[CI](https://github.com/radixia/stranded/actions/workflows/ci.yml) checks pushes and pull requests targeting `main` on Linux and macOS. After both pass on `main`, the workflow packages the CLI. Download the artifact for the commit you want, extract it and run `shasum -a 256 -c SHA256SUMS` in the extracted directory. The archive is available for seven days. See [Contributing](CONTRIBUTING.md) to reproduce the build locally.
 
 ## Repository layout
 
@@ -112,4 +112,4 @@ The sandbox restricts writes but allows network access and reads of files access
 
 ## License
 
-Stranded is released under the [Apache License 2.0](LICENSE).
+Stranded is open source under the [Apache License 2.0](LICENSE). You may use, change and share it, also in commercial work, under the terms of that license. Contributions are welcome and come under the same license: start with [Contributing](CONTRIBUTING.md).

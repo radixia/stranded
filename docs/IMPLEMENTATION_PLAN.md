@@ -6,7 +6,7 @@ The [technical design](architecture/TECHNICAL_DESIGN.md) describes the contracts
 
 ## Starting point
 
-The [initial commit](https://github.com/aletheia/stranded/tree/e31bd0f09a4c9df3fa3beac7b558256a8e61a119) includes the Strands graph, human approval, parallel developers, a write sandbox, bounded developer retries and commit-specific QA. The current layout separates source code, configuration, tools, examples and tests.
+The [initial commit](https://github.com/radixia/stranded/tree/e31bd0f09a4c9df3fa3beac7b558256a8e61a119) includes the Strands graph, human approval, parallel developers, a write sandbox, bounded developer retries and commit-specific QA. The current layout separates source code, configuration, tools, examples and tests.
 
 The first test project is Stranded itself. The API and UI fixture is a follow-up that tests how a generated harness behaves in a different product.
 

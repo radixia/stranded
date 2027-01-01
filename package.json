@@ -29,10 +29,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aletheia/stranded.git"
+    "url": "git+https://github.com/radixia/stranded.git"
   },
   "bugs": {
-    "url": "https://github.com/aletheia/stranded/issues"
+    "url": "https://github.com/radixia/stranded/issues"
   },
-  "homepage": "https://github.com/aletheia/stranded#readme"
+  "homepage": "https://github.com/radixia/stranded#readme"
 }

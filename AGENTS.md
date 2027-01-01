@@ -1,6 +1,6 @@
 # Working on Stranded
 
-Stranded is a public, Apache 2.0 project. It builds its CLI from its own harness, so a change in `.harness/src/` affects this repository and every project made with `stranded init`. Read [CONTRIBUTING](CONTRIBUTING.md) for the steps, the [quickstart](QUICKSTART.md) for use and the [technical design](docs/architecture/TECHNICAL_DESIGN.md) for how it works.
+Stranded is open source: public, under the Apache License 2.0. It builds its CLI from its own harness, so a change in `.harness/src/` affects this repository and every project made with `stranded init`. Read [CONTRIBUTING](CONTRIBUTING.md) for the steps, the [quickstart](QUICKSTART.md) for use and the [technical design](docs/architecture/TECHNICAL_DESIGN.md) for how it works.
 
 ## Before you start
 
