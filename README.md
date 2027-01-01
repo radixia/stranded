@@ -1,4 +1,4 @@
-<img src="docs/assets/icon.svg" alt="" width="96" height="96">
+<img src="docs/assets/stranded-icon.svg" alt="Stranded icon: a palm tree on a small island, drawn with square pixels" width="96" height="96">
 
 # Stranded
 
