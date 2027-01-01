@@ -64,7 +64,7 @@ For a credential-free rehearsal, run `npm run test:smoke`. It uses disposable re
 
 For `pure_strands`, set `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. Mixed profiles also need the relevant CLI executables and accounts. Check that each account has access to the models in [harness.yaml](.harness/harness.yaml). Live runs may incur charges.
 
-Each CLI gets a temporary home. For Claude, configure `CLAUDE_WORK_DIR` and `CLAUDE_PERS_DIR`. The controller copies selected login files and passes the provider key when available. For Codex, it reads `auth.json` from `CODEX_HOME` or `~/.codex`. Logins that rely on a keychain or other files may require an API key. For Antigravity, you can export `GEMINI_API_KEY`. The controller leaves your original settings in place.
+Each CLI gets a temporary home. For Claude, configure `CLAUDE_WORK_DIR` and `CLAUDE_PERS_DIR`. The controller copies selected login files and passes the provider key when available. For Codex, it reads `auth.json` from `CODEX_HOME` or `~/.codex`. Logins that rely on a keychain or other files may require an API key. Claude Code keeps its login in the keychain on macOS, so it is signed out there unless you set `ANTHROPIC_API_KEY`. With a ChatGPT login, Codex refuses some models, such as the default `gpt-5.4`: choose one that your plan includes. For Antigravity, you can export `GEMINI_API_KEY`. The controller leaves your original settings in place.
 
 ## Approve the plan first
 
@@ -475,7 +475,7 @@ The runner needs `cli: strands`, `provider: bedrock` and a Bedrock model or infe
 - The AgentCore runner has never run on AWS. It has been tested against workers on the same machine and a simulated service.
 - Roadmap runs with paid models have been small: three runs, at most nine features and four agents at once. In the latest, three features of a small library were built with Claude Haiku 4.5 on Amazon Bedrock for every role, by two agents. Two landed. The third was built and its tests pass, but it had no final approval when the limit of $4.95 stopped the run at $4.84. The run had to be resumed nine times, mostly for defects it found in Stranded, and these are fixed. So its cost and time say little about a normal run. All larger runs used simulated agents.
 - One small paid check has run: Strands on Amazon Bedrock with Claude Haiku 4.5. Two short tasks cost $0.0007 and $0.0039. A long one with `maxCost: 0.03` was stopped at $0.0447, after the turn that crossed the limit. The amounts are tokens times `price`. In the roadmap run, the tokens matched the AWS metrics exactly up to the first pause. At the end, one call that had been interrupted was missing, less than 1% of the tokens. The bill itself has not been compared.
-- There are no speed or cost figures from a real project.
+- There are no speed or cost figures from a real project. On a [small sample project](docs/BENCHMARK.md#first-results), one agent was faster and cheaper than a roadmap run.
 
 Start with a few small features, a spending limit and no `--merge`.
 

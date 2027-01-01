@@ -45,3 +45,21 @@ Neither an agent nor a check of its code can read the input folder, with `hidden
 - **Different work.** Stranded also pays for reviews. The single agent has none, and nobody checks its features one by one. `Features landed` therefore exists for Stranded only: compare the hidden scores.
 - **Specifications.** Writing and approving them is not measured, for either side.
 - **Effort.** The result says when the runner does not pass `--effort` on. That is so for Codex at the moment.
+
+## First results
+
+31 December 2026. Six small features of a web app without dependencies, 74 hidden tests, `gpt-6.3-astra` through Codex on an Apple M4 Max. One run each, so this is a first indication only. Cost is the list price, recalculated from tokens with the real rate for cached input.
+
+| | Roadmap, first run | Roadmap, reviews repaired | One agent |
+| --- | --- | --- | --- |
+| Hidden tests passed | 62 | 74 | 74 |
+| Features landed | 5 of 6 | 6 of 6 | one delivery |
+| Time | 15.9 min | 9.5 min | 4.2 min |
+| Model calls | 39 | 26 | 1 |
+| Cost | $11.67 | $7.72 | $0.92 |
+
+- **Small work suits one agent.** It fits in one context, and splitting it only adds joining and reviewing.
+- **Reviews cost more than building,** with 16 of 26 calls in the second run.
+- **The first run lost a feature to contradictory reviews.** Nothing was refused in the second, so the repaired handling of refusals has been seen in tests only.
+- **Not measured:** work too large for one agent, which is what a roadmap is for, and faults outside the specification. Reviewers found some that the hidden tests do not cover.
+- The machine was busier during the first run (load 10 to 28) than during the others (at most about 13).
