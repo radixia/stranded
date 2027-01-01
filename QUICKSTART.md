@@ -121,7 +121,7 @@ After changing a rule, run `stranded plan guardrails`. ADRs that rest on it beco
 
 For interactive roles, start Herdr 0.9.5 in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
 
-The controller creates a workspace for each interactive invocation and uses the pane ID Herdr returns. For architecture and QA, save the response to the temporary file shown in the terminal and exit the CLI. You may need to approve leaving plan mode first. Approve the specification in the controller terminal.
+The controller creates a workspace for each interactive invocation and uses the pane ID Herdr returns. For architecture and QA, save the response to the temporary file shown in the terminal and exit the CLI. You may need to approve leaving plan mode first. Approve the specification in the controller terminal. `stranded run` needs a terminal there: with piped or closed input it stops with status 1 before it calls an agent.
 
 Choose one of these examples.
 
@@ -196,7 +196,7 @@ stranded roadmap run roadmap.yaml --merge
 ```
 
 1. The controller runs setup, the landing checks and the feature checks on the starting commit. If they fail, it starts nothing.
-2. It shows each specification and asks for approval, one at a time. Only `y` approves, and only after the specification is shown: anything typed or piped in earlier is dropped. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. Approved features start while you read the next one.
+2. It shows each specification and asks for approval, one at a time. Only `y` approves, and only after the specification is shown: anything typed or piped in earlier is dropped. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. `roadmap run` needs a terminal and starts nothing without one. `roadmap resume` works without one until a specification needs your answer, then pauses. Approved features start while you read the next one.
 3. Each feature is built in its own worktree. A developer step writes it, then the controller runs the checks and asks for a review. After a failure, the developer gets the error and tries again.
 4. Finished features land in batches on `stranded/roadmap-<id>`. Every landing, even of one feature, is merged, checked and reviewed in a fresh checkout. If a batch fails its checks, the controller runs them again on the same commit and tries each feature alone. It returns the features that fail twice and lands the rest.
 5. A feature that conflicts with one that landed goes back to its developer. When several features conflict in the same file, one resolves it at a time and the others wait.

@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { configure, dir, roadmap, roadmapSettings, type Config, type Settings } from '../config.js'
 import { git } from '../git.js'
 import { discard, temp } from '../process.js'
-import { approvedRecords, skip } from '../planning.js'
+import { approvedRecords, needsTerminal, skip } from '../planning.js'
 import { isCore } from '../roles.js'
 import { compare, renderComparison } from './compare.js'
 import { Engine, Halt, type Deps, type Worker } from './engine.js'
@@ -190,7 +190,9 @@ export async function roadmapMain(args: string[], worker: (config: Config, setti
   const skipped = command === 'run' && take(skip, false).length > 0
   const screen = new Console()
   const deps = (config: Config, settings: Settings): Deps => ({
-    worker: worker(config, settings), approve: screen.approve, watch: progress((text) => screen.log(text)),
+    worker: worker(config, settings), watch: progress((text) => screen.log(text)),
+    // Without a terminal, resume goes on with what is approved and pauses at the first question.
+    approve: process.stdin.isTTY ? screen.approve : async () => undefined,
   })
   if (command === 'status') {
     const state = summary(fold(readJournal(file(given[0] ?? latest(false))).events))
@@ -246,7 +248,11 @@ export async function roadmapMain(args: string[], worker: (config: Config, setti
     if (!Object.values(settings.roles).some((r) => r.steps[0] === 'test'))
       console.log('Every developer writes the tests of their own feature, because testCheck is false or no role that writes tests is turned on')
     await drive(await Engine.start(config, settings, plan.name, plan.features, runs, deps(config, settings),
-      async (base) => (skipped ? [] : approvedRecords(config.repo, base, plan))), screen)
+      async (base) => {
+        const records = skipped ? [] : await approvedRecords(config.repo, base, plan)
+        needsTerminal('Approving a specification')
+        return records
+      }), screen)
   } else if (command === 'resume') {
     const run = config.requirement || latest(true)
     if (!existsSync(file(run))) throw Error('Unknown run ' + run)

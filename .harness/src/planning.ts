@@ -32,6 +32,11 @@ function read(path: string, text: string): Entry {
   return { id, path, text, status, related: related.map(String), ...(accepted_by === 'guardrails' ? { rules: (rules ?? {}) as Record<string, string> } : {}) }
 }
 
+// An agent can pipe an answer. Only a person sits at a terminal.
+export function needsTerminal(what: string) {
+  if (!process.stdin.isTTY) throw Error(what + ' needs a terminal')
+}
+
 // The records of one commit. A file that is only in the working tree does not count as approved.
 async function committed(repo: string, commit: string) {
   const list = await git(repo, 'ls-tree', '-r', '-z', '--name-only', commit, '--', folder('prd') + '/', folder('adr') + '/')

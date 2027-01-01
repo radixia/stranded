@@ -13,6 +13,7 @@ import { demoFeatures, demoRepository } from '../src/roadmap/simulate.js'
 import { agentCoreService } from './agentcore-service.js'
 import { complete, modelServer } from './model-server.js'
 import { arn, realWorker } from './runners-setup.js'
+import { terminal } from './terminal.js'
 
 const features = demoFeatures(8)
 const cost = 0.01
@@ -77,7 +78,8 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
     discard(at('product'))
     cpSync(at('pristine'), at('product'), { recursive: true })
     const [asked, sessions] = [model.seen.length, service.counts.starts]
-    const child = spawn(process.execPath, [...args, at(name + '.yaml')], { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const [file, ...rest] = terminal([process.execPath, ...args, at(name + '.yaml')])
+    const child = spawn(file, rest, { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'] })
     let output = ''
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => (output += chunk))
     // Like a person, answer each question once it is there. Answers given in advance approve nothing.
@@ -90,12 +92,12 @@ test('the same roadmap lands on this machine, on AgentCore and with the command 
     if (id) after(() => discard(join(dir, '.runs', id)))
     assert.equal(answered, features.length, name + '\n' + output)
     assert.equal(code, 0, name + '\n' + output)
-    const file = join(dir, '.runs', id!, 'journal.jsonl')
-    const { events } = readJournal(file)
+    const journal = join(dir, '.runs', id!, 'journal.jsonl')
+    const { events } = readJournal(journal)
     const first = events.find((e) => e.type === 'run.started')!
     assert.equal(first.base, start)
     landed[name] = events.flatMap((e) => (e.type === 'landing.landed' ? e.features : [])).sort()
-    assert.doesNotMatch(output + readFileSync(file, 'utf8'), /fake-(?:anthropic|openai|aws)|-login/)
+    assert.doesNotMatch(output + readFileSync(journal, 'utf8'), /fake-(?:anthropic|openai|aws)|-login/)
 
     // The steps ran where the settings say, and nowhere else.
     const providers = new Set(model.seen.slice(asked).map((request) => request.provider))

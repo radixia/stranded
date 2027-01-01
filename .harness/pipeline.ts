@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { configure, dir, judgeUsage, usage } from './src/config.js'
 import { git, Worktrees } from './src/git.js'
 import { describe, judge } from './src/judge.js'
-import { approvedRecords, recordMain, skip } from './src/planning.js'
+import { approvedRecords, needsTerminal, recordMain, skip } from './src/planning.js'
 import { pipeline } from './src/pipeline.js'
 import { isolated } from './src/process.js'
 import { fsTool } from './src/strands-coder.js'
@@ -22,8 +22,7 @@ const worker = (config: Config, { roles }: Settings): Worker => (role, { name: _
   runStep(config, { label: role + ' ' + features.slice(0, 3).join(' '), spec, writable: ['develop', 'test'].includes(roles[role].steps[0]), instructions: roles[role].instructions, maxCost, price, hide, images }, cwd, prompt)
 
 async function plan(args: string[]) {
-  // An agent can pipe answers. Only a person sits at a terminal.
-  if (args.length && !args.includes('--help') && !process.stdin.isTTY) throw Error('Planning needs a terminal, because a person approves each step')
+  if (args.length && !args.includes('--help')) needsTerminal('Planning')
   // One reader for each question. Between them, Ctrl+C reaches the process and stops the agents.
   const ask = async (question: string) => {
     const screen = createInterface({ input: process.stdin, output: process.stdout })
@@ -50,8 +49,7 @@ async function main() {
   if (args[0] === '--record') {
     const repo = process.env.INIT_CWD || process.cwd()
     return recordMain(repo, templates(), args.slice(1), async (question) => {
-      // An agent can pipe an answer. Only a person sits at a terminal.
-      if (!process.stdin.isTTY) throw Error('Approving a record needs a terminal')
+      needsTerminal('Approving a record')
       const screen = createInterface({ input: process.stdin, output: process.stdout })
       try {
         return await screen.question(question)
@@ -93,8 +91,12 @@ async function main() {
     }
     return
   }
-  const { report, ...result } = await pipeline(config, undefined, undefined, async (base) =>
-    given.skipped ? [] : approvedRecords(config.repo, base, { prds: given.prds, adrs: given.none ? [] : undefined }))
+  const { report, ...result } = await pipeline(config, undefined, undefined, async (base) => {
+    const records = given.skipped ? [] : await approvedRecords(config.repo, base, { prds: given.prds, adrs: given.none ? [] : undefined })
+    // Before the architect, which costs money.
+    needsTerminal('Approving a specification')
+    return records
+  })
   console.log({ ...result, decision: report?.decision })
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
