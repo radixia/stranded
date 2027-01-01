@@ -23,6 +23,10 @@ npm --prefix .harness ci --ignore-scripts
 
 | Goal | Start here |
 | --- | --- |
+| Learn Stranded with worked examples | [Getting started](docs/GETTING_STARTED.md) |
+| Start a new project with an AI SDLC factory | [Factory tutorial](docs/tutorials/create-an-ai-sdlc-factory.md) |
+| Adopt the harness in existing code and modernize it | [Modernization tutorial](docs/tutorials/modernize-an-existing-codebase.md) |
+| Run on your computer or in the cloud | [Run locally](docs/tutorials/run-locally.md) · [Run in the cloud](docs/tutorials/run-in-the-cloud.md) |
 | Install the harness, select a profile and run the CLI | [Quickstart](QUICKSTART.md) |
 | Build a list of approved features in one run | [Roadmap guide](QUICKSTART.md#build-a-roadmap) · [Example file](docs/examples/roadmap.yaml) |
 | Run agent steps in AWS | [AgentCore guide](.harness/agentcore/README.md) |
