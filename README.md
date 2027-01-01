@@ -23,11 +23,13 @@ npm --prefix .harness ci --ignore-scripts
 
 `init` creates only `.harness/` and refuses to overwrite an existing one. The starter assumes an npm project with a lockfile and a root `npm test`. Review the generated README and adapt the checks before committing the harness. See the [quickstart](QUICKSTART.md) for installing the CLI, running a feature and developing Stranded itself.
 
-| You are | Start here |
-| --- | --- |
-| A CTO deciding whether to adopt it | [When to use it](docs/architecture/OVERVIEW.md#when-to-use-it), then [maturity and risks](docs/architecture/OVERVIEW.md#maturity-and-risks) |
-| A solution architect fitting it into a landscape | [Architecture overview and rationale](docs/architecture/OVERVIEW.md) |
-| A developer using or changing it | [Getting started](docs/GETTING_STARTED.md), then [Contributing](CONTRIBUTING.md) |
+**New here?** Start with what you want to do:
+
+- [Evaluate Stranded](docs/guides/EVALUATE.md): when it fits, the evidence, the risks and a pilot.
+- [Plan the setup](docs/guides/PLAN_THE_SETUP.md): requirements, topologies, setup and limits.
+- [Build features](docs/guides/BUILD_FEATURES.md): first hour, everyday commands and what to do when a run stops.
+
+The [architecture overview](docs/architecture/OVERVIEW.md) explains how Stranded works and why it is built this way. The [decision status](docs/architecture/DECISIONS.md) shows which architecture decisions are open, built or superseded.
 
 | Goal | Start here |
 | --- | --- |
@@ -98,9 +100,11 @@ stranded/
 └── docs/
     ├── IMPLEMENTATION_PLAN.md    Milestones and acceptance criteria
     ├── PROJECT_WORKFLOW.md       Record contents, naming and status changes
+    ├── guides/                   Evaluate, plan the setup and build features
+    ├── tutorials/                Step-by-step tutorials
     ├── examples/                 An example roadmap file
     ├── assets/                   Project icon
-    └── architecture/             Overview with rationale, and the technical design
+    └── architecture/             Overview, status of the decisions and technical design
 ```
 
 ## Running against a project
