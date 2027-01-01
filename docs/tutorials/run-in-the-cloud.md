@@ -158,13 +158,14 @@ Review it, push it yourself and let your CI check it.
 
 ## Do not run it unattended
 
-Builds need a person at each approval, but not every command enforces that. These results come from running the commands with stand-in agents on macOS.
+Builds need a person at each approval. Every command that asks for one needs a terminal, so piped or closed input, as in many CI jobs, approves nothing.
 
-| Command | Input closed, as in many CI jobs | `y` piped in |
-| --- | --- | --- |
-| `stranded run` | **Exits with status 0**, creates no branch and leaves a temporary worktree | **Approves the specification unread.** With `--merge`, the base branch can move |
-| `stranded roadmap run` | Pauses and exits with status 1 | A line sent before the prompt is dropped. **A line sent after it approves unread** |
-| `stranded plan` | Refuses | Refuses |
-| `stranded record approve` | Refuses | Refuses |
+| Command | Without a terminal |
+| --- | --- |
+| `stranded run` | Stops with status 1 before it calls an agent |
+| `stranded roadmap run` | Stops with status 1 and starts nothing |
+| `stranded roadmap resume` | Goes on with what is already approved, then pauses at the first specification that needs an answer |
+| `stranded plan` | Refuses |
+| `stranded record approve` | Refuses |
 
-Never pipe an answer into `run` or `roadmap run`, and do not treat a zero exit status from `run` as a build: check for the `Verified local branch` line. In CI, use Stranded's branches as input to your normal checks.
+Do not use a tool that simulates a terminal to answer for you: the specification would be approved unread. In CI, use Stranded's branches as input to your normal checks.

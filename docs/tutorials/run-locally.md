@@ -172,7 +172,7 @@ The sandbox limits writes. It still allows network access and reads of any file 
 | `Name the approved PRD this work comes from.` | Pass `--prd`, or `--skip-planning`. |
 | `The plan is not approved yet:` | Read the list below it. Approve the named records and commit them. |
 | `Set a spending limit first: budgetUsd, ...` | Add the [`roadmap` section](create-an-ai-sdlc-factory.md#2-add-the-harness-and-set-limits). |
-| `Planning needs a terminal` or `Approving a record needs a terminal` | Run the command yourself, without piped input. |
+| `Planning needs a terminal`, `Approving a record needs a terminal` or `Approving a specification needs a terminal` | Run the command yourself, without piped input. |
 | `Expected branch main` | Check out `mainBranch`, or change it in `harness.yaml`. |
 | `Checkout changed since snapshot: <path>` with your project path | Commit, stash or ignore local changes and untracked files. |
 | `Checkout changed since snapshot: <path>` under `.codex/worktrees` | A setup or gate command wrote a file that Git does not ignore, such as `__pycache__/`. Add it to `.gitignore` and commit. |
@@ -180,14 +180,13 @@ The sandbox limits writes. It still allows network access and reads of any file 
 | `server_not_running` from `herdr` | Start `./.harness/start-herdr.sh`, or pass `--arch-runner headless`. Both terminals must use the same `HARNESS_SESSION`. |
 | `Missing or invalid response file` | The Herdr role exited without saving its answer. Run again. |
 | `Could not resolve authentication method` | A native role has no API key. |
-| `Specification rejected` | You answered something other than `y`. |
+| `Specification rejected` | You answered something other than `y`, or closed the input. |
 | `No implementation changes` | Neither developer role changed a file. Make the requirement more specific. |
 | `QA did not approve this commit` | The verifier returned something other than the pass verdict. The rejected text is printed above. |
-| `run` exits successfully after the approval prompt, with no `Verified local branch` line | Standard input was closed, so nothing was approved. Run from a terminal. |
-| A roadmap is `paused. Waiting for a person to approve the specifications` | Input closed at the prompt. Run `stranded roadmap resume` from a terminal. |
+| A roadmap is `paused. Waiting for a person to approve the specifications` | Input closed at the prompt, or `resume` ran without a terminal. Run `stranded roadmap resume` from a terminal. |
 | `bwrap: setting up uid map: Permission denied` | Linux restricts user namespaces. See [Contributing](../../CONTRIBUTING.md#verify-locally). |
 
-A run that is killed, or a `run` that ends at a closed standard input, can leave temporary worktrees behind. List them, then remove only the ones under `.codex/worktrees/stranded-*` that no active run is using.
+A run that is killed can leave temporary worktrees behind. List them, then remove only the ones under `.codex/worktrees/stranded-*` that no active run is using.
 
 ```sh
 git worktree list
