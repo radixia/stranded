@@ -6,6 +6,7 @@ import { configure, dir } from '../src/config.js'
 import { git } from '../src/git.js'
 import { discard, temp } from '../src/process.js'
 import { pipeline } from '../src/pipeline.js'
+import { terminal } from './terminal.js'
 import assert from 'node:assert/strict'
 const root = temp('stranded-smoke-')
 const repo = join(root, 'fixture')
@@ -125,7 +126,8 @@ case "$*" in
 esac
 `)
   }
-  const output = execFileSync(executable, [
+  const [file, ...typed] = terminal([executable])
+  const output = execFileSync(file, [...typed,
     'run', '--skip-planning', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
     'Exercise a generated harness',
   ], { cwd: consumer, input: 'y\n', encoding: 'utf8', timeout: 120_000 })
@@ -165,7 +167,7 @@ esac
   }
   const started = Date.now()
   const runs = await Promise.all(Array.from({ length: 8 }, (_, i) => new Promise<string>((done, fail) => {
-    const child = execFile(executable, [
+    const child = execFile(file, [...typed,
       'run', '--skip-planning', '--arch-runner', 'headless', '--qa-cli', 'agy', '--qa-model', 'gemini-3-flash',
       '--merge', 'Add feature ' + i,
     ], { cwd: consumer, encoding: 'utf8', timeout: 600_000 }, (error, stdout) => error ? fail(error) : done(stdout))
