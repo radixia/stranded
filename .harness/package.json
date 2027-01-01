@@ -15,7 +15,7 @@
     "practice": "tsx practice/next.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.109.1",
+    "@anthropic-ai/sdk": "1.25.0",
     "@aws-sdk/client-bedrock-agentcore": "3.1195.0",
     "@strands-agents/sdk": "1.29.0",
     "openai": "6.49.0",
