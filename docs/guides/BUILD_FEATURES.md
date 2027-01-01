@@ -1,4 +1,4 @@
-# Stranded for developers
+# Build features with Stranded
 
 Use this page to get from nothing to a first reviewed branch, and to know what to do when a run stops.
 

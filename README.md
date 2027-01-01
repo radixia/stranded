@@ -23,11 +23,11 @@ npm --prefix .harness ci --ignore-scripts
 
 `init` creates only `.harness/` and refuses to overwrite an existing one. The starter assumes an npm project with a lockfile and a root `npm test`. Review the generated README and adapt the checks before committing the harness. See the [quickstart](QUICKSTART.md) for installing the CLI, running a feature and developing Stranded itself.
 
-**New here?** Start with the page for your role:
+**New here?** Start with what you want to do:
 
-- [CTO](docs/guides/FOR_CTOS.md): when it fits, the evidence, the risks and a pilot.
-- [Solution architect](docs/guides/FOR_SOLUTION_ARCHITECTS.md): fit, topologies, setup and limits.
-- [Developer](docs/guides/FOR_DEVELOPERS.md): first hour, everyday commands and what to do when a run stops.
+- [Evaluate Stranded](docs/guides/EVALUATE.md): when it fits, the evidence, the risks and a pilot.
+- [Plan the setup](docs/guides/PLAN_THE_SETUP.md): requirements, topologies, setup and limits.
+- [Build features](docs/guides/BUILD_FEATURES.md): first hour, everyday commands and what to do when a run stops.
 
 The [architecture overview](docs/architecture/OVERVIEW.md) explains how Stranded works and why it is built this way.
 
@@ -100,7 +100,7 @@ stranded/
 └── docs/
     ├── IMPLEMENTATION_PLAN.md    Milestones and acceptance criteria
     ├── PROJECT_WORKFLOW.md       Record contents, naming and status changes
-    ├── guides/                   Guides for CTOs, solution architects and developers
+    ├── guides/                   Evaluate, plan the setup and build features
     ├── tutorials/                Step-by-step tutorials
     ├── examples/                 An example roadmap file
     ├── assets/                   Project icon

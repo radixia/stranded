@@ -1,4 +1,4 @@
-# Stranded for solution architects
+# Plan the setup
 
 Use this page to decide where Stranded fits in your delivery process, set it up for a project and know its limits. Read the [architecture overview](../architecture/OVERVIEW.md) first.
 

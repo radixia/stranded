@@ -99,5 +99,5 @@ Three more records shape planning. [ADR-0003](../../.project/adrs/ADR-0003-run-e
 
 ## Read next
 
-- [Guide for CTOs](../guides/FOR_CTOS.md), [solution architects](../guides/FOR_SOLUTION_ARCHITECTS.md) and [developers](../guides/FOR_DEVELOPERS.md)
+- [Evaluate Stranded](../guides/EVALUATE.md), [plan the setup](../guides/PLAN_THE_SETUP.md) and [build features](../guides/BUILD_FEATURES.md)
 - [Technical design](TECHNICAL_DESIGN.md) and all [decision records](../../.project/adrs/)

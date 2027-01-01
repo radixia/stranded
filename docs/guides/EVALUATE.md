@@ -1,4 +1,4 @@
-# Stranded for CTOs
+# Evaluate Stranded
 
 Use this page to decide whether to try Stranded, on what work and with which limits. It takes about five minutes.
 
@@ -41,7 +41,7 @@ Treat Stranded as an early project to pilot, and not yet as a standard for all t
 
 ## Run a pilot
 
-1. **Choose** one trusted repository with good tests, one architect and one or two developers.
+1. **Choose** one trusted repository with good tests and a team of two or three people.
 2. **Measure first.** Count accepted changes per person for the previous four weeks with the [throughput guide](../MEASURE_THROUGHPUT.md). It runs from a Stranded checkout.
 3. **Start free.** Run the demo and the [rehearsal](../tutorials/run-locally.md#rehearse-your-own-checks). They use no model.
 4. **Build three to five small features,** with a provider limit and without `--merge`. Give similar work to a single agent, so that you have a comparison.
@@ -57,4 +57,4 @@ Agree beforehand on what ends the pilot. For example: review takes longer than b
 - What is the monthly limit, and who gets the alarm?
 - Which repositories are excluded?
 
-Next: give the [solution architect guide](FOR_SOLUTION_ARCHITECTS.md) to the person who will set it up. The reasons behind the design are in the [architecture overview](../architecture/OVERVIEW.md).
+Next: [plan the setup](PLAN_THE_SETUP.md). The reasons behind the design are in the [architecture overview](../architecture/OVERVIEW.md).
