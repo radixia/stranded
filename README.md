@@ -1,3 +1,5 @@
+<img src="docs/assets/icon.svg" alt="" width="96" height="96">
+
 # Stranded
 
 [![CI](https://github.com/radixia/stranded/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/radixia/stranded/actions/workflows/ci.yml)
@@ -20,6 +22,14 @@ npm --prefix .harness ci --ignore-scripts
 ```
 
 `init` creates only `.harness/` and refuses to overwrite an existing one. The starter assumes an npm project with a lockfile and a root `npm test`. Review the generated README and adapt the checks before committing the harness. See the [quickstart](QUICKSTART.md) for installing the CLI, running a feature and developing Stranded itself.
+
+**New here?** Start with the page for your role:
+
+- [CTO](docs/guides/FOR_CTOS.md): when it fits, the evidence, the risks and a pilot.
+- [Solution architect](docs/guides/FOR_SOLUTION_ARCHITECTS.md): fit, topologies, setup and limits.
+- [Developer](docs/guides/FOR_DEVELOPERS.md): first hour, everyday commands and what to do when a run stops.
+
+The [architecture overview](docs/architecture/OVERVIEW.md) explains how Stranded works and why it is built this way.
 
 | Goal | Start here |
 | --- | --- |
@@ -90,8 +100,11 @@ stranded/
 └── docs/
     ├── IMPLEMENTATION_PLAN.md    Milestones and acceptance criteria
     ├── PROJECT_WORKFLOW.md       Record contents, naming and status changes
+    ├── guides/                   Guides for CTOs, solution architects and developers
+    ├── tutorials/                Step-by-step tutorials
     ├── examples/                 An example roadmap file
-    └── architecture/             Harness design and operational contracts
+    ├── assets/                   Project icon
+    └── architecture/             Overview with the rationale, and the technical design
 ```
 
 ## Running against a project

@@ -44,7 +44,7 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 
 - [ ] Create a minimal npm project under `.harness/tests/fixtures/health/` with an API, a page and a lockfile. Copy it into a temporary Git repository for each scenario. Keep the test driver and expected results outside the developer checkouts.
 - [ ] Use the requirement “Show Ready when GET /health returns the expected status and Unavailable when the service is down.” Follow the [sample product contract](architecture/TECHNICAL_DESIGN.md#6-sample-product-contract).
-- [ ] Initialize the fixture with `stranded init` and invoke `stranded run` with `--repo` and `--config`. Substitute simulated executables in the test environment. Send approval or rejection through stdin when the prompt appears.
+- [ ] Initialize the fixture with `stranded init` and invoke `stranded run` with `--repo` and `--config`. Substitute simulated executables in the test environment. Send approval or rejection through a pseudo-terminal when the prompt appears, because piped input is refused.
 - [ ] Compare the specification SHA both developers saw, the candidate SHA QA reviewed and the resulting branch tip. Keep the harness smoke test separate.
 
 **Acceptance criteria.** A credential-free run creates the correct review branch and leaves the base unchanged. Rejection stops development. An incorrect change blocks publication. Only pre-existing worktrees remain after cleanup.

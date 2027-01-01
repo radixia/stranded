@@ -2,7 +2,7 @@
 
 Stranded builds a CLI from its own development harness. The CLI installs that harness into other Git repositories. The person running the workflow approves the specification. The controller prepares checkouts, runs checks and manages Git. Agents propose the specification, change the product or review the result according to their role.
 
-This document describes the current implementation. Sections marked **Proposed** describe work in the [implementation plan](../IMPLEMENTATION_PLAN.md). See the [quickstart](../../QUICKSTART.md) for installation and usage.
+For a shorter introduction and the reasons behind the design, read the [overview](OVERVIEW.md). This document describes the current implementation. Sections marked **Proposed** describe work in the [implementation plan](../IMPLEMENTATION_PLAN.md). See the [quickstart](../../QUICKSTART.md) for installation and usage.
 
 ## 1. Scope and layout
 
@@ -301,7 +301,7 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 
 ## 10. Steps on AgentCore
 
-The `agentcore` runner sends one step to the same native agent, running in a Bedrock AgentCore session. The controller, Git and every check stay local. The [AgentCore guide](../../.harness/agentcore/README.md) covers settings, deployment and permissions, and [ADR-0007](../../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) the choice, which is still proposed.
+The `agentcore` runner sends one step to the same native agent, running in a Bedrock AgentCore session. The controller, Git and every check stay local. The [AgentCore guide](../../.harness/agentcore/README.md) covers settings, deployment and permissions, and [ADR-0007](../../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) the choice.
 
 - **Submit and poll.** The controller sends the step with a job ID, then asks for its state until it is done. No request stays open for the length of the step, so the 15-minute limit on one AgentCore request does not apply. Sending the same job again does not start it twice.
 - **One session per step.** The controller stops the session when the step ends. A worker that hears nothing for 3 minutes cancels its job.
