@@ -489,6 +489,7 @@ test('a first reviewer cannot stop a feature by calling its refusal a contradict
 test('only the three fields, each once, approve with notes', () => {
   const good = JSON.stringify({ verdict: 'pass', commit: 'abc', notes: ['x y'] })
   assert.deepEqual(approvalNotes(good, 'abc'), ['x y'])
+  assert.deepEqual(approvalNotes('```json\n' + good + '\n```', 'abc'), ['x y'])
   for (const raw of [
     good.replace('"pass"', '"fail"'), good.replace('abc', 'abd'), good.replace('["x y"]', '[]'), good.replace('["x y"]', '[1]'), 'All good. ' + good,
     '{"verdict":"fail","verdict":"pass","commit":"abc","notes":["x"]}', '{"verdict":"pass","commit":"abc","notes":["x"],"failed":true}',

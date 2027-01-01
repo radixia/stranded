@@ -55,7 +55,9 @@ export function verdict(raw: string, commit: string) {
   return raw.trim() === JSON.stringify({ verdict: 'pass', commit })
 }
 // An approval may carry notes for the owner. Anything but exactly these three fields, each once, is no approval.
-export function approvalNotes(raw: string, commit: string): string[] | undefined {
+export function approvalNotes(answer: string, commit: string): string[] | undefined {
+  // The object alone in a code block says nothing more than the object alone.
+  const raw = answer.trim().replace(/^```(?:json)?\n([^`]*)\n```$/, '$1')
   try {
     const { notes } = JSON.parse(raw)
     const wanted = JSON.stringify({ verdict: 'pass', commit, notes })

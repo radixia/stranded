@@ -1311,7 +1311,7 @@ export class Engine {
         ].filter(Boolean).join('\n'),
         features.map((f) => f.id), lane,
       )
-      const notes = approvalNotes(answer.trim(), commit)
+      const notes = approvalNotes(answer, commit)
       if (notes) {
         this.emit({ type: 'review.noted', commit, features: features.map((f) => f.id), notes: notes.map((note) => excerpt(note, 1000)) })
         return ''
