@@ -1,6 +1,6 @@
 # Plan the setup
 
-Use this page to decide where Stranded fits in your delivery process, set it up for a project and know its limits. Read the [architecture overview](../architecture/OVERVIEW.md) first.
+Use this page to decide where Stranded fits in your delivery process, set it up for a project and know its limits. Read the [architecture overview](../architecture/OVERVIEW.md) first, and check the [decision status](../architecture/DECISIONS.md) before you rely on something a record describes.
 
 ## Check the fit
 

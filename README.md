@@ -29,7 +29,7 @@ npm --prefix .harness ci --ignore-scripts
 - [Plan the setup](docs/guides/PLAN_THE_SETUP.md): requirements, topologies, setup and limits.
 - [Build features](docs/guides/BUILD_FEATURES.md): first hour, everyday commands and what to do when a run stops.
 
-The [architecture overview](docs/architecture/OVERVIEW.md) explains how Stranded works and why it is built this way.
+The [architecture overview](docs/architecture/OVERVIEW.md) explains how Stranded works and why it is built this way. The [decision status](docs/architecture/DECISIONS.md) shows which architecture decisions are open, built or superseded.
 
 | Goal | Start here |
 | --- | --- |
@@ -104,7 +104,7 @@ stranded/
     ├── tutorials/                Step-by-step tutorials
     ├── examples/                 An example roadmap file
     ├── assets/                   Project icon
-    └── architecture/             Overview with the rationale, and the technical design
+    └── architecture/             Overview, status of the decisions and technical design
 ```
 
 ## Running against a project

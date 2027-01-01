@@ -66,14 +66,16 @@ Each row links the record with the alternatives and the consequences.
 | Approval covers an exact text | What was approved is what gets built. Piped or closed input approves nothing | No unattended builds |
 | A review names one commit | A commit combined again after `main` moved is checked and reviewed again | More checks and review calls |
 | Files that judge a change are protected | Otherwise the easiest way to pass a test is to edit it | Changes to gates and CI are made by hand |
-| [Acceptance checks stay outside developer worktrees](../../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) | A developer can fit code to any check it can read | Developers get less detail on a failure |
+| [Acceptance checks stay outside developer worktrees](../../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) | A developer can fit code to any check it can read. Roadmap runs only, so far | Developers get less detail on a failure |
 | [The CLI is built from this repository's harness](../../.project/adrs/ADR-0002-build-the-cli-from-the-repository-harness.md) (proposed) | One runtime, used on itself. Your project owns its copy | Upgrades are compared and merged by hand |
 | [A local event journal and one landing queue](../../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md) | The Strands graph is fixed when it is created, while a roadmap splits batches and sends work back. Replaying events also makes a run resumable | Losing the machine loses the run. One queue limits throughput |
 | [Cloud steps sit behind the runner interface](../../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) | AgentCore can be replaced without changing the coordinator. A worker returns a patch and cannot move a branch | Source code leaves your machine for those steps |
 | [Several candidates can be checked at once](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md) | Shorter queue when checks mostly wait | Discarded checks. Off by default |
 | [Installed packages are shared between checkouts](../../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md) | A full install for every checkout fills the disk | Extra mount step in the sandbox |
 
-Three more records shape planning. [ADR-0003](../../.project/adrs/ADR-0003-run-each-hat-as-an-isolated-subagent.md) isolates independent reviews of an idea. [ADR-0004](../../.project/adrs/ADR-0004-choose-the-planning-workflow-foundation.md) chooses the OpenSpec format and [ADR-0005](../../.project/adrs/ADR-0005-choose-the-api-contract-format.md) chooses OpenAPI. An accepted record is a decision, not a statement that everything in it is built: the [implementation plan](../IMPLEMENTATION_PLAN.md) and the PRDs track that.
+Three more records shape planning. [ADR-0003](../../.project/adrs/ADR-0003-run-each-hat-as-an-isolated-subagent.md) isolates independent reviews of an idea. [ADR-0004](../../.project/adrs/ADR-0004-choose-the-planning-workflow-foundation.md) chooses the OpenSpec format and [ADR-0005](../../.project/adrs/ADR-0005-choose-the-api-contract-format.md) chooses OpenAPI. Neither of the last two is built yet.
+
+An accepted record is not always built. The [decision status](DECISIONS.md) lists which decisions are open, built, partly built or superseded.
 
 ### How Strands is used
 
@@ -100,4 +102,5 @@ Three more records shape planning. [ADR-0003](../../.project/adrs/ADR-0003-run-e
 ## Read next
 
 - [Evaluate Stranded](../guides/EVALUATE.md), [plan the setup](../guides/PLAN_THE_SETUP.md) and [build features](../guides/BUILD_FEATURES.md)
+- [Status of the decisions](DECISIONS.md)
 - [Technical design](TECHNICAL_DESIGN.md) and all [decision records](../../.project/adrs/)

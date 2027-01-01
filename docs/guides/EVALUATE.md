@@ -57,4 +57,4 @@ Agree beforehand on what ends the pilot. For example: review takes longer than b
 - What is the monthly limit, and who gets the alarm?
 - Which repositories are excluded?
 
-Next: [plan the setup](PLAN_THE_SETUP.md). The reasons behind the design are in the [architecture overview](../architecture/OVERVIEW.md).
+Next: [plan the setup](PLAN_THE_SETUP.md). The reasons behind the design are in the [architecture overview](../architecture/OVERVIEW.md), and the [decision status](../architecture/DECISIONS.md) shows what is built and what is only decided.
