@@ -38,4 +38,4 @@ npm pack --pack-destination dist
 tar -tzf dist/stranded-*.tgz
 ```
 
-Expect the CLI, package metadata and README. Use an empty target to test initialization. Never add private settings, transcripts or installed dependencies to the payload. CI on `main` stores an archive and checksum for seven days. The project remains private and there is no automated publication step.
+Expect the CLI, package metadata, README and license. Use an empty target to test initialization. Never add private settings, transcripts or installed dependencies to the payload. CI on `main` stores an archive and checksum for seven days. The project remains private and there is no automated publication step.

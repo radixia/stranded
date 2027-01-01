@@ -2,6 +2,7 @@
   "name": "stranded",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Create and run a human-approved development harness in a Git repository.",
   "bin": {
     "stranded": "dist/stranded.mjs"
