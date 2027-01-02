@@ -6,7 +6,7 @@ Run the commands from your project root. `stranded` is the [installed CLI](../GE
 
 ## Choose a profile
 
-`stranded run` has four roles: architect, backend, UI and verifier. A profile in `.harness/harness.yaml` assigns a tool and a model to each. The [quickstart table](../../QUICKSTART.md#profiles) lists the three starter profiles. This is what each one needs.
+`stranded run` has four roles: architect, backend, UI and verifier. The verifier is also called QA, and its options start with `--qa-`. A profile in `.harness/harness.yaml` assigns a tool and a model to each. The [quickstart table](../../QUICKSTART.md#profiles) lists the three starter profiles. This is what each one needs.
 
 | Profile | Executables on your `PATH` | Credentials |
 | --- | --- | --- |
@@ -43,6 +43,8 @@ For CLI roles, the controller gives each process a temporary home. It copies `.c
 ## Interactive and headless roles
 
 A `headless` role runs without interaction and returns its output to the controller. A `herdr` role opens in a [Herdr](../../QUICKSTART.md#run-a-feature) pane where you can work with it. The starter's `hybrid_default` runs the architect in Herdr.
+
+Herdr is a separate terminal program, and Stranded does not install it. The runner calls the `herdr` command. Use version 0.9.5, the one the quickstart names. Whether the runner works with Herdr Core, which is controlled with `hc`, has not been tried (`ISSUE-0008`).
 
 To use Herdr, start it in a second terminal before the run.
 

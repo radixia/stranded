@@ -1,6 +1,8 @@
 # Stranded quickstart
 
-Build Stranded from its own harness, then use `stranded init` in another project. You can also [use an external repository](#using-an-external-repository) without installing a copy there. The original [HARNESS.md](HARNESS.md) is preserved in Italian for historical reference.
+This page is the reference for the commands and settings. For a first run, follow [Getting started](docs/GETTING_STARTED.md) instead.
+
+To work from a checkout, build Stranded from its own harness, then use `stranded init` in another project. You can also [use an external repository](#using-an-external-repository) without installing a copy there. The original [HARNESS.md](HARNESS.md) is preserved in Italian for historical reference.
 
 ## Setup
 
