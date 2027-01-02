@@ -204,6 +204,36 @@ Each run has one file, `.harness/.runs/<run>/journal.jsonl`, with one JSON event
 
 A feature is `waiting`, `proposed`, `approved`, `queued`, `landed`, `failed` or `rejected`. The report shows a feature as `blocked` when something it depends on failed or was rejected.
 
+```mermaid
+stateDiagram-v2
+    [*] --> waiting
+    waiting --> proposed: spec.proposed
+    proposed --> approved: spec.decided, yes
+    proposed --> rejected: spec.decided, no
+    approved --> approved: work.failed, try again
+    approved --> queued: feature.queued
+    queued --> landed: landing.landed
+    queued --> approved: landing.returned
+    approved --> failed: feature.failed
+    queued --> failed: feature.failed
+    failed --> approved: feature.retried
+    rejected --> proposed: feature.retried
+    landed --> [*]
+```
+
+A feature can also fail before approval. A retry then goes back to `waiting`, or to `proposed` if its specification was already written. A retry happens only when you pass `--retry` to `stranded roadmap resume`.
+
+These are the main events. [state.ts](../../.harness/src/roadmap/state.ts) defines them all. The journal is an internal format, and nothing publishes its events to other systems.
+
+| Group | Events | What they tell you |
+| --- | --- | --- |
+| Run | `run.started`, `run.resumed`, `run.finished` | Which commit and records a run used, and how it ended |
+| Approval | `spec.proposed`, `spec.asked`, `spec.decided` | Which exact text was approved, and how long the run waited for a person |
+| Agent work | `step.started`, `step.finished`, `work.recorded`, `work.failed` | What each call cost, and which commit it produced |
+| Tests | `tests.written`, `tests.sealed`, `evaluation.decided` | Which tests other agents wrote, and whether an evaluated product is good enough |
+| Landing | `feature.queued`, `landing.checked`, `landing.prepared`, `landing.landed`, `landing.returned`, `landing.split` | Why a commit landed or did not |
+| Failure and retry | `feature.failed`, `feature.retried` | Why a feature stopped, and when you asked to try it again |
+
 On resume, the controller removes its leftover worktrees and compares the journal with Git. If the branch holds a landing that was prepared but not recorded, it adds the missing event. If someone else moved the branch, it stops. Settings are read again.
 
 ### Building a feature
