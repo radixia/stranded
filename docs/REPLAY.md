@@ -54,7 +54,7 @@ npm --prefix .harness run replay -- prepare --repo ../product --from 2026-01-01 
 - **Large features.** The report lists changes of more than 1,000 lines. These are often the merge of a long-lived branch. Split them by hand, or leave them out with `omit`.
 - **Builders' folder.** The files of the start commit in a new repository with one commit, plus `docs/replay/roadmap.yaml` and the specifications. It holds no later objects, dates, remote or commit hashes.
 
-The specifications are **drafts**. They hold the original message, without links and references, the public names and the files a change adds or moves. Lines that quote a hidden test are left out. A person completes each draft without copying from the tests, removes the draft line and commits. `replay -- check ../builders` lists the remaining drafts. A person still approves every specification when the roadmap starts.
+The specifications are drafts. They hold the original message, without links and references, the public names and the files a change adds or moves. Lines that quote a hidden test are left out. A person completes each draft without copying from the tests, removes the draft line and commits. `replay -- check ../builders` lists the remaining drafts. A person still approves every specification when the roadmap starts.
 
 The builders' folder has no PRD or ADRs, so the builders start the run with `--skip-planning`. The report of the run says so.
 
@@ -75,7 +75,7 @@ npm --prefix .harness run replay -- score --sealed product.sealed --key owner.ke
 
 The output is JSON with totals: hidden and regression tests passed, test files without a report, test files with signs of tampering, and how often this sealed file has been scored. It never names a test. If scoring fails, the reason goes only to the file given with `--log`, which can quote hidden tests.
 
-First check the ruler: the end commit must score 100%, and the start commit 0% of the hidden and 100% of the regression tests.
+First check the scoring itself: the end commit must score 100%, and the start commit 0% of the hidden and 100% of the regression tests.
 
 ## What protects the score, and what does not
 

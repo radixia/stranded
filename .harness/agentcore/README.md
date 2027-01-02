@@ -36,11 +36,9 @@ Code in a session can use the runtime's IAM role. `execution-policy.json` lets i
 
 ## Deploy
 
-The shorter way is the CloudFormation template next to this file, `account.yaml`. It creates the role, the repository, the runtime, the controller policy and a budget alarm. Follow [Set up the AWS account](https://github.com/radixia/stranded/blob/main/docs/AWS_ACCOUNT.md). It has been checked offline only, never deployed. Use it or the manual steps below, not both in one account: the names are the same.
+The shorter way is the CloudFormation template next to this file, `account.yaml`. It creates the role, the repository, the runtime, the controller policy and a budget alarm. Follow [Set up the AWS account](https://github.com/radixia/stranded/blob/main/docs/AWS_ACCOUNT.md). The template has been checked offline only, never deployed. Use it or the manual steps below, not both in one account: the names are the same.
 
-To create the resources by hand:
-
-You need the AWS CLI and Docker with buildx. Building on an x86 machine also needs ARM64 emulation. Run these from the project root:
+To create the resources by hand, you need the AWS CLI and Docker with buildx. Building on an x86 machine also needs ARM64 emulation. Run these from the project root:
 
 ```sh
 export AWS_REGION=eu-west-1

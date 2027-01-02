@@ -277,6 +277,8 @@ A version is the hash of the Git tree, the evaluation with its hidden scenarios,
 
 Known limits. The product can reach the network, so nothing but the owner's `run` command keeps it from real tools. The size of a request is estimated at three bytes for each token, so requests with unusual text can cross `maxCost`. The share of the allowed error starts again after each landing, so the confidence holds for each landing and not for the whole roadmap. On macOS the sandbox does not hide the environment of other processes of the same user, and the controller holds the keys there. No real model has been evaluated yet.
 
+### Planning
+
 [plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
 
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
