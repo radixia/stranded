@@ -2,7 +2,7 @@
 
 Stranded builds a CLI from its own development harness. The CLI installs that harness into other Git repositories. The person running the workflow approves the specification. The controller prepares checkouts, runs checks and manages Git. Agents propose the specification, change the product or review the result according to their role.
 
-This document describes the current implementation. Sections marked **Proposed** describe work in the [implementation plan](../IMPLEMENTATION_PLAN.md). See the [quickstart](../../QUICKSTART.md) for installation and usage.
+For a shorter introduction and the reasons behind the design, read the [overview](OVERVIEW.md). This document describes the current implementation. Sections marked **Proposed** describe work in the [implementation plan](../IMPLEMENTATION_PLAN.md). See the [quickstart](../../QUICKSTART.md) for installation and usage.
 
 ## 1. Scope and layout
 
@@ -101,14 +101,14 @@ The bundled [harness.yaml](../../.harness/harness.yaml) is for developing Strand
 | `agentcore` | Optional. `runtimeArn`, `region`, and optionally `qualifier` or a local `endpoint`. Required by the `agentcore` runner. |
 | `roadmap` | Optional limits, routes, checks and protected files for roadmap runs. The [quickstart](../../QUICKSTART.md#settings) lists every field. |
 
-The `--profile` flag overrides the active profile. A role-specific setting such as `--ui-runner` overrides `--runner`. Changing a CLI can also select a runner if none was explicitly chosen. The role prefixes are `arch`, `backend`, `ui` and `qa`.
+The `--profile` flag overrides the active profile. A role-specific setting such as `--ui-runner` overrides `--runner`. Changing a CLI can also select a runner if none was explicitly chosen. The role prefixes are `arch`, `backend`, `ui` and `qa`. `qa` is the `verifier` role, which this document calls QA.
 
 | Mode | Input and output | Live checks still needed |
 | --- | --- | --- |
 | Headless | Claude and Antigravity receive the prompt with `-p`. Codex uses `exec`. The controller captures stdout. Claude answers in JSON, which adds tokens and cost. Codex runs with `--json`, and its events add tokens but no cost. | Login from a temporary home and separation of final answers from diagnostic messages. |
-| Herdr | The [launcher](../../.harness/start-herdr.sh) opens the session. The controller creates a workspace, uses the returned pane and waits for CLI exit. The architect and QA save their response to the designated temporary file. | Leaving plan mode, early closure and custom session selection. |
+| Herdr | Needs [Herdr TUI](https://herdr.dev/tui/), which provides the `herdr` command. The [launcher](../../.harness/start-herdr.sh) opens the session. The controller creates a workspace, uses the returned pane and waits for CLI exit. The architect and QA save their response to the designated temporary file. | Leaving plan mode, early closure and custom session selection. |
 | Strands | The agent calls `workspace_file` and can use an explicitly configured executable. The controller expects an `endTurn` stop reason. | Provider calls, tool use, timeouts and turn limits. |
-| Pi | `cli: pi` with `headless` or `herdr`, and provider `anthropic`, `openai` or `ollama`. The controller reads the JSON events, which carry tokens and cost. Pi loads no extensions or settings from the checkout. In a review it has no edit tools, and the sandbox is read-only. | Checked with Pi 1.12.0 against a stand-in server, without a model. `maxCost` is refused, because Pi has no option that stops at an amount. |
+| Pi | [Pi](https://pi.dev/) is a minimal coding agent for the terminal. `cli: pi` with `headless` or `herdr`, and provider `anthropic`, `openai` or `ollama`. The controller reads the JSON events, which carry tokens and cost. Pi loads no extensions or settings from the checkout. In a review it has no edit tools, and the sandbox is read-only. | Checked with Pi 1.12.0 against a stand-in server, without a model. `maxCost` is refused, because Pi has no option that stops at an amount. |
 | Ollama | `provider: ollama` with `runner: strands` or `cli: pi`. The address is `ollama.url` in the settings, by default `http://127.0.0.1:11434`. It costs nothing in the budget. | Checked against a stand-in server only. Give the model a context window that holds a whole step: Ollama cuts longer prompts. |
 | AgentCore | The controller submits the step to a worker in AWS and polls for the answer and a patch. It needs provider `bedrock`. | Everything on real AWS: deployment, permissions, start time, quotas and cost. |
 
@@ -204,6 +204,36 @@ Each run has one file, `.harness/.runs/<run>/journal.jsonl`, with one JSON event
 
 A feature is `waiting`, `proposed`, `approved`, `queued`, `landed`, `failed` or `rejected`. The report shows a feature as `blocked` when something it depends on failed or was rejected.
 
+```mermaid
+stateDiagram-v2
+    [*] --> waiting
+    waiting --> proposed: spec.proposed
+    proposed --> approved: spec.decided, yes
+    proposed --> rejected: spec.decided, no
+    approved --> approved: work.failed, try again
+    approved --> queued: feature.queued
+    queued --> landed: landing.landed
+    queued --> approved: landing.returned
+    approved --> failed: feature.failed
+    queued --> failed: feature.failed
+    failed --> approved: feature.retried
+    rejected --> proposed: feature.retried
+    landed --> [*]
+```
+
+A feature can also fail before approval. A retry then goes back to `waiting`, or to `proposed` if its specification was already written. A retry happens only when you pass `--retry` to `stranded roadmap resume`.
+
+These are the main events. [state.ts](../../.harness/src/roadmap/state.ts) defines them all. The journal is an internal format, and nothing publishes its events to other systems.
+
+| Group | Events | What they tell you |
+| --- | --- | --- |
+| Run | `run.started`, `run.resumed`, `run.finished` | Which commit and records a run used, and how it ended |
+| Approval | `spec.proposed`, `spec.asked`, `spec.decided` | Which exact text was approved, and how long the run waited for a person |
+| Agent work | `step.started`, `step.finished`, `work.recorded`, `work.failed` | What each call cost, and which commit it produced |
+| Tests | `tests.written`, `tests.sealed`, `evaluation.decided` | Which tests other agents wrote, and whether an evaluated product is good enough |
+| Landing | `feature.queued`, `landing.checked`, `landing.prepared`, `landing.landed`, `landing.returned`, `landing.split` | Why a commit landed or did not |
+| Failure and retry | `feature.failed`, `feature.retried` | Why a feature stopped, and when you asked to try it again |
+
 On resume, the controller removes its leftover worktrees and compares the journal with Git. If the branch holds a landing that was prepared but not recorded, it adds the missing event. If someone else moved the branch, it stops. Settings are read again.
 
 ### Building a feature
@@ -277,6 +307,8 @@ A version is the hash of the Git tree, the evaluation with its hidden scenarios,
 
 Known limits. The product can reach the network, so nothing but the owner's `run` command keeps it from real tools. The size of a request is estimated at three bytes for each token, so requests with unusual text can cross `maxCost`. The share of the allowed error starts again after each landing, so the confidence holds for each landing and not for the whole roadmap. On macOS the sandbox does not hide the environment of other processes of the same user, and the controller holds the keys there. No real model has been evaluated yet.
 
+### Planning
+
 [plan.ts](../../.harness/src/plan/plan.ts) runs the planning session. Its state is one JSON file in `.harness/.runs/plan-<id>/`, replaced after each answer and each agent call. The records themselves are files in the project, so edits by hand count. The controller, not an agent, decides whether an ADR is within the guardrails, from the answers of its author, a reviewer and a comparison with the other decisions. An accepted ADR holds the hash of each rule it rests on, and `.project/guardrails.json` the hashes the owner approved. A build compares them.
 
 [planning.ts](../../.harness/src/planning.ts) finds the approved PRDs and ADRs in the starting commit before any agent starts. Their paths are in the first event of the journal.
@@ -301,7 +333,7 @@ The cost of a call is the one its runner reports, then tokens times `price`, the
 
 ## 10. Steps on AgentCore
 
-The `agentcore` runner sends one step to the same native agent, running in a Bedrock AgentCore session. The controller, Git and every check stay local. The [AgentCore guide](../../.harness/agentcore/README.md) covers settings, deployment and permissions, and [ADR-0007](../../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) the choice, which is still proposed.
+The `agentcore` runner sends one step to the same native agent, running in a Bedrock AgentCore session. The controller, Git and every check stay local. The [AgentCore guide](../../.harness/agentcore/README.md) covers settings, deployment and permissions, and [ADR-0007](../../.project/adrs/ADR-0007-run-cloud-steps-on-bedrock-agentcore-behind-the-runner-interface.md) the choice.
 
 - **Submit and poll.** The controller sends the step with a job ID, then asks for its state until it is done. No request stays open for the length of the step, so the 15-minute limit on one AgentCore request does not apply. Sending the same job again does not start it twice.
 - **One session per step.** The controller stops the session when the step ends. A worker that hears nothing for 3 minutes cancels its job.

@@ -1,0 +1,112 @@
+/* Radixia's tokens, mapped to VitePress. No colour is written here. */
+:root, .dark {
+  --vp-font-family-base: var(--font-sans);
+  --vp-font-family-mono: var(--font-mono);
+  --vp-c-bg: var(--paper);
+  --vp-c-bg-alt: var(--paper-2);
+  --vp-c-bg-elv: var(--card);
+  --vp-c-bg-soft: var(--paper-2);
+  --vp-c-text-1: var(--ink);
+  --vp-c-text-2: var(--ink-2);
+  --vp-c-text-3: var(--ink-3);
+  --vp-c-divider: var(--line);
+  --vp-c-gutter: var(--line);
+  --vp-c-border: var(--line);
+  --vp-c-brand-1: var(--accent-deep);
+  --vp-c-brand-2: var(--link-hover);
+  --vp-c-brand-3: var(--accent-btn);
+  --vp-button-brand-bg: var(--accent-btn);
+  --vp-button-brand-hover-bg: var(--accent-btn-hover);
+  --vp-button-brand-active-bg: var(--accent-btn-hover);
+  --vp-home-hero-name-color: var(--ink);
+  --vp-code-color: var(--ink);
+  --vp-local-search-highlight-text: var(--paper);
+}
+:root:not(.dark) { --vp-code-block-bg: var(--card); }
+
+/* Home */
+.VPHome .VPHero .heading .text {
+  margin-top: 8px;
+  font-size: clamp(22px, 2.4vw, 32px);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.VPHome .VPHero .tagline { font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55; font-weight: 400; }
+.VPHero .image-container .image-src { max-width: 180px; }
+.VPHero .VPButton.medium { border-radius: var(--radius-btn); line-height: 42px; }
+.VPHero .VPButton[href^="https://github.com"] {
+  background: transparent;
+  padding-inline: 8px;
+  color: var(--accent-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.VPHome .VPFeature .details { font-size: 15px; }
+.VPFeature .link-text-value { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 959px) {
+  .VPHome .VPHero { padding-block: calc(var(--vp-nav-height) + 32px) 36px; }
+  .VPHero .image { margin: 0 0 20px; }
+  .VPHero .image-container, .VPHero .image-container .image-src { width: 80px; height: 80px; }
+  .VPHero .action .VPButton { padding-inline: 12px; }
+}
+
+/* Navigation */
+:root :where(a, button, input, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 2px;
+}
+.VPNavBar :focus-visible, .VPNavScreenMenu :focus-visible,
+.vp-doc pre:focus-visible { outline-offset: -3px; }
+.VPSidebarItem.level-0:not(.collapsed) { padding-bottom: 12px; }
+.VPSidebarItem.level-1.is-active > .item > .indicator { background: var(--accent-deep); }
+.VPSidebarItem.is-active .indicator, .VPSidebarItem.is-active .link .text { transition: none; }
+.VPSidebarItem.is-active .link .text, .VPDocOutlineItem .outline-link.active { font-weight: 600; }
+.VPDocOutlineItem .outline-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 22px;
+  padding-block: 5px;
+}
+.VPDocOutlineItem.nested { padding-right: 0; }
+.VPLocalNav .menu, .VPLocalNav .VPLocalNavOutlineDropdown button { font-size: 14px; }
+@media (min-width: 768px) and (max-width: 1099px) {
+  .VPNavBar .DocSearch-Button-Keys { display: none; }
+  .VPNavBar .DocSearch-Button-Placeholder { padding-right: 0; }
+  .VPNavBarMenu .VPNavBarMenuLink, .VPNavBarMenu .VPFlyout .button { padding-inline: 7px; }
+}
+@media (min-width: 768px) and (max-width: 819px) {
+  .VPNavBar .DocSearch-Button-Placeholder { display: none; }
+  .VPNavBar .DocSearch-Search-Icon { margin-right: 0; }
+}
+
+/* Articles */
+.VPDoc .content-container { max-width: var(--w-prose); }
+.vp-doc h1, .vp-doc h2, .vp-doc h3 { text-wrap: balance; }
+.vp-doc h2 { margin-top: 36px; }
+.vp-doc th, .vp-doc td { vertical-align: top; padding: 8px 12px; line-height: 1.5; }
+.vp-doc th { color: var(--ink); border-bottom: 2px solid var(--line); }
+.vp-doc th:first-child { min-width: 6rem; }
+.vp-doc tr:has(> th:nth-child(3)) th:not(:first-child) { min-width: 7rem; }
+.vp-doc :not(pre) > code { overflow-wrap: anywhere; padding: 2px 4px; }
+.vp-doc .keep-together { white-space: nowrap; }
+@media (max-width: 639px) {
+  .vp-doc th, .vp-doc td { padding: 7px 8px; }
+  .vp-doc h2 { font-size: 22px; }
+}
+
+/* Keep the copy control visible and clear of the command, including on touch screens. */
+.vp-doc div[class*="language-"] { border-block: 1px solid var(--line); }
+.vp-doc [class*="language-"] > button.copy { opacity: 1; top: 4px; right: 4px; }
+.vp-doc [class*="language-"] > span.lang { left: 20px; right: auto; top: 10px; }
+.vp-doc [class*="language-"] pre { padding: 46px 0 16px; }
+.vp-doc [class*="language-"] code { padding-inline: 20px; }
+.vp-doc .language-sh pre code { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Ligatures join characters such as -< in commands. */
+:root code, :root pre, :root kbd { font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
+
+.diagram { margin: 24px 0; }
+.diagram button { padding: 8px 0; color: var(--accent-deep); text-decoration: underline; }
+.diagram-view, .diagram pre { overflow-x: auto; }
+.diagram svg { display: block; margin: auto; }
+.diagram-view.enlarged svg { min-width: var(--diagram-width); }

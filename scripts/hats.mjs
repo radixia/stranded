@@ -173,11 +173,13 @@ async function main() {
   const names = Object.keys(hats)
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hats-')))
   try {
-    const archive = execFileSync('git', ['archive', 'HEAD'], { cwd: root, maxBuffer: 256 * 1024 * 1024 })
+    // From a file: tar can stop reading a pipe before the padding at the end, and then writing to it fails.
+    const archive = join(base, 'project.tar')
+    execFileSync('git', ['archive', '--output', archive, 'HEAD'], { cwd: root })
     const checkouts = Object.fromEntries(names.map((hat) => {
       const cwd = join(base, hat)
       mkdirSync(cwd)
-      execFileSync('tar', ['-xf', '-', '-C', cwd], { input: archive })
+      execFileSync('tar', ['-xf', archive, '-C', cwd])
       for (const path of values.withhold) {
         const target = resolve(cwd, path)
         if (!target.startsWith(cwd + '/')) throw Error('Withhold paths must be inside the repository')
@@ -185,6 +187,7 @@ async function main() {
       }
       return [hat, cwd]
     }))
+    rmSync(archive) // It still holds the withheld files.
     await Promise.all(names.map((hat) => verify(checkouts[hat], promptFor(hat, brief))))
     console.log('Isolation verified for ' + names.length + ' hats: brief only, no extra context, withheld file unreadable.')
     if (values.check) return

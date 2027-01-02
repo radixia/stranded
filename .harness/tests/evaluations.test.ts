@@ -399,7 +399,10 @@ test('faults of the service do not count, and a service that is down pauses the 
   await assistant(s)
   let failed = false
   // Everything is down for a moment, in the middle.
-  reply = (_, n) => (n % 3 === 0 || (n > 60 && n < 130) ? (failed = true, { status: 529 }) : {})
+  // The relay's own small request fails too. If it worked because the service had just come back, the product would be
+  // to blame, and whether it does depends on timing. The relay's test above covers that rule.
+  const own = (body: Json) => body.messages[0].content === 'Say yes.'
+  reply = (body, n) => (own(body) || n % 3 === 0 || (n > 60 && n < 130) ? (failed = true, { status: 529 }) : {})
   const good = await (await go(s, ['tone'])).run()
   assert.equal(good.landed, 1)
   assert.ok(failed)

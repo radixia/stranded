@@ -33,6 +33,6 @@ If your coding agents commit under a bot account, their work is left out and the
 
 The report gives the median and 90th percentile of changed lines, added plus removed, for both windows. Every text file counts, including lock files and generated code. A warning appears when the median falls by a third or more, because splitting work into smaller pieces raises the count without delivering more.
 
-The command refuses windows that overlap, end in the future or start before a shallow clone's history. Run `git fetch` first: it can only warn that the local branch may be out of date.
+The command refuses windows that overlap, end in the future or start before a shallow clone's history. Run `git fetch` first: the command itself can only warn that the local branch may be out of date.
 
 Comparing four weeks with four other weeks is an observation. It does not show that Stranded caused a difference.

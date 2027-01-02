@@ -2,7 +2,7 @@
 
 Stranded is open source under the [Apache License 2.0](LICENSE), and contributions come under the same license. The repository is public, including closed pull requests: never push credentials, client data or code that you may not share.
 
-Start with the [quickstart](QUICKSTART.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md). Stranded builds its CLI from the same controller used for development. A change to `.harness/src/` can affect both this repository and every newly generated project.
+Start with the [architecture overview](docs/architecture/OVERVIEW.md), the [quickstart](QUICKSTART.md) and the [implementation plan](docs/IMPLEMENTATION_PLAN.md). Stranded builds its CLI from the same controller used for development. A change to `.harness/src/` can affect both this repository and every newly generated project.
 
 ## Choose a change
 
@@ -29,6 +29,8 @@ git diff --check
 ```
 
 On Ubuntu, a `bwrap: setting up uid map: Permission denied` error can mean the host restricts user namespaces. Consult the [Ubuntu AppArmor guidance](https://documentation.ubuntu.com/release-notes/24.04/) and use a host where Bubblewrap is allowed. The disposable CI runner checks Bubblewrap first and loads a profile specific to `/usr/bin/bwrap` only if necessary. Keep the write sandbox enabled.
+
+The full suite starts thousands of processes. [AGENTS.md](AGENTS.md) has notes on running it on a busy machine, and the working rules of this repository.
 
 The smoke test needs registry access and creates disposable Git repositories. It uses simulated agents and test approval. Keep real credentials and paid calls out of CI. Review the [security policy](SECURITY.md) before sharing logs.
 

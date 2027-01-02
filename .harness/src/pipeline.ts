@@ -44,7 +44,10 @@ const approve = async (proposal: string) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
     console.log(proposal.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''))
-    return (await rl.question('Approve this specification? [y/N] ')).trim().toLowerCase() === 'y'
+    // A question never settles once its input has closed. Without this, the process would just end, with status 0.
+    const closed = new Promise<string>((done) => rl.once('close', () => done('')))
+    const answer = await Promise.race([rl.question('Approve this specification? [y/N] '), closed])
+    return answer.trim().toLowerCase() === 'y'
   } finally {
     rl.close()
   }

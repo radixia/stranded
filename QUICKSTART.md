@@ -1,6 +1,8 @@
 # Stranded quickstart
 
-Build Stranded from its own harness, then use `stranded init` in another project. You can also [use an external repository](#using-an-external-repository) without installing a copy there. The original [HARNESS.md](HARNESS.md) is preserved in Italian for historical reference.
+This page is the reference for the commands and settings. For a first run, follow [Getting started](docs/GETTING_STARTED.md) instead.
+
+To work from a checkout, build Stranded from its own harness, then use `stranded init` in another project. You can also [use an external repository](#using-an-external-repository) without installing a copy there. The original [HARNESS.md](HARNESS.md) is preserved in Italian for historical reference.
 
 ## Setup
 
@@ -50,7 +52,7 @@ The checked-in harness can start before a CLI build exists. From a clean, commit
 npm run harness -- --profile pure_strands --prd PRD-0002 "Add a read-only command that lists the files init would install. Cover help and error handling."
 ```
 
-Review the proposal before approving. Assign Markdown template changes to the backend role and command-line behavior to the UI role. The merge judge refuses agent changes to the rest of `.harness/`, so make runtime changes by hand. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
+Review the proposal before approving. Assign Markdown template changes to the backend role and command-line behavior to the UI role. The [merge judge](#judge-a-change) refuses agent changes to the rest of `.harness/`, so make runtime changes by hand. Each developer worktree builds the CLI and tests initialization. QA rebuilds and packs the combined revision. Review the resulting local branch, then build from that revision to obtain the executable. Worktree build outputs are temporary.
 
 For a credential-free rehearsal, run `npm run test:smoke`. It uses disposable repositories, simulated role executables and test approval. It needs npm registry access. The smoke test runs separately from the worktree checks to avoid recursive runs.
 
@@ -107,7 +109,7 @@ It can also start from what you have: `--brief FILE`, `--prd PRD-0001`, `--adr A
 
 At each question, `y` approves, Enter or `/stop` leaves, and any other text is a change request. During the first questions, Enter accepts the recommendation. `stranded plan resume` goes on from the last answer. At the end, commit `.project` and run the roadmap. The commands need a terminal, a spending limit in `budgetUsd` and a `cost` for each route.
 
-**Guardrails** are a document, by default `.project/guardrails.md`, or a skill: a folder with a `SKILL.md`, passed as `--guardrails .claude/skills/design`. Each rule has a heading:
+Guardrails are a document, by default `.project/guardrails.md`, or a skill: a folder with a `SKILL.md`, passed as `--guardrails .claude/skills/design`. Each rule has a heading:
 
 ```markdown
 ### G-001 (required) — Services talk through events
@@ -119,9 +121,9 @@ After changing a rule, run `stranded plan guardrails`. ADRs that rest on it beco
 
 ## Run a feature
 
-For interactive roles, start Herdr 0.9.5 in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
+For interactive roles, install the terminal version of [Herdr](https://herdr.dev/), [Herdr TUI](https://herdr.dev/tui/docs/install/) 0.9.5, which provides the `herdr` command. Start it in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
 
-The controller creates a workspace for each interactive invocation and uses the pane ID Herdr returns. For architecture and QA, save the response to the temporary file shown in the terminal and exit the CLI. You may need to approve leaving plan mode first. Approve the specification in the controller terminal.
+The controller creates a workspace for each interactive invocation and uses the pane ID Herdr returns. For architecture and QA, save the response to the temporary file shown in the terminal and exit the CLI. You may need to approve leaving plan mode first. Approve the specification in the controller terminal. `stranded run` needs a terminal there: with piped or closed input it stops with status 1 before it calls an agent.
 
 Choose one of these examples.
 
@@ -196,7 +198,7 @@ stranded roadmap run roadmap.yaml --merge
 ```
 
 1. The controller runs setup, the landing checks and the feature checks on the starting commit. If they fail, it starts nothing.
-2. It shows each specification and asks for approval, one at a time. Only `y` approves, and only after the specification is shown: anything typed or piped in earlier is dropped. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. Approved features start while you read the next one.
+2. It shows each specification and asks for approval, one at a time. Only `y` approves, and only after the specification is shown: anything typed or piped in earlier is dropped. Any other answer rejects the feature, and features that depend on it are blocked. Closing the input approves nothing and pauses the run. `roadmap run` needs a terminal and starts nothing without one. `roadmap resume` works without one until a specification needs your answer, then pauses. Approved features start while you read the next one.
 3. Each feature is built in its own worktree. A developer step writes it, then the controller runs the checks and asks for a review. After a failure, the developer gets the error and tries again.
 4. Finished features land in batches on `stranded/roadmap-<id>`. Every landing, even of one feature, is merged, checked and reviewed in a fresh checkout. If a batch fails its checks, the controller runs them again on the same commit and tries each feature alone. It returns the features that fail twice and lands the rest.
 5. A feature that conflicts with one that landed goes back to its developer. When several features conflict in the same file, one resolves it at a time and the others wait.
@@ -224,6 +226,8 @@ Three figures help you tune a run:
 - **Time in the landing queue.** If something is waiting to land for most of the run, more agents will not help. Raise `batch`, then `lanes`.
 - **Cost per landed feature.** This is everything spent so far, including failed attempts and discarded reviews, divided by the features that landed. It is unknown when any step has no known cost.
 - **Unreliable checks.** These failed and then passed on the same commit. A passing run is enough to go on to the review, which is told about the failure. Repair these checks: each one costs an extra run and may hide a real fault.
+
+To stop a run and go on with it later:
 
 - **Stop.** Press Ctrl+C once. The controller starts nothing new and keeps every commit it recorded. Your terminal also sends Ctrl+C to agent and check processes, so a step in progress can end early and runs again after `resume`.
 - **Continue.** `resume` also works after a crash or a restart of the machine. It never lands a feature twice. A step that was cut off runs again, and its estimated cost is added to the total. Pass the same `--repo`, `--config` and `--profile` as before. Settings are read again, so you can raise a limit first.
@@ -290,7 +294,7 @@ The costs above are placeholders, not measurements. Replace them with your own e
 | `additive` | none | Files that features only add lines to, as `.gitattributes` patterns. Git keeps the lines of both sides instead of reporting a conflict. The combined commit is still checked. |
 | `protect` | see below | Files that no feature may change, as globs from the repository root. |
 
-**Installed packages.** Two hundred open features do not need two hundred copies of `node_modules`. A roadmap run installs once for each combination of lockfile, manifests, package manager settings, `setup` commands and Node version. On Linux every checkout has a private layer over that installation: a feature can change its packages, no other feature sees it, and only the changes take up space. macOS clones the files, and a Linux machine that does not allow such layers copies them. A feature that adds a dependency gets an installation of its own.
+**Installed packages.** Open features do not each need a copy of `node_modules`. A roadmap run installs once for each combination of lockfile, manifests, package manager settings, `setup` commands and Node version. On Linux every checkout has a private layer over that installation: a feature can change its packages, no other feature sees it, and only the changes take up space. macOS clones the files, and a Linux machine that does not allow such layers copies them. A feature that adds a dependency gets an installation of its own.
 
 The start of a run says which of these is in use. Every checkout still runs `setup` itself if sharing could be wrong:
 
@@ -345,7 +349,7 @@ To use other folders or tools, replace the role's file. Changes by the developer
 
 Developers never see acceptance tests. Until every feature has landed, these are kept in the run's folder, outside the project's repository, and the sandbox hides that folder from every agent and check except their author. They run in a separate checkout on each feature and on each landing. When one fails, the developer gets its title and what was observed, without any line of the test. From the second time that hidden tests fail for a feature, their author checks them against the specification once more. When the whole roadmap has landed, one last commit adds them to the branch. In an incomplete run they stay in `.harness/.runs/<run>/sealed`.
 
-Three limits. The code of a feature runs in the same checkout as the hidden tests that check it, so code written to read and print them in disguise is left to the reviewer to find. On macOS, folder names stay visible, but not what is in them. Another program that you start outside Stranded is not restricted.
+This has three limits. The code of a feature runs in the same checkout as the hidden tests that check it, so code written to read and print them in disguise is left to the reviewer to find. On macOS, folder names stay visible, but not what is in them. Another program that you start outside Stranded is not restricted.
 
 These roles add paid calls: at least three for each feature, and two for each new version of its code. They use the reviewer's route unless you set others.
 
@@ -428,7 +432,7 @@ scenarios:
 
 *Keys.* Put the real key in `.env` as `EVALUATION_ANTHROPIC_API_KEY` or `EVALUATION_OPENAI_API_KEY`. Agents get neither. Use a key of its own with a limit at the provider, because the agents on the command line do get `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. The variable in the product holds a password for a relay on this machine, which only works during that run. The relay adds the real key, which the product never gets. It refuses models that are not listed, tools that run at the provider, and calls that could cross `maxCost`. During evaluations, setup and checks, the sandbox also hides `.env` and the usual login folders. Bedrock is not supported here yet.
 
-*What may land.* Each combined commit is evaluated after its checks and before its review. `expect` looks at the calls that the relay saw (`called`, `never`) and at the output (`matches`, `lacks`, `json`), and never at what the product says it did. Scenarios are drawn at random until it is clear that the share is above the threshold, or that it is not. Unclear at the end means no. Results of the same version add up, also after a restart, and it is never evaluated afresh. Each further version before a landing needs stronger evidence, and more runs of critical scenarios. Trying often helps little for the share. It helps more for critical scenarios: 20 good runs only show that fewer than about 14% go wrong, so raise `criticalRuns` for what matters most. A batch that is refused is tried in halves. A call that fails at the model service is repeated up to three times. If it still fails, and a small request of Stranded's own fails too, the run does not count, and the roadmap pauses if this lasts. If only the product's request fails, that is the product's problem. Whatever is forbidden counts in any case.
+*What may land.* Each combined commit is evaluated after its checks and before its review. `expect` looks at the calls that the relay saw (`called`, `never`) and at the output (`matches`, `lacks`, `json`), and never at what the product says it did. Scenarios are drawn at random until it is clear that the share is above the threshold, or that it is not. Unclear at the end means no. Results of the same version add up, also after a restart, and a version is never evaluated afresh. Each further version before a landing needs stronger evidence, and more runs of critical scenarios. Trying often helps little for the share. It helps more for critical scenarios: 20 good runs only show that fewer than about 14% go wrong, so raise `criticalRuns` for what matters most. A batch that is refused is tried in halves. A call that fails at the model service is repeated up to three times. If it still fails, and a small request of Stranded's own fails too, the run does not count, and the roadmap pauses if this lasts. If only the product's request fails, that is the product's problem. A run that did something forbidden counts in any case.
 
 *Choosing a threshold.* Set it well below the share that your product really reaches, or good versions are refused by chance. Simulated with the defaults: a product that is right 97% of the time passes a threshold of 0.8 almost always, and one of 0.9 about nine times in ten. A drop from 98% to 88% was refused in all cases with 0.9 and in 90% with 0.8.
 
@@ -438,13 +442,17 @@ scenarios:
 
 *Cost and records.* The runs count towards `budgetUsd` of the roadmap. With the defaults, expect about 25 to 50 runs for the first version and 100 to 200 for each landing, plus the critical ones. Every request, answer, tool call and model version is in `.harness/.runs/<run>/evaluations`.
 
-**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude and Pi in headless mode report their cost. Codex in headless mode, Strands and AgentCore report tokens, so they need a `price`. Codex reports none for a failed turn or for agents it starts itself. Antigravity and Herdr sessions report nothing, so only `cost` counts there. A `price` has one figure for input and one for output. If your model costs more for long prompts, enter the higher prices, or the limits count too little. Strands and AgentCore ask Anthropic and Bedrock to cache the conversation, because an agent sends all of it again on every turn. Tokens read from the cache count as a tenth of the input price, and tokens written to it as 1.25 times. OpenAI caches by itself. Its cached tokens count at the full price through Strands, and as a tenth through Codex. After an update, deploy the AgentCore worker again. A call without any of these is shown as unknown cost, not as free. The spending limit needs a `cost` on every route of every role, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. To test your estimate, a route starts with two calls at once and gets four more for each finished call. Where a runner reports no cost, and no tokens that a `price` turns into one, nothing is learned from that: for such a route the limit counts calls times your estimate and nothing more. The report says how much of the cost is only estimated. A call that ends without saying what it cost is counted at its reservation. Without `maxCost`, the limit is not a guarantee. Calls already running can cross it, by the sum of what each costs above its reservation: ten calls that reserved $1 and cost $3 can end $20 above the limit.
+**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude and [Pi](https://pi.dev/) in headless mode report their cost. Codex in headless mode, Strands and AgentCore report tokens, so they need a `price`. Codex reports none for a failed turn or for agents it starts itself. Antigravity and Herdr sessions report nothing, so only `cost` counts there. A call without any of these is shown as unknown cost, not as free. A `price` has one figure for input and one for output. If your model costs more for long prompts, enter the higher prices, or the limits count too little.
+
+Strands and AgentCore ask Anthropic and Bedrock to cache the conversation, because an agent sends all of it again on every turn. Tokens read from the cache count as a tenth of the input price, and tokens written to it as 1.25 times. OpenAI caches by itself. Its cached tokens count at the full price through Strands, and as a tenth through Codex. After an update, deploy the AgentCore worker again.
+
+The spending limit needs a `cost` on every route of every role, so the roles of a profile are not enough: set `routes`. Use `cost: 0` for a route that costs you nothing per call. Each call reserves its `cost`, or the most that any call on that route has cost if that is higher. To test your estimate, a route starts with two calls at once and gets four more for each finished call. Where a runner reports no cost, and no tokens that a `price` turns into one, nothing is learned from that: for such a route the limit counts calls times your estimate and nothing more. The report says how much of the cost is only estimated. A call that ends without saying what it cost is counted at its reservation. Without `maxCost`, the limit is not a guarantee. Calls already running can cross it, by the sum of what each costs above its reservation: ten calls that reserved $1 and cost $3 can end $20 above the limit.
 
 **Cap per call.** Set `maxCost` on a route, in USD, and each call reserves that amount and is stopped when it reaches it. It works with `strands` and `agentcore`, which also need a `price`, and with Claude in headless mode. Other runners cannot stop at an amount, so the settings refuse it there. A stopped developer call counts as a failed attempt. A stopped review is no verdict: a group of features is split and reviewed in smaller parts, and a single feature is set aside with its work kept. Raise the reviewer's `maxCost`, then resume with `--retry` and the feature. Only its checks and reviews run again.
 
 The amount is checked between turns, so a call can exceed `maxCost` by the turn that crosses it: at most the model's context window times the input price, plus its longest answer times the output price. With `maxCost` on every route, a run ends at most that much above `budgetUsd` for each call running at once, so at most as many times as there are agents. With a context of 1,000,000 tokens, answers of up to 128,000 tokens and prices of $3 and $15 per million, that is $4.92 per call, or $39.36 with 8 agents. Most turns are far smaller: one with 10,000 tokens in and 1,000 out costs $0.045. For `strands` and `agentcore` this relies on your `price`, so use the higher one if long prompts cost more. It leaves out answers that break off in `strands` and `agentcore` and are tried again, because providers may bill them without reporting them. Only a limit set with your provider is absolute.
 
-**Protected files.** By default these are the approved specifications, PRDs and ADRs, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`) anything in a `node_modules` folder, the files your setup and checks run (test files excepted), the settings of test runners and compilers, new makefiles, and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
+**Protected files.** By default these are the approved specifications, PRDs and ADRs, `.harness/`, `.github/`, `.gitmodules`, every `.gitattributes` and `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs` and `bunfig.toml`, agent instructions (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `.claude`, `.codex`, `.gemini`), anything in a `node_modules` folder, the files your setup and checks run (test files excepted), the settings of test runners and compilers, new makefiles, and the existing scripts in every `package.json`, with the `pre` and `post` scripts that npm runs around them. A feature that changes one goes back to its developer, and the change it wanted is kept as a patch. The run report names the file. Your own list replaces the default one, so copy the entries you want to keep from [config.ts](.harness/src/config.ts). Add any script that your checks run, such as `scripts/**`. Existing tests are not protected unless you add them.
 
 Herdr opens a session that a person must finish, so it does not suit many steps at once. The bundled `hybrid_default` and `fast` profiles use Herdr for the architect. Name another runner in `routes`.
 
@@ -481,7 +489,7 @@ Start with a few small features, a spending limit and no `--merge`.
 
 ## Using an external repository
 
-Copy the [npm workspaces example](.harness/examples/npm-workspaces.yaml) to a file outside the target project. The example uses the `product` profile and expects an npm lockfile and the following root scripts — `typecheck`, `test:backend`, `build:ui`, `test:ui` and `test:e2e`. For all three profiles, start with the configuration generated by `stranded init`.
+Copy the [npm workspaces example](.harness/examples/npm-workspaces.yaml) to a file outside the target project. The example uses the `product` profile and expects an npm lockfile and the following root scripts: `typecheck`, `test:backend`, `build:ui`, `test:ui` and `test:e2e`. For all three profiles, start with the configuration generated by `stranded init`.
 
 Adapt `mainBranch`, `setup`, `gates.backend.commands`, `gates.ui.commands` and `gates.verifier.commands`. Each command is an argument array such as `[npm, run, build:ui]`. Include the project's end-to-end tests in the QA gate. Use `setup: []` if no dependencies need installation. Make sure Git ignores generated test artifacts.
 
@@ -492,7 +500,7 @@ npm run harness -- --repo /path/to/project --config /path/to/project.yaml --prd 
 
 Combine the prefixes `--arch-`, `--backend-`, `--ui-` and `--qa-` with `runner`, `cli`, `model` or `provider` to override a single role. Select a compatible model when switching providers. The `--runner` and `--profile` flags apply to the whole pipeline.
 
-Native agents use [tools/fs.sh](.harness/tools/fs.sh) to list, read and write files. Use `--custom-harness` to add a trusted executable such as `pi` that accepts noninteractive arguments. Relative tool paths resolve from `.harness/`. The default QA step runs configured checks and a code review. Configure browser tests or a dedicated tool for visual verification.
+Native agents use [tools/fs.sh](.harness/tools/fs.sh) to list, read and write files. Use `--custom-harness` to add a trusted executable such as [`pi`](https://pi.dev/) that accepts noninteractive arguments. Relative tool paths resolve from `.harness/`. The default QA step runs configured checks and a code review. Configure browser tests or a dedicated tool for visual verification.
 
 ## Isolation limits
 

@@ -1,6 +1,6 @@
 # Project records and issue workflow
 
-Store project records in [`.project/`](../.project/). Keep explanations, architecture and the implementation plan in `docs/`. The harness writes each run's approved specification to the target project's `docs/architecture/current-spec.md`. These project records are maintained separately.
+Store project records in [`.project/`](../.project/). Keep explanations, architecture and the implementation plan in `docs/`. The harness writes each run's approved specification to the target project's `docs/architecture/current-spec.md`. The project records are maintained separately from that file.
 
 ## Choose a record
 
@@ -31,7 +31,7 @@ npm run record -- move ISSUE-0003 in-progress
 npm run record -- move ISSUE-0003 done
 ```
 
-The helper creates or moves local Markdown files. You still review, stage and commit the files. It does not create GitHub issues, change Roma tasks or evaluate the acceptance criteria. For a manual workflow, copy a [template](../.project/templates/), replace its placeholders and move the file between folders when its state changes.
+The helper creates or moves local Markdown files. You still review, stage and commit the files. It does not create GitHub issues or evaluate the acceptance criteria. For a manual workflow, copy a [template](../.project/templates/), replace its placeholders and move the file between folders when its state changes.
 
 ## Shared conventions
 
@@ -45,7 +45,7 @@ The helper creates or moves local Markdown files. You still review, stage and co
 
 Use the [issue template](../.project/templates/issue.md). Describe the problem, its impact, the intended change and what stays out of scope. Use `type` values such as `bug`, `feature`, `task` or `maintenance`. For a bug, include the environment, reproduction steps and expected versus actual behavior. Set `priority` to `high`, `medium` or `low` when triaged. Write observable acceptance criteria and a verification procedure.
 
-**The folder is the issue status.** Move the same file and keep its ID. There is no separate status field to synchronize.
+The folder is the issue status. Move the same file and keep its ID. There is no separate status field to synchronize.
 
 | Folder | When to use it | What to record |
 | --- | --- | --- |
@@ -62,6 +62,7 @@ Use the [ADR template](../.project/templates/adr.md) for one decision. Document 
 1. Start with `proposed`. Include the current approach as an option when it is viable.
 2. After review, record `accepted` or `rejected`, the decision makers and the decision date. Preserve the rationale either way.
 3. When replacing an accepted choice, create a new ADR. Once accepted, mark the old ADR `superseded`, set its `superseded_by` and add the old ID to the new ADR's `supersedes` list. Keep the original reasoning intact.
+4. Update the [decision status](architecture/DECISIONS.md) when a decision is taken, built or replaced.
 
 See [ADR-0001](../.project/adrs/ADR-0001-keep-acceptance-checks-outside-developer-worktrees.md) for an accepted decision about where acceptance checks live.
 

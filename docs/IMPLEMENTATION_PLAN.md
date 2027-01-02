@@ -1,6 +1,6 @@
 # Stranded implementation plan
 
-**Product goal** — Ship a CLI that creates the same development harness Stranded uses to build itself. A maintainer can start from source without a previously installed CLI. A developer can take the resulting package to another repository and run a human-approved change there.
+**Product goal.** Ship a CLI that creates the same development harness Stranded uses to build itself. Anyone can start from source without a previously installed CLI, take the resulting package to another repository and run a human-approved change there.
 
 The [technical design](architecture/TECHNICAL_DESIGN.md) describes the contracts and failure cases. The [quickstart](../QUICKSTART.md) covers the commands available today.
 
@@ -23,7 +23,7 @@ The first test project is Stranded itself. The API and UI fixture is a follow-up
 | 6 | Reviewable record of every run | 2, 4, 5 |
 | 7 | Validation with real profiles and accounts | 6 |
 | 8 | Automated regressions and release guide | Start after 2, finish after 7 |
-| 9 | Roadmap of approved features in one run | 0, and approval of PRD-0004 before release |
+| 9 | Roadmap of approved features in one run | 0. Outside the first release |
 
 Each step is a reviewable change. Steps 1 and 3 can proceed in parallel. Automated regression checks can start as soon as the sample product is stable.
 
@@ -44,7 +44,7 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 
 - [ ] Create a minimal npm project under `.harness/tests/fixtures/health/` with an API, a page and a lockfile. Copy it into a temporary Git repository for each scenario. Keep the test driver and expected results outside the developer checkouts.
 - [ ] Use the requirement “Show Ready when GET /health returns the expected status and Unavailable when the service is down.” Follow the [sample product contract](architecture/TECHNICAL_DESIGN.md#6-sample-product-contract).
-- [ ] Initialize the fixture with `stranded init` and invoke `stranded run` with `--repo` and `--config`. Substitute simulated executables in the test environment. Send approval or rejection through stdin when the prompt appears.
+- [ ] Initialize the fixture with `stranded init` and invoke `stranded run` with `--repo` and `--config`. Substitute simulated executables in the test environment. Send approval or rejection through a pseudo-terminal when the prompt appears, because piped input is refused.
 - [ ] Compare the specification SHA both developers saw, the candidate SHA QA reviewed and the resulting branch tip. Keep the harness smoke test separate.
 
 **Acceptance criteria.** A credential-free run creates the correct review branch and leaves the base unchanged. Rejection stops development. An incorrect change blocks publication. Only pre-existing worktrees remain after cleanup.
@@ -136,4 +136,4 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 
 ## Release policy
 
-Start with trusted repositories and local review branches. Test fast-forward promotion in a temporary copy only after the product's failure cases pass. Automatic pushes, a hosted dashboard and automatic resumption of interrupted runs remain outside the first release. `stranded run` does not resume. `stranded roadmap resume` continues a roadmap run when a person asks for it. Whether roadmap runs belong in the first release depends on the decision on PRD-0004.
+Start with trusted repositories and local review branches. Test fast-forward promotion in a temporary copy only after the product's failure cases pass. Automatic pushes, a hosted dashboard and automatic resumption of interrupted runs remain outside the first release. `stranded run` does not resume. `stranded roadmap resume` continues a roadmap run when a person asks for it. Roadmap runs are outside the first release, as the owner decided on 2027-01-02. They are in the source and can be tried, but the release does not wait for the open tasks in step 9.
