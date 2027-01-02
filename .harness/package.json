@@ -24,8 +24,8 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
-    "playwright-core": "1.63.0",
-    "tsx": "4.23.16",
+    "playwright-core": "1.66.1",
+    "tsx": "4.23.18",
     "typescript": "5.9.3"
   },
   "engines": {
