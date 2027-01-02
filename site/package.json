@@ -12,5 +12,8 @@
     "@radixia/brand": "https://codeload.github.com/radixia/brand/tar.gz/5a40de8f8f289dedc1e3ef2ad61cdf16e3ab037f",
     "mermaid": "13.0.0",
     "vitepress": "1.6.4"
+  },
+  "overrides": {
+    "vite": "6.4.6"
   }
 }
