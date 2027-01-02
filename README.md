@@ -4,11 +4,11 @@
 
 [![CI](https://github.com/radixia/stranded/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/radixia/stranded/actions/workflows/ci.yml)
 
-Stranded is an open source CLI that creates a development harness in a Git repository. This repository uses its own [harness](.harness/) to develop the CLI. Its backend and UI agents work on the runtime and command-line experience. Both build and test the CLI. QA repeats the checks on the combined revision and packages it before review.
+Stranded is an open source CLI that creates a development harness in a Git repository. This repository uses its own [harness](.harness/) to develop the CLI. Its backend and UI agents work on the runtime and the command-line behavior. Both build and test the CLI. QA repeats the checks on the combined revision and packages it before review.
 
 ## Create a harness
 
-From this checkout, using Node.js 22.21 or later and npm, replace `/path/to/project` with an existing project directory.
+Run these commands from this checkout, with Node.js 22.21 or later and npm. Replace `/path/to/project` with an existing project directory.
 
 ```sh
 npm run harness:setup
@@ -23,7 +23,7 @@ npm --prefix .harness ci --ignore-scripts
 
 `init` creates only `.harness/` and refuses to overwrite an existing one. The starter assumes an npm project with a lockfile and a root `npm test`. Review the generated README and adapt the checks before committing the harness. See the [quickstart](QUICKSTART.md) for installing the CLI, running a feature and developing Stranded itself.
 
-**New here?** Start with what you want to do:
+Start with what you want to do:
 
 - [Evaluate Stranded](docs/guides/EVALUATE.md): when it fits, the evidence, the risks and a pilot.
 - [Plan the setup](docs/guides/PLAN_THE_SETUP.md): requirements, topologies, setup and limits.
@@ -123,7 +123,7 @@ After a build, try it without any model call:
 node dist/stranded.mjs roadmap demo
 ```
 
-The [roadmap guide](QUICKSTART.md#build-a-roadmap) covers the file, the commands and the settings. Roadmap runs are new. [PRD-0004](.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) defines them. They have been tested with simulated agents on Linux and macOS. Real models have built one feature so far, on a practice project. They have not run on real AWS as a whole, and one feature gives no figures for speed, quality or cost at scale.
+The [roadmap guide](QUICKSTART.md#build-a-roadmap) covers the file, the commands and the settings. Roadmap runs are new. [PRD-0004](.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) defines them. They have been tested with simulated agents on Linux and macOS. Runs with real models have been small: three so far, with at most nine features. They have not run on real AWS as a whole, and give no figures for speed, quality or cost at scale.
 
 The sandbox restricts writes but allows network access and reads of files accessible to the user. Run only trusted projects and commands.
 

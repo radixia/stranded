@@ -1,6 +1,6 @@
 # Architecture overview and rationale
 
-This page explains how Stranded is built and why. Read it before the [technical design](TECHNICAL_DESIGN.md), which has the exact contracts and failure cases.
+Read this page before the [technical design](TECHNICAL_DESIGN.md), which has the exact contracts and failure cases.
 
 ## The problem
 
@@ -58,7 +58,7 @@ There are two engines:
 
 ## Why it is built this way
 
-Each row links the record with the alternatives and the consequences.
+Where a choice has a record, the row links it. The record has the alternatives and the consequences.
 
 | Choice | Reason | Price |
 | --- | --- | --- |
