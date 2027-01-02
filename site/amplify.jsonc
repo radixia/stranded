@@ -1,0 +1,9 @@
+{
+  // Served at https://stranded.radixia.ai. See README.md for how to publish.
+  "name": "stranded-docs",
+  "deploy": {
+    "install": "npm ci --ignore-scripts",
+    "build": "npm run build",
+    "output_directory": ".vitepress/dist"
+  }
+}
