@@ -2,7 +2,7 @@
 
 Use this page to get from nothing to a first reviewed branch, and to know what to do when a run stops.
 
-## How a run feels
+## What happens in a run
 
 You describe a feature. An architect agent writes a specification and you approve or reject it. Agents write the code in separate worktrees. Your tests run, another agent reviews the combined commit and you get a local branch. You read it, try it and merge it.
 

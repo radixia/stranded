@@ -47,7 +47,7 @@ Instead of building, you can download the archive that [CI](https://github.com/r
 
 ## Create your first harness
 
-Start with a project that has at least one commit, a clean working tree, an npm lockfile and a passing `npm test`. The starter assumes all of these. For other layouts see [modernize an existing codebase](tutorials/modernize-an-existing-codebase.md). If you have no project, [build one from an empty directory](tutorials/create-an-ai-sdlc-factory.md).
+Start with a project that has at least one commit, a clean working tree, an npm lockfile and a passing `npm test`. The starter assumes all of these, and a base branch named `main`. For another branch, change `mainBranch` in `.harness/harness.yaml` after `init`. For other layouts see [modernize an existing codebase](tutorials/modernize-an-existing-codebase.md). If you have no project, [build one from an empty directory](tutorials/create-an-ai-sdlc-factory.md).
 
 Run these commands from the project root.
 
@@ -119,6 +119,8 @@ stranded run --profile pure_strands --prd PRD-0001 --no-adr "Export farewell(nam
 A good requirement names the behavior, how to verify it and what each developer role owns. The two roles work at the same time and do not see each other's changes, so give them different files.
 
 Read the proposed specification at the prompt. Answer `y` to approve it. Anything else stops the run. Run this from a terminal: see [what happens without one](tutorials/run-in-the-cloud.md#do-not-run-it-unattended).
+
+If the run stops with an error, look it up in the [troubleshooting table](tutorials/run-locally.md#troubleshooting).
 
 ## Review and merge
 

@@ -101,7 +101,7 @@ The bundled [harness.yaml](../../.harness/harness.yaml) is for developing Strand
 | `agentcore` | Optional. `runtimeArn`, `region`, and optionally `qualifier` or a local `endpoint`. Required by the `agentcore` runner. |
 | `roadmap` | Optional limits, routes, checks and protected files for roadmap runs. The [quickstart](../../QUICKSTART.md#settings) lists every field. |
 
-The `--profile` flag overrides the active profile. A role-specific setting such as `--ui-runner` overrides `--runner`. Changing a CLI can also select a runner if none was explicitly chosen. The role prefixes are `arch`, `backend`, `ui` and `qa`.
+The `--profile` flag overrides the active profile. A role-specific setting such as `--ui-runner` overrides `--runner`. Changing a CLI can also select a runner if none was explicitly chosen. The role prefixes are `arch`, `backend`, `ui` and `qa`. `qa` is the `verifier` role, which this document calls QA.
 
 | Mode | Input and output | Live checks still needed |
 | --- | --- | --- |

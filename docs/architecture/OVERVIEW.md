@@ -31,10 +31,15 @@ Stranded has no server and no database. The controller is TypeScript in your rep
 
 | Term | Meaning |
 | --- | --- |
+| Harness | The code, settings and role files in `.harness/` of your repository |
+| Controller | The program in the harness that starts agents, runs checks and handles Git. It is ordinary code, not a model |
 | PRD | What is needed and how you will know it works. A person approves it |
 | ADR | One technical decision with its alternatives. A person approves it, or the guardrails that a person approved cover it |
 | Specification | What one feature will do. A person approves the exact text before any code is written |
 | Role | An agent with one job, such as architect, developer, tester or reviewer |
+| Runner | How a step is executed: an agent CLI without interaction (`headless`), a CLI in a Herdr session (`herdr`), the Strands SDK inside the controller (`strands`) or a worker in AWS (`agentcore`) |
+| Profile, route | Which runner and model a role uses. `stranded run` reads a profile. A roadmap reads routes, which also carry a cost estimate |
+| Worktree | A separate checkout of the same Git repository. Agents that write work in separate worktrees |
 | Gate | A command of your project that must pass, such as its test suite |
 | Candidate | The combined commit that is checked and reviewed |
 | Landing | Moving a branch to a candidate that passed |
