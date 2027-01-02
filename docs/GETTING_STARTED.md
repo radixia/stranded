@@ -150,3 +150,4 @@ The diff includes `docs/architecture/current-spec.md`, the specification you app
 - [Run locally](tutorials/run-locally.md): profiles, credentials, rehearsal and troubleshooting.
 - [Run in the cloud](tutorials/run-in-the-cloud.md): AgentCore or a remote machine.
 - [Quickstart](../QUICKSTART.md), the reference.
+- [Architecture overview](architecture/OVERVIEW.md): how it works and why.
