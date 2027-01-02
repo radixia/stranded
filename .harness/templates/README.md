@@ -18,7 +18,7 @@ For native agents, set `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` and use the foll
 npm --prefix .harness start -- --profile pure_strands --prd PRD-0001 "Describe your feature"
 ```
 
-For the default hybrid profile, start `./.harness/start-herdr.sh` in another terminal. Configure Claude Code, Codex and the Anthropic key. Review the architect's proposal in the controller terminal. Success creates a local review branch. Only an explicit `--merge` moves the base branch. If the base has moved, the controller merges your change onto it and repeats the checks and review first. The controller never pushes.
+For the default hybrid profile, install [Herdr TUI](https://herdr.dev/tui/docs/install/) 0.9.5 and start `./.harness/start-herdr.sh` in another terminal. Configure Claude Code, Codex and the Anthropic key. Review the architect's proposal in the controller terminal. Success creates a local review branch. Only an explicit `--merge` moves the base branch. If the base has moved, the controller merges your change onto it and repeats the checks and review first. The controller never pushes.
 
 ## Approve the plan first
 
