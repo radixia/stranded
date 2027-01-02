@@ -4,9 +4,9 @@ Use this page to decide whether to try Stranded, on what work and with which lim
 
 ## What you would be adopting
 
-An open source (Apache 2.0) CLI that puts a development process for coding agents in a Git repository. People approve requirements, decisions and specifications. Agents build. Your own checks run on the exact commit that a separate agent reviews. The result is a local branch that a person merges.
+Stranded is an open source (Apache 2.0) CLI that puts a development process for coding agents in a Git repository. People approve requirements, decisions and specifications. Agents build. Your own checks run on the exact commit that a separate agent reviews. The result is a local branch that a person merges.
 
-What you gain is control and a record: builds start from approved, versioned decisions unless someone passes `--skip-planning`, and changes to the files that Stranded recognizes as checks are refused. Speed and cost savings are **not** proven.
+You gain control and a record: builds start from approved, versioned decisions unless someone passes `--skip-planning`, and changes to the files that Stranded recognizes as checks are refused. Speed and cost savings are not proven.
 
 ## When it fits
 
@@ -17,7 +17,7 @@ What you gain is control and a record: builds start from approved, versioned dec
 | A list of features with clear boundaries | Exploratory work with no clear specification |
 | Code you trust | Unknown code on a machine with secrets |
 
-The quality of your tests sets the ceiling. Stranded enforces the checks you have. It does not make weak ones strong.
+Stranded enforces the checks you have. It does not make weak ones strong.
 
 ## What the evidence says
 
@@ -33,7 +33,7 @@ Treat Stranded as an early project to pilot, and not yet as a standard for all t
 | Risk | What limits it | What remains yours |
 | --- | --- | --- |
 | Agents approve their own work | Separate roles, protected gates, approval at a terminal | Reading what you approve |
-| Cost | A roadmap needs a spending limit and estimates calls before they start | `stranded run` has **no** limit, and a roadmap can go somewhat over its own. Only a limit at the provider is hard |
+| Cost | A roadmap needs a spending limit and estimates calls before they start | `stranded run` has no limit, and a roadmap can go somewhat over its own. Only a limit at the provider is hard |
 | Source code leaves the company | Every model call sends code to the provider you choose. Ollama is supported for local models, tested against a stand-in only | Contract, region and retention settings |
 | Access to local files | The sandbox limits writes | Agents can read files and use the network. Use a machine without secrets |
 | Dependence on one vendor | Roles can use Anthropic, OpenAI, Bedrock or Ollama, and different agent CLIs | Testing the alternative before you need it |

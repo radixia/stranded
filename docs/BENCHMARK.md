@@ -1,6 +1,6 @@
 # Compare the roadmap engine with one agent
 
-A development tool. It gives the same small project and the same specifications to the roadmap engine and to one single agent, and measures both. It is not part of the installed package. Real runs call real models and cost money.
+This is a development tool. It gives the same small project and the same specifications to the roadmap engine and to one single agent, and measures both. It is not part of the installed package. Real runs call real models and cost money.
 
 ## Input
 
@@ -58,8 +58,8 @@ Neither an agent nor a check of its code can read the input folder, with `hidden
 | Model calls | 39 | 26 | 1 |
 | Cost | $11.67 | $7.72 | $0.92 |
 
-- **Small work suits one agent.** It fits in one context, and splitting it only adds joining and reviewing.
-- **Reviews cost more than building,** with 16 of 26 calls in the second run.
-- **The first run lost a feature to contradictory reviews.** Nothing was refused in the second, so the repaired handling of refusals has been seen in tests only.
-- **Not measured:** work too large for one agent, which is what a roadmap is for, and faults outside the specification. Reviewers found some that the hidden tests do not cover.
+- Small work suits one agent. It fits in one context, and splitting it only adds joining and reviewing.
+- Reviews took more calls than building: 16 of 26 in the second run.
+- The first run lost a feature to contradictory reviews. Nothing was refused in the second, so the repaired handling of refusals has been seen in tests only.
+- Not measured: work too large for one agent, which is what a roadmap is for, and faults outside the specification. Reviewers found some that the hidden tests do not cover.
 - The machine was busier during the first run (load 10 to 28) than during the others (at most about 13).

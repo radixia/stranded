@@ -7,7 +7,7 @@ Stranded has no deployment command and no hosted service. There are two options,
 
 ## Run agent steps in AWS Bedrock AgentCore
 
-**Read this first.**
+Before you start:
 
 - **The AgentCore runner has never run on AWS.** It has been tested against workers on the same machine and a simulated service. The CloudFormation template has been checked offline and [never deployed](../AWS_ACCOUNT.md#what-is-not-proven).
 - **Use public or sample code only.** Sessions use the `PUBLIC` network mode, so code in a session can reach the internet. The template has no private network yet.
@@ -85,9 +85,9 @@ stranded run --profile cloud --prd PRD-0001 "Describe the feature"
 
 ### Control the cost
 
-- `budgetUsd` stops a **roadmap** run before a step that would cross it. It counts your estimates and reported tokens, not the AWS bill.
-- `stranded run` has **no spending limit**.
-- The AWS budget of the template **only sends email**, possibly hours late. It stops nothing.
+- `budgetUsd` stops a roadmap run before a step that would cross it. It counts your estimates and reported tokens, not the AWS bill.
+- `stranded run` has no spending limit.
+- The AWS budget of the template only sends email, possibly hours late. It stops nothing.
 - [Costs and limits](../../QUICKSTART.md#settings) explains how much a run can exceed `budgetUsd`.
 
 ### Clean up

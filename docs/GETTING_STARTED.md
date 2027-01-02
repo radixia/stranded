@@ -16,7 +16,7 @@ The harness is code, YAML and Markdown in `.harness/`. You review it, commit it 
 
 Both start from decisions you have approved: a product requirements document (PRD) and the architecture decision records (ADRs) it needs. `stranded plan` writes them with you.
 
-**If your work fits one agent, use one agent.** On a [sample of six small features](BENCHMARK.md#first-results), a single agent and a roadmap run passed the same 74 hidden tests. The agent took 4.2 minutes and $0.92, the roadmap 9.5 minutes and $7.72. That is one run each on one project, so it is an indication and not proof. It compared the roadmap, not `stranded run`, which also uses several agents. Choose Stranded when you want the approvals, the checks on every landed commit and independent review, or when the work is too large for one context. The second case has not been measured.
+If your work fits one agent, use one agent. On a [sample of six small features](BENCHMARK.md#first-results), a single agent and a roadmap run passed the same 74 hidden tests. The agent took 4.2 minutes and $0.92, the roadmap 9.5 minutes and $7.72. That is one run each on one project, so it is an indication and not proof. It compared the roadmap, not `stranded run`, which also uses several agents. Choose Stranded when you want the approvals, the checks on every landed commit and independent review, or when the work is too large for one context. The second case has not been measured.
 
 ## Prerequisites
 
@@ -66,7 +66,7 @@ Configuration and sandbox OK: hybrid_default /path/to/project
 
 It does not run your checks or contact a model.
 
-Review `.harness/harness.yaml`. The starter runs `npm ci` with install scripts disabled as `setup`, and `npm test` as the three gates. Make sure Git ignores what these produce, such as `node_modules/`, then commit.
+Review `.harness/harness.yaml`. The starter runs `npm ci` with install scripts disabled as `setup`, and `npm test` as the three gates. A gate is a list of commands that must pass: one gate for each of the two developer roles and one for the combined result. Make sure Git ignores what these produce, such as `node_modules/`, then commit.
 
 ```sh
 git add .gitignore .harness

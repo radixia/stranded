@@ -6,7 +6,7 @@ The template has been checked offline only. Nobody has deployed it yet. [What is
 
 ## Decide first
 
-1. **Several EU regions, or one?** [PRD-0004](../.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) says private code uses "one EU region" with "model access limited to the EU". An inference profile that starts with `eu.` may process each request, including your code, in Frankfurt, Stockholm, Milan, Spain, Ireland or Paris. AWS chooses the region. This stays in the EU but not in one region. AWS lists Claude Sonnet 4.6 in the regions this template accepts only through a profile, not in the region alone. So either accept EU-wide routing for the model call, or choose a model that AWS offers in your region alone. Check the model's page in the Bedrock user guide.
+1. **Several EU regions, or one?** [PRD-0004](../.project/prds/PRD-0004-build-a-roadmap-of-approved-features-at-once.md) says private code uses "one EU region" with "model access limited to the EU". An inference profile that starts with `eu.` may process each request, including your code, in Frankfurt, Stockholm, Milan, Spain, Ireland or Paris. AWS chooses the region. This stays in the EU but not in one region. In the regions this template accepts, AWS lists Claude Sonnet 4.6 only through such a profile, not in the region alone. So either accept EU-wide routing for the model call, or choose a model that AWS offers in your region alone. Check the model's page in the Bedrock user guide.
 2. **Outbound network.** The same rule asks for restricted outbound access. This runtime uses the `PUBLIC` network mode, as the existing guide does, so code in a session can reach the internet. **Use public or sample code only until that is solved.** The template has no private network.
 3. **Amount.** Choose a monthly amount for the alarm. There is no default.
 
@@ -53,7 +53,7 @@ BUDGET_EMAIL=you@example.com
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 ```
 
-Then run **one** of these. For a model that AWS offers in your region alone:
+Then run only one of these two. For a model that AWS offers in your region alone:
 
 ```sh
 MODEL_ARNS="arn:aws:bedrock:${AWS_REGION}::foundation-model/${MODEL}"

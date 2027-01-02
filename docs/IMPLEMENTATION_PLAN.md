@@ -1,6 +1,6 @@
 # Stranded implementation plan
 
-**Product goal** — Ship a CLI that creates the same development harness Stranded uses to build itself. A maintainer can start from source without a previously installed CLI. A developer can take the resulting package to another repository and run a human-approved change there.
+**Product goal.** Ship a CLI that creates the same development harness Stranded uses to build itself. Anyone can start from source without a previously installed CLI, take the resulting package to another repository and run a human-approved change there.
 
 The [technical design](architecture/TECHNICAL_DESIGN.md) describes the contracts and failure cases. The [quickstart](../QUICKSTART.md) covers the commands available today.
 

@@ -69,7 +69,7 @@ The [troubleshooting table](../tutorials/run-locally.md#troubleshooting) has mor
 ## Stay safe
 
 - Run it on code you trust. Agents can read your files and use the network.
-- Keep keys in `.harness/.env`, which Git ignores, or in your shell. Never in a prompt.
+- Keep keys in `.harness/.env`, which Git ignores, or in your shell. Never put them in a prompt.
 - Do not delete lock files or worktrees while a run is active.
 
 ## Find your way in the code

@@ -1,6 +1,6 @@
 # Create an AI SDLC factory with Stranded
 
-Here a "factory" is a repository set up so that every change follows the same path: idea, plan, your approval, build, checks, review and a branch you merge. You will start with an empty directory and end with two features of a small greeting tool.
+SDLC stands for software development life cycle. Here a "factory" is a repository set up so that every change follows the same path: idea, plan, your approval, build, checks, review and a branch you merge. You will start with an empty directory and end with two features of a small greeting tool.
 
 You need [Stranded installed](../GETTING_STARTED.md#install) and the [prerequisites](../GETTING_STARTED.md#prerequisites). This tutorial uses headless Claude Code for every agent, so install the `claude` CLI and have an `ANTHROPIC_API_KEY`. Everything up to step 3 is free. Planning and building call models and cost money.
 
@@ -80,7 +80,7 @@ git commit -m "Start greeter with a Stranded harness"
 stranded roadmap demo
 ```
 
-The demo shows how features are built and landed, on its own sample project. To check **your** project, save the [rehearsal script](run-locally.md#rehearse-your-own-checks) and run it.
+The demo shows how features are built and landed, on its own sample project. To check your own project, save the [rehearsal script](run-locally.md#rehearse-your-own-checks) and run it.
 
 ```sh
 sh ~/stranded-rehearse.sh stranded run --skip-planning "Rehearsal"
@@ -137,7 +137,7 @@ stranded roadmap run .project/roadmaps/PRD-0001.yaml
 
 The controller first runs setup and your checks on the starting commit. Then it writes each specification and asks you to approve it. Only `y` approves. Approved features start while you read the next one.
 
-For each feature, a developer writes the code and **other agents write its tests**. Acceptance tests stay hidden from the developer until the roadmap has landed. Each feature is checked and reviewed, and every landed commit is checked again. A run with stand-in agents printed this.
+For each feature, a developer writes the code and other agents write its tests. Acceptance tests stay hidden from the developer until the roadmap has landed. Each feature is checked and reviewed, and every landed commit is checked again. A run with stand-in agents printed this.
 
 ```text
 Checks pass on the starting commit (1 s)
@@ -155,7 +155,7 @@ Say goodbye (8f2a9cbe): complete. Every feature landed
 
 `bye-option` uses `farewell`, so it waited for it. `stranded roadmap status` shows the report again, with time and cost.
 
-**Only one feature?** Use `run` instead of a roadmap. It needs no roadmap section, but it has no spending limit. These options make every role of the starter profile use Claude.
+For a single feature, use `run` instead of a roadmap. It needs no roadmap section, but it has no spending limit. These options make every role of the starter profile use Claude.
 
 ```sh
 stranded run --arch-runner headless --ui-cli claude --ui-model sonnet --prd PRD-0001 "Add farewell(name) in src/farewell.mjs, with a test. UI does nothing."
