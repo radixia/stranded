@@ -32,7 +32,7 @@ If one agent can hold the whole task, use one agent. See the [measurements](../B
 | Agent CLIs on your machine | The provider of each CLI | Your team already has accounts for them |
 | Strands SDK on your machine | Anthropic, OpenAI, Bedrock or Ollama | You want API keys and no extra CLI |
 | Remote Linux machine | The same providers | Runs are long, or you want to keep secrets off the machine |
-| AgentCore in your AWS account | AWS and Bedrock | Agents need isolation and scale. **Never run on AWS yet** |
+| AgentCore in your AWS account | AWS and Bedrock | Agents need isolation and scale. **It has never run on AWS** |
 
 In all four the controller, Git and the checks stay together on one machine. The [local](../tutorials/run-locally.md) and [cloud](../tutorials/run-in-the-cloud.md) tutorials have the steps.
 

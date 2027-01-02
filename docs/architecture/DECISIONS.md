@@ -1,6 +1,6 @@
 # Status of the architecture decisions
 
-Checked against the code on 1 January 2027. The status in a record says whether a decision was **taken**. This page adds whether it is **built**.
+Checked against the code on 1 January 2027. The status in a record says whether a decision was taken. This page adds whether it is built.
 
 | | Count | Records |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Checked against the code on 1 January 2027. The status in a record says whether 
 
 | Record | Where | Still to know |
 | --- | --- | --- |
-| [ADR-0003](../../.project/adrs/ADR-0003-run-each-hat-as-an-isolated-subagent.md): run each hat as an isolated process | [`scripts/hats.mjs`](../../scripts/hats.mjs), for work on Stranded itself | It is not part of the installed CLI |
+| [ADR-0003](../../.project/adrs/ADR-0003-run-each-hat-as-an-isolated-subagent.md): run each hat, an independent reviewer of an idea, as an isolated process | [`scripts/hats.mjs`](../../scripts/hats.mjs), for work on Stranded itself | It is not part of the installed CLI |
 | [ADR-0006](../../.project/adrs/ADR-0006-coordinate-roadmap-runs-with-an-event-journal-and-a-landing-queue.md): event journal and landing queue | [`.harness/src/roadmap/`](../../.harness/src/roadmap/) | Moving the journal to AWS is described as a later step and is not designed |
 | [ADR-0008](../../.project/adrs/ADR-0008-check-several-landing-candidates-at-once.md): several landing candidates at once | The `lanes` setting, 1 by default | A gain with real checks has not been shown |
 | [ADR-0009](../../.project/adrs/ADR-0009-share-installed-packages-between-checkouts.md): share installed packages | [`packages.ts`](../../.harness/src/roadmap/packages.ts) and [`layers.sh`](../../.harness/tools/layers.sh), for `node_modules` on Linux and macOS | AgentCore workers still install their own |

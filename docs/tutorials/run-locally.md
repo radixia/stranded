@@ -1,6 +1,6 @@
 # Run Stranded locally
 
-This tutorial covers choosing a profile, providing credentials, running roles in Herdr or headless, rehearsing without credentials and recovering from common errors. It assumes a project that already has a committed `.harness/`. See [Getting started](../GETTING_STARTED.md) to create one.
+This tutorial assumes a project that already has a committed `.harness/`. See [Getting started](../GETTING_STARTED.md) to create one.
 
 Run the commands from your project root. `stranded` is the [installed CLI](../GETTING_STARTED.md#install). Without it, replace `stranded run` with `npm --prefix .harness start --` and `stranded check` with `npm --prefix .harness start -- --check`.
 
@@ -67,13 +67,13 @@ On macOS, Codex runs without its own sandbox inside Stranded's write sandbox, wh
 Two things need no credentials.
 
 - `stranded roadmap demo` builds features in its own sample project with simulated agents. Use it to see what a roadmap run does. Run it from a directory with an installed harness.
-- A **rehearsal** runs `stranded run` on **your** project with stand-in `claude`, `codex` and `agy` executables. Your setup and gate commands, worktrees, sandbox, merge judge and Git steps run for real. Use it to test your configuration before paying.
+- A **rehearsal** runs `stranded run` on your own project with stand-in `claude`, `codex` and `agy` executables. Your setup and gate commands, worktrees, sandbox, merge judge and Git steps run for real. Use it to test your configuration before paying.
 
 To check a roadmap's setup and checks, commit a specification file, name it as `spec:` in a [roadmap](../../QUICKSTART.md#write-the-file) and answer `n` at the prompt. The controller runs setup and checks on the starting commit before it asks, and makes no agent call for a rejected feature. The run ends with `0 agent steps` and leaves a `stranded/roadmap-<id>` branch, which you can delete. This needs the `roadmap` section with a budget.
 
 ## Rehearse your own checks
 
-Save this script **outside your project**, for example as `~/stranded-rehearse.sh`. An untracked file inside the project stops the run.
+Save this script outside your project, for example as `~/stranded-rehearse.sh`. An untracked file inside the project stops the run.
 
 ```sh
 #!/bin/sh
