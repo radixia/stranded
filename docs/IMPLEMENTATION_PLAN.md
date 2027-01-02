@@ -23,7 +23,7 @@ The first test project is Stranded itself. The API and UI fixture is a follow-up
 | 6 | Reviewable record of every run | 2, 4, 5 |
 | 7 | Validation with real profiles and accounts | 6 |
 | 8 | Automated regressions and release guide | Start after 2, finish after 7 |
-| 9 | Roadmap of approved features in one run | 0, and approval of PRD-0004 before release |
+| 9 | Roadmap of approved features in one run | 0. Outside the first release |
 
 Each step is a reviewable change. Steps 1 and 3 can proceed in parallel. Automated regression checks can start as soon as the sample product is stable.
 
@@ -136,4 +136,4 @@ The [draft PRD](../.project/prds/PRD-0001-verify-a-feature-across-an-api-and-ui.
 
 ## Release policy
 
-Start with trusted repositories and local review branches. Test fast-forward promotion in a temporary copy only after the product's failure cases pass. Automatic pushes, a hosted dashboard and automatic resumption of interrupted runs remain outside the first release. `stranded run` does not resume. `stranded roadmap resume` continues a roadmap run when a person asks for it. Whether roadmap runs belong in the first release depends on the decision on PRD-0004.
+Start with trusted repositories and local review branches. Test fast-forward promotion in a temporary copy only after the product's failure cases pass. Automatic pushes, a hosted dashboard and automatic resumption of interrupted runs remain outside the first release. `stranded run` does not resume. `stranded roadmap resume` continues a roadmap run when a person asks for it. Roadmap runs are outside the first release, as the owner decided on 2027-01-02. They are in the source and can be tried, but the release does not wait for the open tasks in step 9.

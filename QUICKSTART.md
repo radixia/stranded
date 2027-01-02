@@ -121,7 +121,7 @@ After changing a rule, run `stranded plan guardrails`. ADRs that rest on it beco
 
 ## Run a feature
 
-For interactive roles, start Herdr 0.9.5 in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
+For interactive roles, install the terminal version of [Herdr](https://herdr.dev/), [Herdr TUI](https://herdr.dev/tui/docs/install/) 0.9.5, which provides the `herdr` command. Start it in a second terminal with `./.harness/start-herdr.sh`. The default session is `product-harness`. If you change `HARNESS_SESSION`, use the same value in both terminals.
 
 The controller creates a workspace for each interactive invocation and uses the pane ID Herdr returns. For architecture and QA, save the response to the temporary file shown in the terminal and exit the CLI. You may need to approve leaving plan mode first. Approve the specification in the controller terminal. `stranded run` needs a terminal there: with piped or closed input it stops with status 1 before it calls an agent.
 
@@ -442,7 +442,7 @@ scenarios:
 
 *Cost and records.* The runs count towards `budgetUsd` of the roadmap. With the defaults, expect about 25 to 50 runs for the first version and 100 to 200 for each landing, plus the critical ones. Every request, answer, tool call and model version is in `.harness/.runs/<run>/evaluations`.
 
-**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude and Pi in headless mode report their cost. Codex in headless mode, Strands and AgentCore report tokens, so they need a `price`. Codex reports none for a failed turn or for agents it starts itself. Antigravity and Herdr sessions report nothing, so only `cost` counts there. A call without any of these is shown as unknown cost, not as free. A `price` has one figure for input and one for output. If your model costs more for long prompts, enter the higher prices, or the limits count too little.
+**Cost.** `cost` is your estimate in USD for one call. `price` is in USD per million tokens, for example `{ input: 3, output: 15 }`. The controller uses the cost the CLI reports, then tokens times `price`, then `cost`. Claude and [Pi](https://pi.dev/) in headless mode report their cost. Codex in headless mode, Strands and AgentCore report tokens, so they need a `price`. Codex reports none for a failed turn or for agents it starts itself. Antigravity and Herdr sessions report nothing, so only `cost` counts there. A call without any of these is shown as unknown cost, not as free. A `price` has one figure for input and one for output. If your model costs more for long prompts, enter the higher prices, or the limits count too little.
 
 Strands and AgentCore ask Anthropic and Bedrock to cache the conversation, because an agent sends all of it again on every turn. Tokens read from the cache count as a tenth of the input price, and tokens written to it as 1.25 times. OpenAI caches by itself. Its cached tokens count at the full price through Strands, and as a tenth through Codex. After an update, deploy the AgentCore worker again.
 
@@ -500,7 +500,7 @@ npm run harness -- --repo /path/to/project --config /path/to/project.yaml --prd 
 
 Combine the prefixes `--arch-`, `--backend-`, `--ui-` and `--qa-` with `runner`, `cli`, `model` or `provider` to override a single role. Select a compatible model when switching providers. The `--runner` and `--profile` flags apply to the whole pipeline.
 
-Native agents use [tools/fs.sh](.harness/tools/fs.sh) to list, read and write files. Use `--custom-harness` to add a trusted executable such as `pi` that accepts noninteractive arguments. Relative tool paths resolve from `.harness/`. The default QA step runs configured checks and a code review. Configure browser tests or a dedicated tool for visual verification.
+Native agents use [tools/fs.sh](.harness/tools/fs.sh) to list, read and write files. Use `--custom-harness` to add a trusted executable such as [`pi`](https://pi.dev/) that accepts noninteractive arguments. Relative tool paths resolve from `.harness/`. The default QA step runs configured checks and a code review. Configure browser tests or a dedicated tool for visual verification.
 
 ## Isolation limits
 

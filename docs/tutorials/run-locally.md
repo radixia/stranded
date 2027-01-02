@@ -44,7 +44,7 @@ For CLI roles, the controller gives each process a temporary home. It copies `.c
 
 A `headless` role runs without interaction and returns its output to the controller. A `herdr` role opens in a [Herdr](../../QUICKSTART.md#run-a-feature) pane where you can work with it. The starter's `hybrid_default` runs the architect in Herdr.
 
-Herdr is a separate terminal program, and Stranded does not install it. The runner calls the `herdr` command. Use version 0.9.5, the one the quickstart names. Whether the runner works with Herdr Core, which is controlled with `hc`, has not been tried (`ISSUE-0008`).
+[Herdr](https://herdr.dev/) is a separate program for running coding agents, and Stranded does not install it. The runner calls the `herdr` command, which comes with the terminal version: follow the [Herdr TUI installation](https://herdr.dev/tui/docs/install/) and use version 0.9.5. The app on the Herdr home page is controlled with `hc` instead. Whether the runner works with it has not been tried (`ISSUE-0008`).
 
 To use Herdr, start it in a second terminal before the run.
 
